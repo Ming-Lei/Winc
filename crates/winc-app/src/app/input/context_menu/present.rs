@@ -532,6 +532,13 @@ impl App {
                 if self.link_at_caret().is_some() {
                     menu.insert(0, MenuEntry::Item(MenuCommand::OpenLink, true));
                 }
+                // 脚本文件：可以在终端中运行它，同标签栏和文件树中脚本的那一项。
+                if doc.path.as_deref().is_some_and(|p| self.can_run_script(p)) {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::RunScript, true),
+                    ]);
+                }
                 // Git 模块开着、文件在仓库里：最后是所选代码的历史和「逐行追溯」开关。
                 if doc.path.as_deref().is_some_and(|p| self.in_repo(p)) {
                     let history = Action::GitSelectionHistory;

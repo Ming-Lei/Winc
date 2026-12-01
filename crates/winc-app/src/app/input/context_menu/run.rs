@@ -706,6 +706,11 @@ impl App {
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),
             MenuCommand::CopyReference => self.copy_reference(false),
+            MenuCommand::RunScript => {
+                if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                    self.run_script(&path);
+                }
+            }
             _ => {}
         }
     }

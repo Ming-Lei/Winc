@@ -568,6 +568,7 @@ impl App {
         for (id, read) in taken {
             self.finish_take_disk_version(id, read);
         }
+        self.sync_lsp_documents();
         self.report_disk(report);
         if !recheck.is_empty() {
             self.sync_documents(|path| recheck.iter().any(|p| p == path));

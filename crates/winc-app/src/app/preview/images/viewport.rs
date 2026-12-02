@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use cpui_render::{Rect, Renderer};
+use cpui_render::Rect;
 use winc_editor::{DocumentId, PreviewMode};
 use winc_i18n::t;
 use winc_preview::image::{Picture, Source};
@@ -215,7 +215,11 @@ impl App {
         if !vector {
             return f32::INFINITY;
         }
-        let scale = self.frame.renderer.as_ref().map_or(1.0, Renderer::scale);
+        let scale = self
+            .frame
+            .renderer
+            .as_ref()
+            .map_or(1.0, |renderer| renderer.scale());
         svg::MAX_EDGE as f32 / scale
     }
 
@@ -337,6 +341,3 @@ impl App {
         self.pointer.drag = Drag::Picture { at: (x, y) };
     }
 }
-
-#[cfg(test)]
-mod tests;

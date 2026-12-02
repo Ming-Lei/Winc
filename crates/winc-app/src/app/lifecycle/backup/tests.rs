@@ -53,6 +53,7 @@ fn stale_backups_are_removed_only_when_safe() {
 
 fn editor_group(pane: usize, tab: usize, active: bool) -> winc_config::TerminalGroup {
     winc_config::TerminalGroup {
+        other_dock: false,
         tabs: 1,
         share: 1.0,
         editor: Some(winc_config::TerminalEditor { pane, tab, active }),

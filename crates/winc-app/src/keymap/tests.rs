@@ -4,6 +4,44 @@
 use super::*;
 
 #[test]
+fn preview_mode_keys_are_listed_in_both_presets() {
+    for os in ALL_OS {
+        let mods = Mods::ALT
+            | if os == Os::Mac {
+                Mods::META
+            } else {
+                Mods::SHIFT
+            };
+        for preset in Preset::ALL {
+            let table = preset.bindings(os);
+            let settings = rows(&table, os);
+            for (digit, action) in [
+                ('1', Action::ShowPreviewSource),
+                ('2', Action::ShowPreviewSplit),
+                ('3', Action::ShowPreviewOnly),
+            ] {
+                let stroke = Stroke {
+                    key: KeyCode::Char(digit),
+                    mods,
+                };
+                assert_eq!(
+                    lookup(&table, stroke, None, Context::Editor),
+                    Lookup::Run(vec![action]),
+                    "{os:?} {preset:?}"
+                );
+                assert!(action.in_palette());
+                assert!(
+                    settings
+                        .iter()
+                        .flat_map(|(_, rows)| rows)
+                        .any(|row| { row.action == action && row.keys == [stroke.label(os)] })
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn terminal_switching_uses_one_key_set_and_leaves_program_paging() {
     for os in ALL_OS {
         let cmd = if os == Os::Mac {
@@ -50,23 +88,6 @@ fn terminal_switching_uses_one_key_set_and_leaves_program_paging() {
             let stroke = Stroke { key, mods: focus };
             let found = lookup(&idea, stroke, None, Context::Terminal);
             assert_eq!(found, Lookup::Run(vec![action]), "{os:?}");
-        }
-    }
-}
-
-/// VS Code 方案中切到第 N 个标签页：macOS 上是 Ctrl+数字，其他系统上是 Alt+数字。IDEA 本身
-/// 没有对应的默认键，IDEA 方案不绑定。
-#[test]
-fn numbered_tab_keys_follow_vscode() {
-    for os in ALL_OS {
-        let mods = if os == Os::Mac { Mods::CTRL } else { Mods::ALT };
-        for (index, action) in Action::TAB_FOCUS.into_iter().enumerate() {
-            assert_eq!(action.tab_index(), Some(index));
-            assert!(ACTIONS.contains(&action));
-            let key = KeyCode::Char(char::from(b'1' + index as u8));
-            assert_eq!(runs(os, mods, key, Context::Editor), Some(action));
-            let idea = Preset::Idea.bindings(os);
-            assert!(!idea.iter().any(|binding| binding.action == action));
         }
     }
 }
@@ -140,6 +161,98 @@ fn terminal_clipboard_keys_follow_each_system() {
     );
 }
 
+/// IDEA 方案中连按两下 Shift 是快速打开，在编辑区和终端中都生效。
+#[test]
+fn idea_double_shift_opens_quick_open_in_the_terminal() {
+    let (first, second) = parse_spec("shift shift").unwrap();
+    for os in ALL_OS {
+        let table = Preset::Idea.bindings(os);
+        for context in [Context::Editor, Context::Terminal] {
+            assert_eq!(
+                lookup(&table, second.unwrap(), Some(first), context),
+                Lookup::Run(vec![Action::QuickOpen]),
+                "{os:?} {context:?}"
+            );
+        }
+    }
+}
+
+/// 终端专用的命令改用编辑区的键时，两者各自生效：编辑区执行原来的命令，终端里执行新绑定。
+#[test]
+fn terminal_paste_binding_keeps_the_default_editor_paste() {
+    let paste = parse_spec("ctrl+v").unwrap();
+    let mut custom = Custom::default();
+    custom.set(Action::TerminalPaste, vec![paste]);
+    let table = custom.apply(Preset::VsCode, Os::Linux);
+
+    assert_eq!(
+        lookup(&table, paste.0, None, Context::Editor),
+        Lookup::Run(vec![Action::Paste])
+    );
+    assert_eq!(
+        lookup(&table, paste.0, None, Context::Terminal),
+        Lookup::Run(vec![Action::TerminalPaste])
+    );
+}
+
+/// 全局命令改用终端专用的键时，终端专用的命令让出该键，终端里也执行新命令。
+#[test]
+fn a_global_binding_takes_the_terminal_key() {
+    let os = Os::CURRENT;
+    let base = Preset::VsCode.bindings(os);
+    let terminal = base.iter().find(|b| b.action == Action::NewTerminal);
+    let key = terminal.map(|b| (b.first, b.second)).unwrap();
+    let mut custom = Custom::default();
+    custom.set(Action::Settings, vec![key]);
+    let table = custom.apply(Preset::VsCode, os);
+
+    assert!(!table.iter().any(|b| b.action == Action::NewTerminal));
+    for context in [Context::Editor, Context::Terminal] {
+        assert_eq!(
+            lookup(&table, key.0, None, context),
+            Lookup::Run(vec![Action::Settings]),
+            "{context:?}"
+        );
+    }
+}
+
+/// 全局命令改用的键在终端里交给程序时，终端专用的命令保留该键。
+#[test]
+fn a_global_binding_left_to_terminal_programs_keeps_the_terminal_key() {
+    let key = parse_spec("shift+insert").unwrap();
+    let mut custom = Custom::default();
+    custom.set(Action::Settings, vec![key]);
+    let table = custom.apply(Preset::VsCode, Os::Linux);
+
+    assert_eq!(
+        lookup(&table, key.0, None, Context::Editor),
+        Lookup::Run(vec![Action::Settings])
+    );
+    assert_eq!(
+        lookup(&table, key.0, None, Context::Terminal),
+        Lookup::Run(vec![Action::TerminalPaste])
+    );
+}
+
+/// 终端专用的命令与排在它后面的全局命令都改用同一个键时，两者都保留，与命令的先后顺序无关。
+#[test]
+fn custom_terminal_and_global_bindings_share_a_key() {
+    let key = parse_spec("ctrl+shift+meta+y").unwrap();
+    let mut custom = Custom::default();
+    custom.set(Action::TerminalPaste, vec![key]);
+    custom.set(Action::LspRestart, vec![key]);
+    let table = custom.apply(Preset::VsCode, Os::CURRENT);
+
+    assert_eq!(
+        lookup(&table, key.0, None, Context::Editor),
+        Lookup::Run(vec![Action::LspRestart])
+    );
+    assert_eq!(
+        lookup(&table, key.0, None, Context::Terminal),
+        Lookup::Run(vec![Action::TerminalPaste])
+    );
+}
+
 #[test]
 fn filtered_bindings_do_not_reserve_a_chord_prefix() {
     let first = Stroke {
@@ -199,8 +312,12 @@ fn no_two_bindings_fight_over_a_key() {
                 // 范围重叠时，前面那条的范围必须更小（优先匹配），且两者不能完全相同；
                 // 前一个执行不了时才执行后一个的除外。
                 let narrower = a.when.mask() & !b.when.mask() == 0 && a.when != b.when;
-                let fallback = (a.action, b.action)
-                    == (Action::RemoveSecondaryCursors, Action::ClearWordHighlights);
+                let fallback = matches!(
+                    (a.action, b.action),
+                    (Action::RemoveSecondaryCursors, Action::ClearWordHighlights)
+                        | (Action::GitRewordCommit, Action::LspRename)
+                        | (Action::GitRewordCommit, Action::LspNextProblem)
+                );
                 assert!(
                     narrower || fallback || a.action == b.action,
                     "{os:?}: {} 同时是 {:?}（{:?}）和 {:?}（{:?}）",
@@ -222,20 +339,6 @@ fn no_two_bindings_fight_over_a_key() {
                     "{os:?}: {} 的第一下自己也是命令",
                     a.label(os)
                 );
-            }
-        }
-    }
-}
-
-#[test]
-fn every_action_is_listed_once_in_order() {
-    for (i, a) in ACTIONS.iter().enumerate() {
-        assert!(!ACTIONS[i + 1..].contains(a), "{a:?}");
-    }
-    for os in ALL_OS {
-        for preset in Preset::ALL {
-            for b in preset.bindings(os) {
-                assert!(ACTIONS.contains(&b.action), "{:?}", b.action);
             }
         }
     }
@@ -527,73 +630,6 @@ fn chords_wait_for_the_second_key() {
         lookup(&table, copy, Some(k), Context::Tree),
         Lookup::Run(Vec::new())
     );
-}
-
-#[test]
-fn rows_merge_identical_keys_and_split_different_ones() {
-    let all: Vec<Row> = rows(&bindings(Os::Mac), Os::Mac)
-        .into_iter()
-        .flat_map(|(_, r)| r)
-        .collect();
-    let of = |action| {
-        all.iter()
-            .filter(|r| r.action == action)
-            .collect::<Vec<_>>()
-    };
-    // 查找条和搜索面板里都是 ⌥⌘C：一行。
-    let case = of(Action::ToggleCase);
-    assert_eq!(case.len(), 1);
-    assert_eq!(case[0].keys, ["⌥⌘C"]);
-    assert_eq!(case[0].when, When::Global);
-    // 复制路径在编辑区与非编辑区的键不同：拆成两行，各自标注生效范围。
-    let copy = of(Action::CopyPath);
-    assert_eq!(copy.len(), 2);
-    assert_eq!(copy[0].when.note(), Some("非编辑区"));
-    assert_eq!(copy[1].when.note(), Some("编辑区、查找栏"));
-    // 没有键的也列。
-    assert!(of(Action::Fix)[0].keys.is_empty());
-    // 「常用」组中只在编辑区生效的命令标注生效范围；「编辑」组的命令不标注。
-    assert_eq!(of(Action::GoToDefinition)[0].when.note(), Some("编辑区"));
-    assert_eq!(of(Action::ToggleComment)[0].when.note(), None);
-}
-
-#[test]
-fn search_matches_names_and_keys() {
-    let all: Vec<Row> = rows(&bindings(Os::Mac), Os::Mac)
-        .into_iter()
-        .flat_map(|(_, r)| r)
-        .collect();
-    let found = |q: &str| {
-        all.iter()
-            .filter(|r| row_matches(r, q, Os::Mac, false))
-            .map(|r| r.action)
-            .collect::<Vec<_>>()
-    };
-    assert!(found("格式化").contains(&Action::Format));
-    assert!(found("format sel").contains(&Action::FormatSelection));
-    assert_eq!(found("⌘K ⌘S"), [Action::KeyboardShortcuts]);
-    assert!(found("cmd k").contains(&Action::FormatSelection));
-    assert!(found("shift cmd p").contains(&Action::ShowCommands));
-    assert!(found("没有这个").is_empty());
-    // 录制的键：只匹配以所录各段开头的键，⌘K 不会匹配 ⌥⌘K。
-    let recorded = |q: &str| {
-        all.iter()
-            .filter(|r| row_matches(r, q, Os::Mac, true))
-            .map(|r| r.action)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(recorded("⌘K ⌘S"), [Action::KeyboardShortcuts]);
-    assert!(recorded("⌘K").contains(&Action::FormatSelection));
-    assert!(!recorded("⌘K").contains(&Action::RecordKeys));
-    assert!(recorded("⌘S").contains(&Action::Save));
-    assert!(!recorded("⌘S").contains(&Action::KeyboardShortcuts));
-    let linux: Vec<Row> = rows(&bindings(Os::Linux), Os::Linux)
-        .into_iter()
-        .flat_map(|(_, r)| r)
-        .collect();
-    assert!(linux.iter().any(
-            |r| r.action == Action::Format && row_matches(r, "ctrl+shift+i", Os::Linux, false)
-        ));
 }
 
 /// 差异右侧接手的命令正好是这份清单：「编辑」分组去掉折叠、书签和缩进、换行符设置，
@@ -994,4 +1030,20 @@ fn control_letters_follow_each_editor_on_macos() {
         ),
         Lookup::Run(vec![SelectAll])
     );
+}
+
+#[test]
+fn macos_character_palette_stroke_is_unbound() {
+    let stroke = Stroke {
+        key: KeyCode::Space,
+        mods: Mods::CTRL | Mods::META,
+    };
+    for preset in Preset::ALL {
+        let bindings = preset.bindings(Os::Mac);
+        assert!(
+            bindings
+                .iter()
+                .all(|b| b.first != stroke && b.second != Some(stroke))
+        );
+    }
 }

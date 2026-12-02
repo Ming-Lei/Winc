@@ -547,6 +547,7 @@ fn draw_context(
             relative: place.relative.clone(),
             line: n,
             col: None,
+            protocol_range: None,
             preview: text.replace('\t', "    "),
             marks,
         };
@@ -587,6 +588,7 @@ mod tests {
             relative: "a.md".into(),
             line: 5,
             col: Some(col),
+            protocol_range: None,
             preview: "…ue, for example \"Fixes #123\". -->".into(),
             marks: std::iter::once(25..28).collect(),
         };

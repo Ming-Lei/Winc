@@ -5,6 +5,8 @@
 //! ⇧Tab 的列表缩进与退出；`fence` 在围栏行末尾补全闭围栏。只读光标所在行及其上方若干行，
 //! 不依赖解析结果，因此输入快于后台解析时结果仍正确。
 
+use pulldown_cmark::{Event, Parser, Tag};
+
 /// 往上找上一层列表项时最多读取的行数（行，取自调参）。
 ///
 /// 列表项之间隔着很多空行时不再向上找，避免每次回车都扫描到文档开头。
@@ -240,11 +242,12 @@ pub fn enter<'a>(
             after: 0,
             text: format!("\n{before}"),
         },
-        // 段落、标题：另起一段。光标在行尾、其后还有一行时，把这一行末尾的换行也替换掉：下一行
-        // 属于同一段时成为新的一段，光标落在它的开头；下一行是空行时光标所在的新空行之后不多出
-        // 一个空行。
+        // 段落、标题：另起一段。光标在行尾、下一行是空行或仍属于这一段（见 [`continues`]）时，
+        // 把这一行末尾的换行也替换掉：续行成为新的一段，光标落在它的开头；空行时光标所在的新
+        // 空行之后不多出一个空行。下一行是另一个块的开头时它保持原样，新的一段在它前面另起。
         None => {
-            let joined = after.is_empty() && next.is_some();
+            let joined = after.is_empty()
+                && next.is_some_and(|next| next.trim().is_empty() || continues(before, next));
             Edit {
                 before: 0,
                 after: usize::from(joined),
@@ -252,6 +255,25 @@ pub fn enter<'a>(
             }
         }
     }
+}
+
+/// `next` 是否仍属于以 `line` 结尾的这一段：按预览使用的语法规则解析这两行，`next` 既没有
+/// 开始新块（标题、列表、引用、代码块、分隔线、HTML 块），也没有使 `line` 成为 Setext 标题。
+///
+/// 单独成行的 `$$` 公式在预览中单独成块，同样不算续行。只解析这两行，耗时与两行的长度成正比。
+fn continues(line: &str, next: &str) -> bool {
+    if next.trim_start().starts_with("$$") {
+        return false;
+    }
+    let text = format!("{line}\n{next}\n");
+    let split = line.len() + 1;
+    Parser::new_ext(&text, super::syntax::options())
+        .into_offset_iter()
+        .find_map(|(event, range)| match event {
+            Event::Start(Tag::Paragraph) => Some(range.start < split && range.end > split),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// `text` 是否只有标题的标记：至多 3 个空格的缩进、1 至 6 个 `#`，以及其后的空白。

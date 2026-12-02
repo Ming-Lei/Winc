@@ -92,6 +92,10 @@ pub struct Layout {
     pub terminal: Rect,
     /// 编辑区和终端面板之间的间距：面板在下方时上下拖动调整高度，在右侧时左右拖动调整宽度。
     pub terminal_divider: Rect,
+    /// 默认位置另一侧的终端面板卡片，关闭时尺寸为 0。
+    pub other_terminal: Rect,
+    /// 编辑区和另一侧终端面板之间的间距，拖动时调整该面板尺寸。
+    pub other_terminal_divider: Rect,
     /// 编辑区一栏（顶栏那一行连同下面的编辑区），终端面板最大化时铺满这一栏；面板关闭时尺寸
     /// 为 0。
     pub column: Rect,
@@ -235,6 +239,8 @@ impl Layout {
             status,
             terminal: Rect::default(),
             terminal_divider: Rect::default(),
+            other_terminal: Rect::default(),
+            other_terminal_divider: Rect::default(),
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),
@@ -357,7 +363,7 @@ pub fn scrollbar_thumb(track: Rect, scroll: f32, content: f32) -> Option<Rect> {
 /// 也不超出滚动条的可点击区域（[`SCROLLBAR_HIT`]）。
 pub const GIT_LANE: (f32, f32) = (11.0, 3.0);
 
-/// 概览标尺中查找结果、选中文字出现位置与书签一列标记的参数（离轨道右边的距离，宽度），
+/// 概览标尺中诊断、查找结果、选中文字出现位置与书签一列标记的参数（离轨道右边的距离，宽度），
 /// 逻辑像素。
 ///
 /// 宽度与 [`GIT_LANE`] 相同，居中于滑块所在的一列；该列绘制为圆头，
@@ -390,6 +396,11 @@ impl Ruler {
             clip: track,
             total: total.max(1),
         }
+    }
+
+    /// 轨道上 1 逻辑像素对应的显示行数，向上取整，至少为 1。
+    pub fn rows_per_pixel(&self) -> usize {
+        (self.total as f32 / self.height.max(1.0)).ceil().max(1.0) as usize
     }
 
     /// 第 `row` 个显示行的上沿在轨道上的位置。

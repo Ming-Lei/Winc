@@ -15,8 +15,10 @@ impl App {
             self.activate_terminal_tab(index);
             self.focus = Focus::Terminal;
             self.terminal.strip.revealed = None;
-            if !self.terminal.open {
-                self.set_terminal_open(true);
+            let dock = self.terminal.group_dock(self.terminal.group_at);
+            if !self.terminal.dock_visible(dock) {
+                self.reveal_terminal_dock(dock);
+                self.set_dock_open(dock, true);
                 self.relayout();
             }
             self.reset_blink();
@@ -49,7 +51,7 @@ impl App {
 
     /// 查找当前窗口中的按键，被终端输入策略排除的命令也不占用组合键第一段。
     ///
-    /// macOS 上带 ⌘ 的组合不会发送给程序，让出后按键只会失效，因此不参与让出。
+    /// macOS 上带 ⌘ 的组合和连按两下修饰键不会发送给程序，让出后按键只会失效，因此不参与让出。
     pub(in crate::app) fn lookup_shortcut(
         &self,
         stroke: Stroke,
@@ -85,7 +87,9 @@ impl App {
                 {
                     return false;
                 }
-                if cfg!(target_os = "macos") && binding.first.mods.has(Mods::META) {
+                if binding.double_tap()
+                    || cfg!(target_os = "macos") && binding.first.mods.has(Mods::META)
+                {
                     return true;
                 }
                 // 单按 Ctrl 的开关面板键（Ctrl+J）在程序里是换行：终端应用优先时交给程序。
@@ -151,6 +155,8 @@ fn terminal_reserved(action: Action) -> bool {
         action,
         Action::ToggleTerminal
             | Action::ToggleTerminalPanel
+            | Action::ToggleOtherTerminalPanel
+            | Action::MoveTerminalToOtherDock
             | Action::NewTerminal
             | Action::NewEditorTerminal
             | Action::CloseTerminal

@@ -27,6 +27,7 @@ haskell
 elixir
 erlang
 julia
+matlab
 clojure
 ocaml
 fsharp

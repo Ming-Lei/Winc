@@ -129,6 +129,7 @@ pub fn run() {
     let (config, mut problems) = Config::load();
     set_locale(config.language.unwrap_or_default().resolve());
     problems.extend(keymap::install_from(&config));
+    app::install_extension_languages(&config);
     for problem in &problems {
         eprintln!("winc: {problem}");
     }
@@ -317,6 +318,7 @@ pub fn run() {
     (app.editor).set_align_columns(app.config.align_columns != Some(false));
     app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
     app.state = state;
+    app.vim_restore_history();
     if restored_folder {
         app.restore_launch_group();
     }

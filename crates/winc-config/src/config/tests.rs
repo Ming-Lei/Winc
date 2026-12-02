@@ -2,6 +2,37 @@
 
 use super::*;
 
+#[test]
+fn leading_whitespace_round_trips() {
+    let input = r#"{"editor":{"renderWhitespace":"leading"}}"#;
+    let (config, problems) = Config::parse(input);
+    assert!(problems.is_empty());
+    assert_eq!(config.render_whitespace, Some(RenderWhitespace::Leading));
+    assert_eq!(Json::parse(&config.to_json()), Json::parse(input));
+}
+
+#[test]
+fn auto_pair_switches_round_trip_independently() {
+    for pair in AutoPair::ALL {
+        for enabled in [false, true] {
+            let mut config = Config::default();
+            config.auto_pairs.set(pair, Some(enabled));
+            assert!(config.is_set(pair.key()));
+            assert_eq!(Config::parse(&config.to_json()), (config.clone(), vec![]));
+            for other in AutoPair::ALL {
+                assert_eq!(config.auto_pairs.enabled(other), other != pair || enabled);
+            }
+            config.unset(pair.key());
+            assert_eq!(config, Config::default());
+        }
+    }
+
+    let (config, problems) = Config::parse(r#"{"editor":{"autoPairParentheses":"false"}}"#);
+    assert_eq!(config, Config::default());
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains(AutoPair::Parentheses.key()));
+}
+
 /// `editor.autoSave` 读三个取值，也读早先版本的开关。
 #[test]
 fn auto_save_reads_its_values_and_the_old_switch() {
@@ -126,6 +157,7 @@ fn reads_every_field() {
                 "editor": {
                     "font": "Helvetica Neue",
                     "size": 14.5,
+                    "lineHeight": 1.5,
                     "tabWidth": 2
                 },
                 "ui": {
@@ -146,6 +178,7 @@ fn reads_every_field() {
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(config.editor_font.as_deref(), Some("Helvetica Neue"));
     assert_eq!(config.editor_size, Some(14.5));
+    assert_eq!(config.editor_line_height, Some(1.5));
     assert_eq!(config.tab_width, Some(2));
     assert_eq!(
         config.ui_font.as_deref(),
@@ -190,7 +223,7 @@ fn bad_values_are_reported_and_ignored() {
     let (whitespace, why) = Config::parse(r#"{"editor": {"renderWhitespace": "boundary"}}"#);
     assert_eq!(whitespace.render_whitespace, None);
     assert!(
-        why[0].contains("none、selection、trailing 或 all"),
+        why[0].contains("none、selection、leading、trailing 或 all"),
         "{why:?}"
     );
     let (fraction, why) = Config::parse(r#"{"editor": {"tabWidth": 2.5}}"#);
@@ -297,6 +330,41 @@ fn remote_local_folders_are_normalised_and_checked() {
     );
 }
 
+/// `editor.extensionLanguages`：扩展名去掉开头的点、转成小写，语言写名字也存成 id；不是扩展名
+/// 的键、认不出的语言和不是字符串的值逐项报告。
+#[test]
+fn extension_languages_are_normalised_and_checked() {
+    let (config, problems) = Config::parse(
+        r#"{"editor": {"extensionLanguages": {
+                ".UX": "Vue",
+                "tpl": "html",
+                "d.ts": "typescript",
+                "": "json",
+                "mdx2": "cobol",
+                "conf": 1
+            }}}"#,
+    );
+    assert_eq!(
+        config.extension_languages,
+        BTreeMap::from([
+            ("tpl".to_string(), "html".to_string()),
+            ("ux".to_string(), "vue".to_string()),
+        ])
+    );
+    for expected in [
+        "editor.extensionLanguages 中的「d.ts」不是扩展名",
+        "editor.extensionLanguages 中的「」不是扩展名",
+        "editor.extensionLanguages 中有无法识别的语言「cobol」",
+        "editor.extensionLanguages.conf 应为字符串",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(expected)),
+            "{expected}：{problems:?}"
+        );
+    }
+    assert_eq!(problems.len(), 4, "{problems:?}");
+}
+
 #[test]
 fn project_configs_only_read_the_format_section() {
     let (config, problems) = Config::parse_project(
@@ -353,6 +421,7 @@ fn round_trips_through_json() {
     let config = Config {
         editor_font: Some("Menlo".to_string()),
         editor_size: Some(14.0),
+        editor_line_height: Some(1.6),
         editor_font_weight: Some(500),
         editor_font_ligatures: Some(true),
         editor_rulers: vec![80, 120],
@@ -378,8 +447,10 @@ fn round_trips_through_json() {
         restore_folder: Some(false),
         new_file_on_startup: Some(true),
         default_language: Some("markdown".to_string()),
+        extension_languages: BTreeMap::from([("ux".to_string(), "vue".to_string())]),
         detect_language_on_paste: Some(false),
         drag_and_drop: Some(false),
+        auto_pairs: AutoPairs::default(),
         open_folder_in_new_window: Some(true),
         sticky_scroll: Some(false),
         word_wrap: Some(true),
@@ -389,6 +460,9 @@ fn round_trips_through_json() {
         mark_unsaved_changes: Some(true),
         outline: Some(false),
         render_whitespace: Some(RenderWhitespace::Trailing),
+        bracket_pair_guides: Some(BracketGuides::Active),
+        bracket_pair_guides_horizontal: Some(BracketGuides::All),
+        highlight_active_bracket_pair: Some(false),
         diff_inline: Some(true),
         diff_collapse_unchanged: Some(false),
         line_numbers: Some(false),
@@ -499,6 +573,9 @@ fn round_trips_through_json() {
         )]),
         fix_on_save: Some(true),
         fix_commands: BTreeMap::from([("python".to_string(), "ruff check --fix -".to_string())]),
+        lsp_enabled: Some(false),
+        lsp_auto_start: Some(true),
+        lsp_commands: BTreeMap::from([("python".to_owned(), "pylsp".to_owned())]),
     };
 
     let (parsed, problems) = Config::parse(&config.to_json());
@@ -1007,4 +1084,26 @@ fn split_preview_position_defaults_to_right_and_round_trips() {
     assert_eq!(invalid.split_preview_left, None);
     assert_eq!(problems.len(), 1);
     assert!(problems[0].contains("markdown.splitPreviewPosition"));
+}
+
+/// `editor.bracketPairGuides` 和 `editor.bracketPairGuidesHorizontal` 读三个取值。
+#[test]
+fn bracket_guides_read_their_values() {
+    for (value, expected) in [
+        ("false", BracketGuides::Off),
+        ("true", BracketGuides::All),
+        (r#""active""#, BracketGuides::Active),
+    ] {
+        let text = format!(
+            r#"{{"editor":{{"bracketPairGuides":{value},"bracketPairGuidesHorizontal":{value}}}}}"#
+        );
+        let (config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.bracket_pair_guides, Some(expected));
+        assert_eq!(config.bracket_pair_guides_horizontal, Some(expected));
+        assert_eq!(Config::parse(&config.to_json()).0, config);
+    }
+    let (config, problems) = Config::parse(r#"{"editor":{"bracketPairGuides":"all"}}"#);
+    assert_eq!(config.bracket_pair_guides, None);
+    assert!(!problems.is_empty());
 }

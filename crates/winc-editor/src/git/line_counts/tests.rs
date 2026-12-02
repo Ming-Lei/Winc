@@ -1,5 +1,6 @@
 use std::process::Command;
 
+use super::super::tests::fixtures::{init_repo, remove_repo, set_identity};
 use super::super::tests::real_git;
 use super::*;
 
@@ -39,10 +40,8 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
             .unwrap();
         assert!(out.status.success(), "{:?}: {:?}", args, out.stderr);
     };
-    sh(&["init", "-q", "-b", "main"]);
-    sh(&["config", "user.name", "Test"]);
-    sh(&["config", "user.email", "test@example.com"]);
-    sh(&["config", "commit.gpgsign", "false"]);
+    init_repo(&root);
+    set_identity(&root, "Test", "test@example.com");
     sh(&["config", "core.autocrlf", "false"]);
 
     // 首次提交前（无 HEAD）：暂存新增后又在工作区追加一行。
@@ -106,5 +105,5 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     assert_eq!(counts.unstaged_of(find(&untracked)), None);
     assert_eq!(counts.whole_of(find(&untracked)), None);
 
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = remove_repo(&dir);
 }

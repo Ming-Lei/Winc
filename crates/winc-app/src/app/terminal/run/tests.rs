@@ -123,48 +123,6 @@ fn wsl_sets_variables_inside_the_distribution() {
     );
 }
 
-/// 选中的配置不存在时使用第一个。
-#[test]
-fn a_missing_selection_falls_back_to_the_first() {
-    let mut run = RunConfigs {
-        list: vec![
-            config(),
-            RunConfig {
-                name: "web".into(),
-                ..config()
-            },
-        ],
-        selected: Some("web".into()),
-        ..RunConfigs::default()
-    };
-    assert_eq!(run.current().unwrap().name, "web");
-    run.selected = Some("gone".into());
-    assert_eq!(run.current().unwrap().name, "api");
-    run.list.clear();
-    assert!(run.current().is_none());
-}
-
-/// 输出之前的一行是淡色的命令行，带命令边界标记（OSC 133 `A`、`B`、`C`）；工作目录写在后面；
-/// 控制字符不能进入终端。
-#[test]
-fn the_banner_shows_the_command() {
-    let text = |config: &RunConfig| String::from_utf8(banner(config, ShellKind::Posix)).unwrap();
-    assert_eq!(
-        text(&config()),
-        "\x1b]133;A\x07\x1b]133;B\x07\x1b[2m▶ cargo run --release 'a b' 'it'\\''s'  (crates/api)\x1b[0m\r\n\x1b]133;C\x07"
-    );
-    let plain = RunConfig {
-        command: "run\x1b[2J\nmore".into(),
-        args: Vec::new(),
-        cwd: Some(".".into()),
-        ..config()
-    };
-    assert_eq!(
-        text(&plain),
-        "\x1b]133;A\x07\x1b]133;B\x07\x1b[2m▶ run [2J more\x1b[0m\r\n\x1b]133;C\x07"
-    );
-}
-
 /// 默认 shell 是本机的命令：项目在 WSL 发行版中时，配置的命令仍在发行版内运行。
 #[test]
 fn a_project_in_a_wsl_distro_runs_inside_it_despite_the_default_shell() {

@@ -8,7 +8,6 @@ editor-reading-progress = 正在读取「{ $name }」… { $percent }%
 editor-reading-failed = 无法读取「{ $name }」
 editor-open-in-browser = 在浏览器中查看
 editor-open-anyway = 以文本打开
-editor-open-with-default-app = 用默认应用打开
 editor-retry = 重试
 editor-welcome-open = 打开文件或目录
 editor-welcome-open-file = 打开文件
@@ -46,6 +45,7 @@ editor-word-wrap-on-table = 按列对齐的表格不支持自动换行，关闭�
 editor-word-wrap-on = 已开启自动换行
 editor-word-wrap-off = 已关闭自动换行
 editor-fold-large = 文件过大，无法折叠
+editor-bracket-guides-large = 文件过大，无法显示括号对引导线
 editor-large-whole-file = 文件过大，无法对整个文件执行此操作
 
 ## 书签、符号、定义和用法。
@@ -119,6 +119,8 @@ editor-moved-while-saving = 文件在保存期间被移走
 editor-large-cannot-compare = 文件过大，无法比较
 editor-compare-no-text = 当前标签页中没有可比较的文本
 editor-compare-clipboard-empty = 剪贴板中没有文字
+editor-compare-changed = 比较之后文件已有改动，已刷新比较
+editor-compare-copy-edited = 复制之后文件又有修改，请在文件的标签页中撤销
 editor-compare-clipboard-too-large = 剪贴板中的文字过大，无法比较
 editor-compare-clipboard-identical = 「{ $name }」与剪贴板中的文字相同
 editor-compare-clipboard-identical-selection = 所选内容与剪贴板中的文字相同

@@ -920,7 +920,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         )),
         Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Maximize) => {
             let rect = app.terminal_hovered_hit(hit)?;
-            let label = if app.terminal.maximized {
+            let label = if app
+                .terminal
+                .dock(app.terminal.group_dock(app.terminal_group_under_pointer()?))
+                .maximized
+            {
                 t!("terminal-restore-panel")
             } else {
                 t!("terminal-maximize-panel")
@@ -934,11 +938,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Position) => {
             let rect = app.terminal_hovered_hit(hit)?;
-            let label = if app.terminal_right() {
-                t!("terminal-dock-bottom")
-            } else {
-                t!("terminal-dock-right")
-            };
+            let label =
+                if app.dock_right(app.terminal.group_dock(app.terminal_group_under_pointer()?)) {
+                    t!("terminal-dock-bottom")
+                } else {
+                    t!("terminal-dock-right")
+                };
             Some((rect, label.to_owned()))
         }
         Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::SearchDialog) => {
@@ -950,7 +955,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.terminal_hovered_hit(hit)?;
             Some((
                 rect,
-                with_key(t!("terminal-hide-panel"), Some(Action::ToggleTerminalPanel)),
+                with_key(
+                    t!("terminal-hide-panel"),
+                    (app.terminal.group_dock(app.terminal_group_under_pointer()?)
+                        == crate::app::terminal::Dock::Primary)
+                        .then_some(Action::ToggleTerminalPanel),
+                ),
             ))
         }
         Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Run(button)) => {
@@ -984,7 +994,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::StatusMessage => Some((app.hits.status_message?, app.status_text()?.into_owned())),
         Hover::Status(item @ crate::app::StatusItem::Terminal) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = if app.terminal.open {
+            let label = if app.terminal.primary.open {
                 t!("terminal-hide-panel")
             } else {
                 t!("terminal-show-panel")
@@ -1025,6 +1035,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 false => t!("cmd-go-to-line"),
             };
             Some((rect, with_key(label, Some(Action::GoToLine))))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Lsp) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, app.lsp_status_tip()?))
         }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1199,35 +1213,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             app.commit_parts().commit_menu,
             t!("workspace-tip-commit-menu").to_owned(),
         )),
-        Hover::Combined(hit) => {
-            use crate::app::git::combined::CombinedHit;
-            let rect = app.hits.combined.iter().find(|(_, h)| *h == hit)?.0;
-            let tip = match hit {
-                CombinedHit::OpenFile(_) => t!("git-combined-open-file").to_owned(),
-                CombinedHit::OpenDiff(_) => t!("git-combined-open-diff").to_owned(),
-                CombinedHit::Previous => with_key(
-                    t!("git-combined-previous"),
-                    Some(Action::PreviousDifference),
-                ),
-                CombinedHit::Next => {
-                    with_key(t!("git-combined-next"), Some(Action::NextDifference))
-                }
-                CombinedHit::Collapse if app.combined_collapses() => {
-                    t!("workspace-tip-expand-unchanged").to_owned()
-                }
-                CombinedHit::Collapse => t!("workspace-tip-collapse-unchanged").to_owned(),
-                CombinedHit::Layout if app.editor.diff_unified => {
-                    t!("workspace-tip-diff-side-by-side").to_owned()
-                }
-                CombinedHit::Layout => t!("workspace-tip-diff-inline").to_owned(),
-                CombinedHit::View => with_key(
-                    t!("settings-git-combined-diff"),
-                    Some(Action::GitToggleCombinedDiff),
-                ),
-                CombinedHit::Header(_) => return None,
-            };
-            Some((rect, tip))
-        }
+        Hover::Combined(hit) => crate::view::diff::combined::tooltip(app, hit),
         Hover::Commit(target) => {
             let rect = app
                 .commit_parts()
@@ -1243,6 +1229,9 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             }
             if target == CommitTarget::Refresh {
                 return Some((rect, t!("workspace-tip-git-refresh").to_owned()));
+            }
+            if target == CommitTarget::CollapseAll {
+                return Some((rect, t!("menu-commit-collapse-all").to_owned()));
             }
             Some((rect, t!("workspace-tip-more-actions").to_owned()))
         }
@@ -1272,6 +1261,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::RulerChange(hunk) => app.ruler_tip(hunk),
         Hover::Blame(line) => app.blame_tip(line),
+        Hover::InlineBlame(line) => app.inline_blame_tip(line),
         Hover::LatexStatus => Some((app.hits.latex_status, app.latex_status_tip()?)),
         Hover::LatexProblem(line) => app.latex_problem_tip(line),
         Hover::Change(target) => {
@@ -1338,6 +1328,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 DiffTarget::FilesLayout => t!("workspace-tip-show-as-list").to_owned(),
                 // 文件栏里截短或改过名的文件：完整路径；其余文件不提示。
                 DiffTarget::File(i) => app.log_diff_file_tip(i)?,
+                DiffTarget::CopyHunk(_, winc_editor::diff_view::LEFT) => {
+                    with_key(t!("cmd-diff-copy-to-left"), Some(Action::DiffCopyToLeft))
+                }
+                DiffTarget::CopyHunk(..) => {
+                    with_key(t!("cmd-diff-copy-to-right"), Some(Action::DiffCopyToRight))
+                }
                 DiffTarget::Revert(_) => with_key(
                     t!("workspace-tip-revert-to-left"),
                     Some(Action::GitRevertChange),

@@ -121,6 +121,8 @@ pub struct Wheel {
     pub(in crate::app) pixel_at: Option<Instant>,
     /// 当前触控板手势锁定的方向；手势尚未产生位移时为 `None`。
     pub(crate) axis: Option<Axis>,
+    /// 当前触控板手势是否开始于可以滚动的语言提示卡片上；只有这样的手势滚动卡片。
+    pub(in crate::app) on_tip: bool,
     /// 最近一次触控板或触摸滚动的时刻，见 [`SCROLL_INPUT_HOLD`]。
     pub(in crate::app) input_at: Option<Instant>,
     /// 编辑区横向滚动中尚未体现在滚动位置上的距离（逻辑像素）。
@@ -154,6 +156,10 @@ impl App {
     ///
     /// 用于没有手势信息的来源（触摸滚动）；窗口的滚轮事件经 [`Self::scroll_by_wheel`] 处理。
     pub(in crate::app) fn on_wheel(&mut self, delta: MouseScrollDelta) {
+        if self.lsp_tip_wheel(delta) {
+            return;
+        }
+        self.dismiss_lsp_tooltip();
         self.scroll_by_wheel(delta, false);
     }
 
@@ -164,7 +170,12 @@ impl App {
     /// （[`WheelGlide`]），触控板的滚动量立即生效。
     pub(in crate::app) fn scroll_by_wheel(&mut self, delta: MouseScrollDelta, gesture: bool) {
         self.dismiss_hint();
-        let scale = self.frame.renderer.as_ref().map_or(1.0, Renderer::scale);
+        self.dismiss_lsp_hover();
+        let scale = self
+            .frame
+            .renderer
+            .as_ref()
+            .map_or(1.0, |renderer| renderer.scale());
         let (dx, dy) = match delta {
             MouseScrollDelta::LineDelta(x, y) => {
                 let (step_x, step_y) = self.wheel_step();
@@ -229,7 +240,7 @@ impl App {
             return false;
         };
         let (mouse_x, mouse_y) = self.pointer.mouse;
-        (x.abs() >= 1.0 || y.abs() >= 1.0) && !self.layout.terminal.contains(mouse_x, mouse_y)
+        (x.abs() >= 1.0 || y.abs() >= 1.0) && self.terminal_dock_at(mouse_x, mouse_y).is_none()
     }
 
     /// 鼠标滚轮滚动一格的距离（逻辑像素），依次为横向和竖直。
@@ -241,7 +252,7 @@ impl App {
     /// - 其他系统上为 `WHEEL_NOTCH`。
     pub(in crate::app) fn wheel_step(&self) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
-        if self.layout.terminal.contains(x, y) {
+        if self.terminal_dock_at(x, y).is_some() {
             return (
                 self.metrics.terminal_cell * 3.0,
                 self.fonts.terminal_line_height * 3.0,

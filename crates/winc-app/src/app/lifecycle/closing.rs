@@ -87,6 +87,7 @@ impl App {
     /// 处理用户发起的退出：开了关闭前确认（`confirm_close`）时先询问，之后同
     /// [`App::request_quit`]。
     pub(crate) fn ask_quit(&mut self) {
+        self.cancel_lsp_rename();
         if !self.ask_before_close(CloseRequest::Quit) {
             self.request_quit();
         }
@@ -95,6 +96,7 @@ impl App {
     /// 处理关闭窗口：标题栏左侧的关闭按钮、`⇧⌘W`，以及没有标签时的 `⌘W`；开了关闭前确认
     /// 时先询问。
     pub(in crate::app) fn request_close_window(&mut self) {
+        self.cancel_lsp_rename();
         if !self.ask_before_close(CloseRequest::CloseWindow) {
             self.close_window_confirmed();
         }
@@ -194,7 +196,7 @@ impl App {
 
     /// 处理关闭请求 `request`：没有修改的标签直接关闭，有未保存修改的先询问。
     ///
-    /// 退出时先备份未保存的内容（热退出），已备份的文档不再询问。
+    /// 退出、关闭目录窗口或切换目录时先备份未保存的内容，已备份的文档不再询问。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
         // 正在为关闭而保存或格式化时，等待其完成，不重复处理。
         if self.format.then_close.is_some() {
@@ -214,11 +216,14 @@ impl App {
             return;
         }
 
-        // 退出、关闭开着目录的窗口时先写入备份，已备份的文档不再询问（热退出），下次启动或再次
-        // 打开该目录时恢复。没开目录的窗口关闭后，这些备份没有恢复的时机，因此逐个询问。
+        // 已备份的文档在下次启动或再次打开原目录时恢复。没有打开目录的窗口单独关闭时逐个询问。
         let backed_up = match request {
             CloseRequest::Quit => self.back_up_for_quit(),
-            CloseRequest::CloseWindow if self.editor.workspace.is_some() => self.back_up_for_quit(),
+            CloseRequest::CloseWindow | CloseRequest::Switch(_)
+                if self.editor.workspace.is_some() =>
+            {
+                self.back_up_for_quit()
+            }
             _ => {
                 self.keep_no_backups();
                 Default::default()
@@ -384,6 +389,7 @@ impl App {
             }
             CloseRequest::CloseWindow => self.close_window_now(),
             CloseRequest::Switch(folder) => {
+                self.stage_closed_workspace();
                 self.remove_all_tabs();
                 self.close_all_terminal_tabs();
                 self.open_folder_now(&folder);
@@ -407,9 +413,7 @@ impl App {
     fn close_window_now(&mut self) {
         self.vim_persist();
         self.remember_window();
-        self.quit_backups();
-        self.remember_session();
-        self.leave_backups_on_disk();
+        self.stage_closed_workspace();
         for group in &mut self.terminal.groups {
             group.editor = None;
             group.shown = false;
@@ -419,7 +423,15 @@ impl App {
             self.close_folder_now();
         }
         self.close_settings();
+        self.leave_lsp();
         self.hide_window();
+    }
+
+    /// 在移除标签之前，仅保留已确认的备份，记录现场并交还备份目录的锁。
+    fn stage_closed_workspace(&mut self) {
+        self.quit_backups();
+        self.remember_session();
+        self.leave_backups_on_disk();
     }
 
     fn remove_all_tabs(&mut self) {
@@ -464,6 +476,7 @@ impl App {
             // 前台窗格的标签都关掉了：窗格跟着去掉。
             self.drop_empty_pane();
             self.forget_closed_panes();
+            self.lsp_documents_changed();
             self.relayout();
             self.request_redraw();
         }
@@ -480,6 +493,7 @@ impl App {
             self.vim_store_marks(id);
         }
         if let Some(doc) = self.editor.close(index) {
+            self.lsp_documents_changed();
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);

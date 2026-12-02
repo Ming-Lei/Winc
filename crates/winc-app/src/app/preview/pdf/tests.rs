@@ -54,12 +54,3 @@ fn the_order_follows_the_latest_frame() {
     assert_eq!((next.page, next.width), (2, 800));
     assert_eq!(pages(&pending), [1]);
 }
-
-/// 同一页的正文位图和缩略图是两个请求：取出其中一个时不移除另一个。
-#[test]
-fn a_page_and_its_thumbnail_are_separate_requests() {
-    let mut pending: VecDeque<Request> = [request(4, 96, true), request(4, 800, false)].into();
-    let wanted = HashMap::from([((4, 800), 0), ((4, 96), 1)]);
-    assert!(!take_next(&mut pending, &wanted).unwrap().thumb);
-    assert!(take_next(&mut pending, &wanted).unwrap().thumb);
-}

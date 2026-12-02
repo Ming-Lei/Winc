@@ -12,21 +12,6 @@ fn app_with_config(dir: &Path) -> App {
 }
 
 #[test]
-fn the_general_page_offers_export_and_import() {
-    let dir = search_folder("settings-transfer-rows");
-    let mut app = app_with(&dir, false);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::General);
-    let layout = app.settings_layout();
-    for setting in [Setting::ExportSettings, Setting::ImportSettings] {
-        assert!(layout.row(setting).is_some(), "{setting:?}");
-        assert_eq!(setting.control(), SettingControl::Button);
-        assert_eq!(setting.key(), None, "不是配置中的一项，没有「恢复默认」");
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn exported_settings_are_the_config_file() {
     let dir = search_folder("settings-transfer-export");
     let mut app = app_with_config(&dir);

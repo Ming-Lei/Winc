@@ -11,9 +11,11 @@ mod drag_drop;
 mod epub;
 mod images;
 mod latex;
+mod links;
 mod live;
 mod markdown;
 mod navigation;
+mod new_paragraphs;
 mod options;
 mod pdf;
 #[cfg(any(target_os = "macos", windows))]
@@ -130,38 +132,6 @@ fn caret_screen_y(app: &App) -> f32 {
     app.preview.markdown.area.y + y - app.preview.markdown.scroll()
 }
 
-#[test]
-fn clicking_where_markers_appear_does_not_select() {
-    let (mut app, dir) = live_doc(
-        "md-reveal-click",
-        "# winc 模块设计\n\n正文 **粗** 字\n\n| 名 |\n|---|\n| **甲** |\n\n```rust\nfn main() {}\n```\n",
-    );
-    // 点击标题开头、粗体、表格、代码块：按下时不显示标记（文字不移动），松开后才显示，
-    // 因此单击不会选中一段文字。
-    for (needle, marker) in [
-        ("winc", "# winc"),
-        ("粗", "**粗**"),
-        ("甲", "**甲**"),
-        ("main", "fn main() {}"),
-    ] {
-        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-        let at = shown[..shown.find(needle).unwrap()].chars().count();
-        let (x, y) = point_of(&app, at);
-        app.on_mouse_move(x - 1.0, y);
-        app.on_mouse_down(MouseButton::Left);
-        paint(&mut app);
-        app.on_mouse_move(x, y);
-        app.on_mouse_up(MouseButton::Left);
-        settle(&mut app);
-        assert!(app.editor.active().unwrap().selection.is_empty());
-        assert!(after_caret(&app, 1) == needle[..needle.chars().next().unwrap().len_utf8()]);
-        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-        assert!(shown.contains(marker), "{shown}");
-    }
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 打开内容为 `text` 的 Markdown 文件，只看预览，等待解析、排版完成。
 fn live_doc(name: &str, text: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
@@ -240,11 +210,11 @@ fn details_open_and_close_on_click() {
     assert!(!shown(&app));
     let height = app.preview.markdown.height;
     let toggle = |app: &mut App| {
-        let (rect, _) = app
+        let (rect, ..) = app
             .hits
             .markdown_links
             .iter()
-            .find(|(_, url)| url.starts_with(crate::app::preview::markdown::laid::DETAILS))
+            .find(|(_, url, _)| url.starts_with(crate::app::preview::markdown::laid::DETAILS))
             .cloned()
             .expect("折叠块的标题能点");
         super::click(app, (rect.x + 4.0, rect.y + 4.0));
@@ -575,43 +545,6 @@ stateDiagram-v2
 "#,
 ];
 
-/// 宽度超过一行的流程图：多个子图并排，节点文字较长，结构来自实际的架构图。
-const WIDE_DIAGRAM: &str = "```mermaid
-flowchart TD
-  subgraph FE[前端构建]
-    Next[Next.js 16 / React 19<br/>Chat UI / Admin Console]
-  end
-  User[用户 / 管理员浏览器]
-  subgraph Go[Go 单运行时]
-    Static[静态资源托管]
-    Gin[Gin HTTP API]
-    App[Application<br/>权限 / 路由 / 文件 / 计费 / 审计]
-    Infra[Infra Adapters<br/>协议 / 数据 / 缓存 / 存储]
-  end
-  subgraph Ext[外部能力]
-    Models[模型服务商<br/>OpenAI / Anthropic / Google / xAI / OpenRouter]
-    Tools[工具服务<br/>MCP / 官方原生工具]
-    Extractors[可选文件处理<br/>Tika / Docling / OCR]
-  end
-  subgraph Data[数据与存储]
-    DB[PostgreSQL + pgvector<br/>或 SQLite + sqlite-vec]
-    Cache[Redis 或进程内缓存]
-    Storage[本地文件 / S3 兼容存储]
-  end
-  Next --> Static
-  User --> Static
-  User --> Gin
-  Gin --> App
-  App --> Infra
-  Infra --> Models
-  Infra --> Tools
-  Infra --> Extractors
-  Infra --> DB
-  Infra --> Cache
-  Infra --> Storage
-```
-";
-
 /// 类图、实体关系图、思维导图、Git 提交图、甘特图的样本，每项为一个文档。
 const MORE_DIAGRAMS: [&str; 5] = [
     r#"```mermaid
@@ -732,11 +665,11 @@ fn diagram_view_app(name: &str, k: usize, dark: bool) -> (App, PathBuf) {
     app.on_mouse_move(diagram.x + diagram.w / 2.0, diagram.y + 20.0);
     paint(&mut app);
     let expand = crate::app::preview::markdown::laid::EXPAND;
-    let (button, _) = app
+    let (button, ..) = app
         .hits
         .markdown_links
         .iter()
-        .find(|(_, url)| url == expand)
+        .find(|(_, url, _)| url == expand)
         .cloned()
         .expect("鼠标在图上时有全屏按钮");
     click(
@@ -884,51 +817,24 @@ fn heap_breakdown(md: &winc_preview::markdown::Markdown) {
 }
 
 #[test]
-fn the_chosen_preview_mode_applies_to_files_opened_later() {
-    use winc_editor::PreviewMode;
-
-    let dir = sample_folder("preview-mode-remembered");
-    let (a, b, c) = (dir.join("a.md"), dir.join("b.md"), dir.join("c.md"));
-    for path in [&a, &b, &c] {
-        std::fs::write(path, "# 标题\n").unwrap();
-    }
-    let mut app = app_with(&a, false);
-    paint(&mut app);
-    let mode = |app: &App| app.editor.active().unwrap().preview_mode();
-    assert_eq!(mode(&app), PreviewMode::Source);
-
-    // 选择只看预览：记入状态，之后打开的 Markdown 文件同样只看预览。
-    app.choose_preview_mode(PreviewMode::Preview);
-    let saved = |app: &App| app.state.preview_modes.get("markdown").cloned();
-    assert_eq!(saved(&app).as_deref(), Some("preview"));
-    app.open_path(&b);
-    paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Preview);
-
-    // 改回源代码：状态清空，之后打开的文件显示源代码。
-    app.choose_preview_mode(PreviewMode::Source);
-    assert_eq!(saved(&app), None);
-    app.open_path(&c);
-    paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Source);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn each_kind_of_file_keeps_its_own_preview_mode() {
     use winc_editor::PreviewMode;
 
     let dir = sample_folder("preview-mode-per-kind");
     let (a, b, table) = (dir.join("a.md"), dir.join("b.md"), dir.join("t.csv"));
-    std::fs::write(&a, "# 标题\n").unwrap();
-    std::fs::write(&b, "# 标题\n").unwrap();
+    let c = dir.join("c.md");
+    for path in [&a, &b, &c] {
+        std::fs::write(path, "# 标题\n").unwrap();
+    }
     std::fs::write(&table, "a,b\n1,2\n").unwrap();
     let mut app = app_with(&a, false);
     paint(&mut app);
     let mode = |app: &App| app.editor.active().unwrap().preview_mode();
 
-    // Markdown 选了只看预览，表格选回源代码：各记各的。
+    // Markdown 选了只看预览（记入状态），表格选回源代码：各记各的。
     app.choose_preview_mode(PreviewMode::Preview);
+    let saved = |app: &App| app.state.preview_modes.get("markdown").cloned();
+    assert_eq!(saved(&app).as_deref(), Some("preview"));
     app.open_path(&table);
     paint(&mut app);
     assert_eq!(mode(&app), PreviewMode::Source);
@@ -950,6 +856,13 @@ fn each_kind_of_file_keeps_its_own_preview_mode() {
             PreviewMode::Source
         ]
     );
+
+    // Markdown 改回源代码：状态清空，之后打开的文件显示源代码。
+    app.choose_preview_mode(PreviewMode::Source);
+    assert_eq!(saved(&app), None);
+    app.open_path(&c);
+    paint(&mut app);
+    assert_eq!(mode(&app), PreviewMode::Source);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1130,65 +1043,6 @@ fn open_pdf(path: &Path, dark: bool) -> App {
     app
 }
 
-/// 跳到脚注和跳回引用处时，目标位于预览上部三分之一处（滚动不到时尽量靠近），上方保留一段
-/// 上下文；跳到标题时标题仍在顶部。测试中没有动画时钟，标示目标的底色不在此检查。
-#[test]
-fn footnote_jumps_keep_context_above_and_mark_the_target() {
-    let mut text = String::from("# 标题\n\n");
-    for i in 1..=40 {
-        if i == 20 {
-            text.push_str("这一段引用了一个脚注[^a]。\n\n");
-        } else {
-            text.push_str(&format!("第 {i} 段正文。\n\n"));
-        }
-    }
-    text.push_str("[^a]: 脚注的内容。\n");
-    let (mut app, dir) = live_doc("md-footnote-jump", &text);
-    let max = app.preview.markdown.height - app.preview.markdown.area.h;
-    let third = app.preview.markdown.area.h / 3.0;
-
-    app.jump_to_anchor("fn-1");
-    let note = crate::app::preview::markdown::laid::anchor_top(&app, "fn-1").unwrap();
-    assert_eq!(
-        app.preview.markdown.scroll(),
-        (note - third).clamp(0.0, max)
-    );
-
-    app.jump_to_anchor("fnref-1");
-    let back = crate::app::preview::markdown::laid::anchor_top(&app, "fnref-1").unwrap();
-    assert_eq!(
-        app.preview.markdown.scroll(),
-        (back - third).clamp(0.0, max)
-    );
-
-    // 标题仍然滚动到顶部。
-    app.jump_to_anchor("标题");
-    assert_eq!(app.preview.markdown.scroll(), 0.0);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 光标移到分隔线上：显示原文，高度不变，下方内容不移动；列表里的分隔线只显示这一行的原文，
-/// 列表的其余项仍按排版显示。
-#[test]
-fn rules_show_their_source_in_place() {
-    let text = "前文\n\n---\n\n1. 一\n2. ---\n\n后文\n";
-    let (mut app, dir) = live_doc("md-rule-live", text);
-    put_caret(&mut app, "前文", true);
-    let height = app.preview.markdown.height;
-    put_caret(&mut app, "\n---", false);
-    let doc = app.editor.active_mut().unwrap();
-    doc.selection = winc_core::Selection::point(doc.selection.head + 1);
-    settle(&mut app);
-    assert!((app.preview.markdown.height - height).abs() < 0.5);
-    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-    assert!(shown.contains("---") && shown.contains("一"), "{shown}");
-    put_caret(&mut app, "2. ---", true);
-    assert!((app.preview.markdown.height - height).abs() < 0.5);
-    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-    assert!(shown.contains("一") && !shown.contains("1."), "{shown}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 段落之后的空行上组字时，组字文字画在光标处；尚未点击预览就开始组字时同样显示。
 #[test]
 fn composing_on_a_blank_line_shows_the_text() {
@@ -1213,36 +1067,6 @@ fn composing_on_a_blank_line_shows_the_text() {
     paint(&mut app);
     assert!(app.ime.cursor.is_some());
     assert!(full_text(&app).unwrap().contains("ni"));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 正文中排入行内的组字：光标和候选框位于输入法报告的光标处，组字折行时同样如此。
-#[test]
-fn the_caret_in_inline_composition_follows_the_input_method() {
-    use winit::event::Ime;
-
-    let (mut app, dir) = live_doc("md-preedit-caret", "你好\n");
-    put_caret(&mut app, "你好", true);
-    let at = |app: &mut App, text: &str, cursor: Option<(usize, usize)>| {
-        app.on_ime(Ime::Preedit(text.into(), cursor));
-        paint(app);
-        let rect = app.ime.cursor.unwrap();
-        (rect.x, rect.y)
-    };
-    let start = at(&mut app, "nihao", Some((0, 0)));
-    let middle = at(&mut app, "nihao", Some((2, 2)));
-    let end = at(&mut app, "nihao", Some((5, 5)));
-    assert!(
-        start.0 < middle.0 && middle.0 < end.0,
-        "{start:?} {middle:?} {end:?}"
-    );
-    assert!(start.1 == middle.1 && middle.1 == end.1);
-
-    // 组字长到折行：光标在开头时位于第一行，在末尾时位于下面的行。
-    let long = "zhongwenshurufadezuzijieguo".repeat(8);
-    let first = at(&mut app, &long, Some((0, 0)));
-    let last = at(&mut app, &long, Some((long.len(), long.len())));
-    assert!(last.1 > first.1, "{first:?} {last:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

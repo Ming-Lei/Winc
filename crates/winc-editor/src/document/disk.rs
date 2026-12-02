@@ -163,6 +163,17 @@ pub struct Opened {
 }
 
 impl Opened {
+    /// 返回后台读好的普通可编辑文本，供应用在打开标签前校验批量编辑。
+    pub fn editable_rope(&self) -> Option<&Rope> {
+        let OpenedContent::Text(Ok(loaded)) = &self.content else {
+            return None;
+        };
+        if matches!(loaded.encoding, Encoding::Lossy | Encoding::Binary) {
+            return None;
+        }
+        loaded.text.rope()
+    }
+
     /// 文件是否已不存在（其他读取错误不算）。
     pub(crate) fn missing(&self) -> bool {
         matches!(
@@ -937,6 +948,7 @@ impl Document {
             self.readonly |= kind != Some(PreviewKind::Markdown);
         }
         self.text = loaded.text;
+        self.reset_lsp_text();
         self.whole.forget();
         self.clear_folds();
         self.encoding = loaded.encoding;

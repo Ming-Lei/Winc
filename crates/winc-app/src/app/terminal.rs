@@ -1,4 +1,4 @@
-//! 终端会话：停靠在编辑区下方或右侧面板，或显示为编辑器中的标签。
+//! 终端会话：可同时停靠在编辑区下方和右侧的面板，也可显示为编辑器中的标签。
 //!
 //! 第一次打开终端时启动辅助进程 `winc-pty`，每个终端是其中的一个 shell。帧存成可见的一屏，
 //! 往上翻时按需请求回滚缓冲中的行（[`tab`]）。只为可见的标签发帧额度；隐藏标签切回时请求最新帧，
@@ -9,6 +9,7 @@
 mod area;
 mod blocks;
 mod cursor;
+mod docks;
 mod editor;
 mod find;
 pub(crate) mod groups;
@@ -49,6 +50,7 @@ use super::{App, CloseRequest, Focus, UserEvent};
 use crate::theme::{Palette, TOP_BAR, TOP_BAR_END};
 
 pub(crate) use blocks::{ErrorNav, format_duration};
+pub(crate) use docks::{Dock, DockState};
 #[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) use editor::shell_quote;
 pub(crate) use find::{FIND_OPTIONS_MIN, FindPart, TermFind};
@@ -130,7 +132,7 @@ pub(crate) enum HeaderHit {
     New,
     /// 「重新启动」：shell 退出了、或者辅助进程退出了时。
     Restart,
-    /// 收起面板（和状态栏上的终端按钮一样）。
+    /// 收起标签栏所在的停靠面板。
     Hide,
     /// 「+」右边选 shell 的按钮。
     ShellMenu,
@@ -156,7 +158,7 @@ pub(crate) enum HeaderHit {
     Find(FindPart),
 }
 
-/// 面板出现、收起、换位置的动画（见 [`App::terminal_shown`]）。
+/// 面板出现、收起、换位置的动画（见 [`App::dock_shown`]）。
 ///
 /// 动画里面板一直是原来的大小，只是滑出、滑进窗口边上（下面的滑到状态栏后面，右边的滑出
 /// 窗口），不改 shell 的尺寸。
@@ -173,18 +175,14 @@ pub(crate) struct PanelMotion {
 /// 终端面板的状态。
 #[derive(Default)]
 pub(crate) struct TerminalPanel {
-    /// 面板开着。
-    pub open: bool,
-    /// 面板在编辑区下面时的高度（逻辑像素，含标签栏）；0 表示还没打开过，用默认值。
+    /// 默认位置的停靠面板状态。
+    pub primary: DockState,
+    /// 默认位置另一侧的停靠面板状态。
+    pub other: DockState,
+    /// 面板在编辑区下面时的高度（逻辑像素，含标签栏）。0 表示还没打开过，用默认值。
     pub height: f32,
-    /// 面板在编辑区右边时的宽度（逻辑像素）；0 表示还没拖过，用默认值。
+    /// 面板在编辑区右边时的宽度（逻辑像素）。0 表示还没拖过，用默认值。
     pub width: f32,
-    /// 出现、收起、换位置的动画。
-    pub motion: Option<PanelMotion>,
-    /// 最大化（⌘⇧↩）：面板铺满编辑区一栏，编辑区不占地方。随现场保存。
-    pub maximized: bool,
-    /// 最大化、还原的过渡：面板在平常的大小和整栏之间伸缩。
-    pub grow: Option<Clock>,
     /// 测试里没有窗口、没有时钟：设置后面板的动画都停在这一时刻。
     #[cfg(test)]
     pub frozen: Option<Duration>,
@@ -287,13 +285,20 @@ impl TerminalPanel {
     pub(in crate::app) fn visible_state(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (self.open, self.active, self.crashed, &self.error).hash(&mut hasher);
+        (
+            self.primary.open,
+            self.other.open,
+            self.active,
+            self.crashed,
+            &self.error,
+        )
+            .hash(&mut hasher);
         (self.group_at, self.groups.len()).hash(&mut hasher);
         for at in 0..self.group_count() {
             (self.editor_at(at), self.group_shown(at)).hash(&mut hasher);
             for tab in self.group_tabs(at) {
                 tab.unseen.hash(&mut hasher);
-                if self.open || self.editor_at(at).is_some() {
+                if self.group_shown(at) || self.editor_at(at).is_some() {
                     (tab.id, tab.label(), tab.ended).hash(&mut hasher);
                 }
             }
@@ -524,13 +529,15 @@ impl App {
     /// 面板外时把焦点放进去。
     pub(super) fn toggle_terminal(&mut self) {
         let in_terminal = self.focus.in_terminal();
-        if !self.terminal.open {
+        if !self.terminal.primary.open || !self.terminal.dock_visible(Dock::Primary) {
             self.open_terminal_panel();
-        } else if in_terminal {
+        } else if in_terminal
+            && self.terminal.group_dock(self.terminal.group_at) == Dock::Primary
+            && !self.terminal_in_editor()
+        {
             self.set_terminal_open(false);
         } else {
-            self.search_dialog.in_panel = false;
-            self.focus = Focus::Terminal;
+            self.focus_terminal_dock(Dock::Primary);
         }
         self.reset_blink();
         self.relayout();
@@ -543,13 +550,17 @@ impl App {
         let group = self.ensure_terminal_panel_group();
         self.blur_terminal_tab();
         self.rotate_terminal_group(group);
+        self.reveal_terminal_dock(Dock::Primary);
         self.set_terminal_open(true);
-        let t = &mut self.terminal;
-        if t.height <= 0.0 {
-            t.height = DEFAULT_HEIGHT;
+        if self.terminal.height <= 0.0 {
+            self.terminal.height = DEFAULT_HEIGHT;
         }
-        if t.panel_tab_count() == 0 && t.want.is_empty() {
+        if !self.terminal.dock_has_tabs(Dock::Primary) {
+            let t = &mut self.terminal;
+            t.want_groups.resize(t.want.len(), t.group_at);
+            t.want_groups.push(group);
             t.want.push(Vec::new());
+            t.want_active = None;
         }
         self.focus = Focus::Terminal;
         self.start_terminal();
@@ -575,6 +586,7 @@ impl App {
         t.group_at = 0;
         t.panel_at = 0;
         t.drag_opened = false;
+        t.other = DockState::default();
         t.want_groups.clear();
         t.want.clear();
         t.want_names.clear();
@@ -602,12 +614,12 @@ impl App {
     pub(super) fn switch_terminal(&mut self, session: Option<&TerminalSession>) {
         match session {
             Some(session) => {
-                if !session.open && self.terminal.open {
+                if !session.open && self.terminal.primary.open {
                     self.set_terminal_open(false);
                 }
                 self.restore_terminal(session);
             }
-            None if self.terminal.open && self.terminal.tab_count() == 0 => {
+            None if self.terminal.primary.open && self.terminal.tab_count() == 0 => {
                 self.terminal.want.push(Vec::new());
                 self.start_terminal();
             }
@@ -706,138 +718,19 @@ impl App {
         false
     }
 
-    /// 是否把面板放在编辑区右边（`terminal.position` 为 `"right"`）。
-    pub(crate) fn terminal_right(&self) -> bool {
-        self.config.terminal_right == Some(true)
-    }
-
-    fn panel_clock(&mut self, duration: Duration) -> Option<Clock> {
-        #[cfg(test)]
-        if let Some(at) = self.terminal.frozen {
-            return Some(Clock::frozen(at, duration));
-        }
-        self.clock(duration)
-    }
-
-    /// 显示或收起面板，带动画；收起时焦点回到编辑区。
-    ///
-    /// 只改面板，不新建、不关标签。
-    pub(super) fn set_terminal_open(&mut self, open: bool) {
-        if open == self.terminal.open {
-            return;
-        }
-        let from = self.terminal_shown().0;
-        self.terminal.open = open;
-        // 打开时正在看的标签就在眼前，它的未读点不需要保留。
-        if open && let Some(tab) = self.terminal.tabs.get_mut(self.terminal.active) {
-            tab.unseen = None;
-        }
-        if !open && !self.terminal_in_editor() {
-            self.finish_terminal_rename(true);
-        }
-        if !open
-            && ((!self.terminal_in_editor() && self.focus.in_terminal())
-                || self.focus_in_docked_search())
+    /// 新建一个终端标签（⌘T），使用默认面板。面板上的新建按钮使用所在的停靠栏。
+    pub(super) fn new_default_terminal_tab(&mut self) {
+        if !self.terminal_in_editor()
+            && self.terminal.group_dock(self.terminal.group_at) == Dock::Other
         {
-            self.focus = Focus::Editor;
+            let group = self.ensure_terminal_panel_group();
+            self.blur_terminal_tab();
+            self.rotate_terminal_group(group);
         }
-        self.terminal.motion = self
-            .panel_clock(SIDEBAR_ANIMATION)
-            .map(|clock| PanelMotion {
-                from,
-                moved: false,
-                clock,
-            });
+        self.new_terminal_tab();
     }
 
-    /// 状态栏上的终端按钮、标签栏右端的收起按钮和 ⌘J：面板开着就收起，保存就打开（没有标签时
-    /// 开一个）。与焦点位置无关，收起时焦点在面板外的留在原处。
-    pub(super) fn click_terminal_button(&mut self) {
-        if self.terminal.open {
-            self.set_terminal_open(false);
-        } else {
-            self.open_terminal_panel();
-        }
-        self.reset_blink();
-        self.relayout();
-        self.request_redraw();
-    }
-
-    /// 面板露出的比例（0 到 1）和在哪一边（在右边为真）。
-    pub(crate) fn terminal_shown(&self) -> (f32, bool) {
-        let right = self.terminal_right();
-        let target = if self.terminal.open { 1.0 } else { 0.0 };
-        let Some(motion) = self.terminal.motion else {
-            return (target, right);
-        };
-        if !motion.moved {
-            return (motion.clock.between(motion.from, target), right);
-        }
-        let ease = |t: f32| 1.0 - (1.0 - t.min(1.0)).powi(3);
-        let t = motion.clock.linear() * 2.0;
-        if t < 1.0 {
-            (1.0 - ease(t), !right)
-        } else {
-            (ease(t - 1.0), right)
-        }
-    }
-
-    /// 最大化或还原面板（⌘⇧↩）。
-    ///
-    /// 大小逐渐变化，shell 逐帧重排，与拖动分隔条时相同；面板保存时打开并直接最大化。最大化后
-    /// 编辑区看不见，焦点放进面板。
-    pub(super) fn toggle_terminal_maximized(&mut self) {
-        if !self.terminal.open {
-            self.terminal.maximized = true;
-            self.open_terminal_panel();
-        } else {
-            self.terminal.maximized = !self.terminal.maximized;
-            self.start_terminal_grow();
-            if self.terminal.maximized && !self.focus.in_terminal() {
-                self.focus = Focus::Terminal;
-            }
-        }
-        self.reset_blink();
-        self.relayout();
-        self.request_redraw();
-    }
-
-    /// 开始最大化、还原的过渡：面板在平常的大小和整栏之间伸缩，方向由 `maximized` 决定。
-    ///
-    /// 上一段过渡还没走完时（例如拖动时吸附又松开）从当前的位置往回走。
-    pub(in crate::app) fn start_terminal_grow(&mut self) {
-        self.terminal.grow = match self.terminal.grow.filter(|clock| !clock.done()) {
-            Some(clock) => Some(clock.reversed()),
-            None => self.panel_clock(SIDEBAR_ANIMATION),
-        };
-    }
-
-    /// 要在编辑区里打开或切换文件：面板最大化着时先还原，让出编辑区。
-    pub(in crate::app) fn make_room_for_editor(&mut self) {
-        if self.terminal.open && self.terminal.maximized {
-            self.toggle_terminal_maximized();
-        }
-    }
-
-    /// 切换面板的位置（编辑区右边或下面），写回配置文件并重新排版。
-    ///
-    /// 开着时先在原来的位置收起，
-    /// 再从新位置出来。
-    pub(super) fn toggle_terminal_position(&mut self) {
-        self.config.terminal_right = Some(!self.terminal_right());
-        self.save_config();
-        if self.terminal.open {
-            self.terminal.motion = self.panel_clock(MOVE_ANIMATION).map(|clock| PanelMotion {
-                from: 1.0,
-                moved: true,
-                clock,
-            });
-        }
-        self.relayout();
-        self.request_redraw();
-    }
-
-    /// 新建一个终端标签（⌘T）。
+    /// 新建一个终端标签。
     pub(super) fn new_terminal_tab(&mut self) {
         self.new_terminal_tab_in(Vec::new());
     }
@@ -853,24 +746,20 @@ impl App {
         if self.terminal.crashed {
             self.restart_terminal_tab();
         }
-        if self.terminal_in_editor() && self.terminal.split_into.is_none() {
+        if self.terminal.split_into.is_none()
+            && (self.terminal_in_editor() || !self.focus.in_terminal())
+        {
             let group = self.ensure_terminal_panel_group();
             self.blur_terminal_tab();
             self.rotate_terminal_group(group);
-            self.set_terminal_open(true);
         }
-        if !self.terminal.open && !self.terminal_in_editor() {
-            // 打开面板时没有标签、也没有恢复的标签要建，会先放一个默认的：换成这个默认标签。
-            // 恢复的那些标签（面板保存时退出的）留着，这个默认标签加在后面。
-            let empty = self.terminal.panel_tab_count() == 0 && self.terminal.want.is_empty();
-            self.open_terminal_panel();
-            if empty {
-                self.terminal.want.clear();
-                self.terminal.want_names.clear();
-                self.terminal.want_shells.clear();
-                self.terminal.want_into.clear();
-                self.terminal.want_editor.clear();
-                self.terminal.want_groups.clear();
+        if !self.terminal_in_editor() {
+            let dock = self.terminal.group_dock(self.terminal.group_at);
+            self.reveal_terminal_dock(dock);
+            self.set_dock_open(dock, true);
+            self.search_dialog.in_panel = false;
+            if self.terminal.height <= 0.0 {
+                self.terminal.height = DEFAULT_HEIGHT;
             }
         }
         let t = &mut self.terminal;
@@ -1012,12 +901,11 @@ impl App {
             }
             self.detach_terminal_editor_document(document);
         }
-        if last {
-            self.set_terminal_open(false);
-            self.focus = Focus::Editor;
-        } else {
-            // 这一栏的最后一个关了：去掉这一栏，改用相邻的一栏。
+        if gone {
             self.tidy_terminal_groups();
+        }
+        if last {
+            self.focus = Focus::Editor;
         }
         self.terminal_activated();
         self.relayout();
@@ -1148,15 +1036,18 @@ impl App {
             && self.terminal.group_shown(self.terminal.group_at);
         let t = &mut self.terminal;
         let shown = t.group_shown(t.group_at);
+        let primary = t.dock_visible(Dock::Primary);
+        let other = t.dock_visible(Dock::Other);
         if let Some(client) = &t.client {
             for (at, group) in t.groups.iter_mut().enumerate() {
-                if at == t.group_at
-                    || !(if group.editor.is_some() {
-                        group.shown
-                    } else {
-                        t.open
-                    })
-                {
+                let visible = if group.editor.is_some() {
+                    group.shown
+                } else if group.dock == Dock::Other {
+                    other
+                } else {
+                    primary
+                };
+                if at == t.group_at || !visible {
                     continue;
                 }
                 if let Some(tab) = group.tabs.get_mut(group.active) {

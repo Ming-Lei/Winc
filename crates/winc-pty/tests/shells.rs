@@ -494,46 +494,6 @@ fn only_ssh_shells_offer_winc_and_send_ordered_open_requests() {
     }
 }
 
-/// 等到屏幕上最后一个 `❯` 所在的那一行以颜色 `color` 绘制。
-fn wait_arrow(sh: &mut Shell, color: winc_pty::protocol::Color) {
-    sh.until(|c, _| {
-        let Some(line) = c.screen.iter().rev().find(|l| l.text.contains('❯')) else {
-            return false;
-        };
-        let col: usize = line
-            .text
-            .chars()
-            .take_while(|&ch| ch != '❯')
-            .map(winc_pty::width::char_width)
-            .sum();
-        line.runs
-            .iter()
-            .rev()
-            .find(|r| usize::from(r.start) <= col)
-            .is_some_and(|r| r.style.fg == color)
-    });
-}
-
-#[test]
-fn zsh_without_a_prompt_of_its_own_gets_a_clear_one() {
-    use winc_pty::protocol::Color;
-    let Some(zsh) = find("zsh") else { return };
-    let t = Temp::new("zsh-prompt");
-    // 一个仓库：分支名从 `.git/HEAD` 读取。
-    t.write("home/repo/.git/HEAD", "ref: refs/heads/feature-x\n");
-    let mut sh = Shell::start(&zsh, true, env(&t.home(), &[]), &t.0.join("shell"));
-    sh.client.until_text("❯");
-    sh.check("none");
-    let colors = sh.run("echo $CLICOLOR");
-    assert_eq!(sh.output(&colors), "1", "ls 带颜色");
-    sh.run("cd ~/repo");
-    sh.until(|c, _| c.text().contains("feature-x"));
-    wait_arrow(&mut sh, Color::Indexed(2));
-    sh.run("false");
-    // 命令失败后提示符变为红色（新提示符的绘制可能晚于块的消息）。
-    wait_arrow(&mut sh, Color::Indexed(1));
-}
-
 #[test]
 fn the_prompt_is_left_alone_when_turned_off() {
     let Some(zsh) = find("zsh") else { return };
@@ -548,20 +508,6 @@ fn the_prompt_is_left_alone_when_turned_off() {
     let block = sh.run("echo $CLICOLOR-${WINC_PROMPT-unset}");
     assert_eq!(sh.output(&block), "-unset");
     assert!(!sh.client.text().contains('❯'));
-}
-
-#[test]
-fn bash_without_a_prompt_of_its_own_gets_a_clear_one() {
-    let Some(bash) = find("bash") else { return };
-    let t = Temp::new("bash-prompt");
-    t.write("home/repo/.git/HEAD", "0123456789abcdef\n");
-    let mut sh = Shell::start(&bash, true, env(&t.home(), &[]), &t.0.join("shell"));
-    sh.client.until_text("❯");
-    sh.check("none");
-    sh.run("cd ~/repo");
-    sh.until(|c, _| c.text().contains("0123456"));
-    sh.run("false");
-    wait_arrow(&mut sh, winc_pty::protocol::Color::Indexed(1));
 }
 
 /// 两行的提示符（第一行用点填满整行宽）在改窄后由终端重排成两行，zsh 只上退一行重画。

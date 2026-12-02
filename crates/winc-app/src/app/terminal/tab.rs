@@ -349,10 +349,14 @@ impl TermTab {
 
     /// 应用一帧。
     ///
-    /// 往上翻着的时候新输出进了回滚缓冲，翻的行数跟着加，看着的内容不动；宽度变化引起重排时
-    /// 按比例保留位置。
+    /// 向上翻阅时保留视口位置。高度变化时按当前首行定位，宽度变化重排行号时按比例换算。
     pub fn apply(&mut self, frame: Frame) {
         let rows = usize::from(frame.rows);
+        let same_screen = frame.modes.has(Modes::ALT_SCREEN) == self.modes.has(Modes::ALT_SCREEN);
+        let scrolled = self.scroll > 0 || self.scroll_frac > 0.0;
+        let height_changing = self.rows.len() != rows || self.grid_rows() != self.rows.len();
+        let anchor =
+            (scrolled && same_screen && !frame.full && height_changing).then(|| self.top());
         if frame.full || self.rows.len() != rows {
             self.rows = vec![Line::default(); rows];
         }
@@ -364,21 +368,19 @@ impl TermTab {
             // 行数，看着的内容大致不动；回滚缓冲被清空时回到底部。
             let old = self.history.1.saturating_sub(self.history.0).max(1);
             let new = frame.history.1.saturating_sub(frame.history.0);
-            let same_screen =
-                frame.modes.has(Modes::ALT_SCREEN) == self.modes.has(Modes::ALT_SCREEN);
             self.scroll = if same_screen {
                 (self.scroll as u128 * u128::from(new) / u128::from(old)) as usize
             } else {
                 0
             };
             self.scroll_frac = 0.0;
-        } else if frame.modes.has(Modes::ALT_SCREEN) != self.modes.has(Modes::ALT_SCREEN) {
+        } else if !same_screen {
             // 换了一屏：往上翻的位置、选区都是另一屏的，回到底部。
             self.selection = None;
             self.scroll = 0;
             self.scroll_frac = 0.0;
             self.scroll_rest = 0.0;
-        } else if self.scroll > 0 || self.scroll_frac > 0.0 {
+        } else if scrolled && anchor.is_none() {
             let grown = frame.history.1.saturating_sub(self.history.1);
             self.scroll += grown as usize;
         }
@@ -406,6 +408,11 @@ impl TermTab {
         self.keyboard = frame.keyboard;
         self.history = frame.history;
         self.cleared = frame.cleared;
+        if let Some(line) = anchor {
+            self.scroll = self
+                .max_scroll()
+                .saturating_sub(self.display_of(line) as usize);
+        }
         self.clamp_scroll();
         self.prune();
         if !frame.full {
@@ -501,6 +508,18 @@ impl TermTab {
             self.rows.len()
         } else {
             self.shown
+        }
+    }
+
+    /// 更新网格尺寸。向上翻阅时保留当前首行，跟随输出时按新的可用行数从末尾排列。
+    pub fn set_view_size(&mut self, rows: usize, slack: f32) {
+        let anchor = (self.grid_rows() != rows && (self.scroll > 0 || self.scroll_frac > 0.0))
+            .then(|| self.view_top());
+        self.shown = rows;
+        self.slack = slack;
+        if let Some(top) = anchor {
+            self.scroll = self.max_scroll().saturating_sub(top as usize);
+            self.clamp_scroll();
         }
     }
 
@@ -723,9 +742,8 @@ impl TermTab {
         layout
     }
 
-    /// 面板的行数和屏幕不一样时（新的尺寸还没换上，见 `shown`），按辅助进程重排的规则排：主屏
-    /// 下面没有内容的行去掉，从剩下的最后一行往上排，光标那一行不出网格，清屏前的行不拉回；
-    /// 备用屏顶着上面排。
+    /// 面板行数和屏幕不同时，按辅助进程重排的规则预排。主屏从最后一行内容向上排列，保留可见光标
+    /// 和内容中的光标所在行，清屏前的行不拉回。备用屏从上沿排列。
     ///
     /// 重排好的屏幕回来时每一行都在原来的地方。
     fn preview_end(&self, layout: &Layout) -> u64 {
@@ -737,11 +755,16 @@ impl TermTab {
         if self.modes.has(Modes::ALT_SCREEN) {
             return screen + grid;
         }
-        let cursor = usize::from(self.cursor.row);
-        let used = self
+        let last_content = self
             .rows
             .iter()
-            .rposition(|line| !line.text.is_empty() || line.wrapped)
+            .rposition(|line| !line.text.is_empty() || line.wrapped);
+        let cursor = usize::from(self.cursor.row);
+        // 隐藏的光标停在内容下方时，按最后一行内容定位视口。
+        let cursor = last_content
+            .filter(|_| !self.cursor.visible)
+            .map_or(cursor, |last| cursor.min(last));
+        let used = last_content
             .map_or(0, |i| i + 1)
             .max(cursor + 1)
             .min(self.rows.len());

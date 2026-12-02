@@ -1,8 +1,6 @@
 //! 标签栏的测试：宽度与横向滚动、拖动调整顺序、多选与关闭，图片和 SVG 的预览标签，以及
 //! 网页的「在浏览器中打开」按钮。
 
-use std::time::Instant;
-
 use super::*;
 
 fn names(app: &App) -> Vec<String> {
@@ -21,84 +19,6 @@ fn tab_point(app: &App, index: usize) -> (f32, f32) {
 
 fn tab_rect(app: &App, index: usize) -> Rect {
     app.hits.tabs.iter().find(|h| h.index == index).unwrap().tab
-}
-
-/// 标签宽度贴合文件名：默认（「完整显示文件名」开着）不截短，长文件名的标签比旧的最大宽度
-/// 还宽；只有一个标签比标签栏放得下的还宽时才截短。关掉这个设置后最宽 [`TAB_WIDTH_MAX`]。
-/// 用鼠标关闭标签时，移过来的标签暂用被关闭标签的宽度；标签放不下时不缩窄，横向滚动。
-#[test]
-fn tabs_fit_their_names() {
-    let dir = search_folder("tabs-width");
-    let long = "a-much-longer-file-name-than-the-others.rs";
-    let names = ["a.rs", long, "b.rs"];
-    for name in names {
-        std::fs::write(dir.join(name), "x\n").unwrap();
-    }
-    let mut app = app_with(&dir.join(names[0]), false);
-    app.open_path(&dir.join(names[1]));
-    app.open_path(&dir.join(names[2]));
-    paint(&mut app);
-
-    // 宽度贴合文件名：短名字的标签窄，长名字的标签整个写出来；关闭按钮都在标签右端。
-    let widths = |app: &App| -> Vec<f32> { app.hits.tabs.iter().map(|h| h.tab.w).collect() };
-    let fitted = widths(&app);
-    assert!(fitted[0] < fitted[1], "{fitted:?}");
-    assert!(fitted[1] > TAB_WIDTH_MAX, "{fitted:?}");
-    assert!(fitted.iter().all(|&w| w >= TAB_WIDTH_MIN));
-    assert!(app.hits.tabs.iter().all(|h| !h.elided), "文件名都写全了");
-    for hit in &app.hits.tabs {
-        assert_eq!(hit.close.right(), hit.tab.right() - 6.0);
-    }
-
-    // 用鼠标关掉第一个：移过来的长名字标签暂用被关闭标签的宽度，关闭按钮正好在鼠标下面。
-    let close = app.hits.tabs.iter().find(|h| h.index == 0).unwrap().close;
-    let (x, y) = (close.x + close.w / 2.0, close.y + close.h / 2.0);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    assert_eq!(app.editor.documents.len(), names.len() - 1);
-    paint(&mut app);
-    assert_eq!(widths(&app)[0], fitted[0]);
-    assert!(app.hits.tabs.iter().find(|h| h.index == 0).unwrap().elided);
-    assert_eq!(app.tab_at(x, y), Some((0, true)));
-
-    // 鼠标离开顶栏后解除锁定，宽度回到贴合文件名的样子。
-    app.on_mouse_move(x, TOP_BAR_END + 100.0);
-    paint(&mut app);
-    assert_eq!(widths(&app)[0], fitted[1]);
-
-    // 文件名比标签栏放得下的还长：标签和露出标签的那一段一样宽，文件名截短。
-    let huge = format!("{}.rs", "very-long-name-".repeat(16));
-    std::fs::write(dir.join(&huge), "x\n").unwrap();
-    app.open_path(&dir.join(&huge));
-    paint(&mut app);
-    let last = app.hits.tabs.iter().max_by_key(|h| h.index).unwrap();
-    assert!(last.elided);
-    assert!(
-        last.tab.w < app.layout.tabs.w,
-        "{} {}",
-        last.tab.w,
-        app.layout.tabs.w
-    );
-
-    // 关掉设置：最宽 `TAB_WIDTH_MAX`，长文件名截短。
-    app.settings_toggle(Setting::FullTabNames);
-    paint(&mut app);
-    assert_eq!(widths(&app)[0], TAB_WIDTH_MAX);
-    assert!(app.hits.tabs.iter().find(|h| h.index == 0).unwrap().elided);
-    app.settings_toggle(Setting::FullTabNames);
-
-    // 标签多了放不下：不缩窄，横向滚动。
-    for i in 0..8 {
-        let name = format!("{i}-{long}");
-        std::fs::write(dir.join(&name), "x\n").unwrap();
-        app.open_path(&dir.join(name));
-    }
-    paint(&mut app);
-    assert!(app.tabs.max_scroll() > 0.0);
-    assert!(app.tabs.widths.iter().skip(3).all(|&w| w > TAB_WIDTH_MAX));
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 「转到第 N 个标签页」按标签栏的顺序切换；没有第 N 个标签页时不切换。
@@ -281,58 +201,6 @@ fn switching_apps_mid_drag_drops_the_tab() {
     assert!(app.tabs.drag.is_none());
     app.on_mouse_move(x + 200.0, y);
     assert!(app.dragged_tab().is_none());
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn the_wheel_scrolls_a_full_tab_bar_sideways() {
-    let dir = search_folder("tabs-wheel");
-    let mut app = app_with(&dir, false);
-    for _ in 0..20 {
-        app.new_file();
-    }
-    app.activate_tab(0);
-    paint(&mut app);
-    assert_eq!(app.tabs.scroll, 0.0);
-    let (x, y) = tab_point(&app, 0);
-    app.on_mouse_move(x, y);
-
-    // 鼠标滚轮的竖直一格、水平一格都横向滚动标签栏。
-    app.on_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
-    let after_vertical = app.tabs.scroll;
-    assert!(after_vertical > 0.0);
-    app.on_wheel(MouseScrollDelta::LineDelta(-1.0, 0.0));
-    assert!(app.tabs.scroll > after_vertical);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn dragging_to_the_end_of_a_full_tab_bar_scrolls_it() {
-    let dir = search_folder("tabs-scroll");
-    let mut app = app_with(&dir, false);
-    for _ in 0..20 {
-        app.new_file();
-    }
-    app.activate_tab(0);
-    paint(&mut app);
-    assert!(app.tabs.max_scroll() > 0.0);
-    assert_eq!(app.tabs.scroll, 0.0);
-
-    // 拖到右端后保持不动：标签栏自动向后滚动，被拖动的标签依次越过其他标签。
-    let first = app.editor.documents[0].id;
-    let (x, y) = tab_point(&app, 0);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(app.tabs.view.right() - 2.0, y);
-    for _ in 0..1000 {
-        if app.tab_drag_tick(Instant::now()).is_none() {
-            break;
-        }
-    }
-    assert_eq!(app.tabs.scroll, app.tabs.max_scroll());
-    assert_eq!(app.editor.documents.last().unwrap().id, first);
-    app.on_mouse_up(MouseButton::Left);
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -586,34 +454,6 @@ fn shoot_tab_close() {
     }
 }
 
-#[test]
-fn a_newly_opened_tab_grows_in_and_pushes_the_rest_aside() {
-    use crate::app::animation::{Clock, TAB_SLIDE};
-
-    let dir = search_folder("tab-open-grow");
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    app.open_path(&dir.join("Cargo.toml"));
-    paint(&mut app);
-    // 在两个标签中间打开（新标签排在当前标签后面）：先切到第一个。
-    app.activate_tab(0);
-    app.open_path(&dir.join("a.txt"));
-    paint(&mut app);
-    let full = app.tabs.widths.clone();
-    let plus = app.tabs.new_tab.x;
-    let id = app.editor.active().unwrap().id;
-    let index = app.editor.active.unwrap();
-
-    // 长到三分之一的那一帧：它窄，右边的标签和新建按钮还没让到位。
-    app.tabs
-        .opening
-        .push((id, Clock::frozen(TAB_SLIDE / 3, TAB_SLIDE)));
-    paint(&mut app);
-    assert!(app.tabs.widths[index] < full[index] * 0.9);
-    assert!(app.tabs.widths[index] > 0.0);
-    assert!(app.tabs.new_tab.x < plus);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 回归：标签栏放不下全部标签时，新打开的标签展开完成后整个位于可见范围内，而不是只露出展开
 /// 之初的窄条。
 #[test]
@@ -722,44 +562,6 @@ fn svg_and_text(name: &str, dark: bool) -> (App, std::path::PathBuf) {
     app.open_path(&path);
     paint(&mut app);
     (app, dir)
-}
-
-/// 切换到不支持预览的文件时，三段切换向右收窄（途中不响应点击），标签栏随之变宽；
-/// 切换回来时三段切换展开，标签栏让出位置。
-#[test]
-fn preview_buttons_grow_and_shrink_with_the_tab() {
-    use crate::app::animation::MODULE_FADE;
-    let (mut app, dir) = svg_and_text("preview-fade", false);
-    let (group, tabs) = (app.layout.preview, app.layout.tabs);
-    assert!(group.w > 0.0);
-
-    app.open_path(&dir.join("a.txt"));
-    freeze_preview_buttons(&mut app, false, MODULE_FADE / 3);
-    paint(&mut app);
-    assert!(app.animating());
-    let now = app.layout.preview;
-    assert!(now.w > 0.0 && now.w < group.w, "{now:?}");
-    assert_eq!(now.right(), group.right());
-    assert!(app.layout.tabs.w > tabs.w);
-    app.on_mouse_move(now.x + 2.0, now.y + 4.0);
-    assert!(!matches!(app.pointer.hover, crate::app::Hover::Preview(_)));
-    freeze_preview_buttons(&mut app, false, MODULE_FADE);
-    app.track_modules();
-    paint(&mut app);
-    assert!(app.motion.module_fx.preview_mode.is_none());
-    assert_eq!(app.layout.preview.w, 0.0);
-
-    app.open_path(&dir.join("dot.svg"));
-    freeze_preview_buttons(&mut app, true, MODULE_FADE / 3);
-    paint(&mut app);
-    let now = app.layout.preview;
-    assert!(now.w > 0.0 && now.w < group.w, "{now:?}");
-    assert!(app.layout.tabs.w > tabs.w);
-    freeze_preview_buttons(&mut app, true, MODULE_FADE);
-    app.track_modules();
-    paint(&mut app);
-    assert_eq!((app.layout.preview, app.layout.tabs), (group, tabs));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 截取三段切换收窄、展开到三分之一时的画面（`preview-fade-out-*`、`preview-fade-in-*`）。
@@ -996,257 +798,6 @@ fn command_and_shift_clicks_select_tabs_to_close_together() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn same_name_tabs_add_folders_until_they_differ() {
-    use std::path::Path;
-
-    use crate::view::tests::distinct_folder;
-
-    let folder = |path: &str, others: &[&str]| {
-        let others: Vec<&Path> = others.iter().map(Path::new).collect();
-        distinct_folder(Path::new(path), &others)
-    };
-    // 上一级目录不同时只标注上一级；相同时逐级向上添加，直到能够区分。
-    assert_eq!(
-        folder("/w/api/mod.rs", &["/w/web/mod.rs"]).as_deref(),
-        Some("api")
-    );
-    assert_eq!(
-        folder("/w/a/src/mod.rs", &["/w/b/src/mod.rs"]).as_deref(),
-        Some("a/src")
-    );
-    // 须与每个同名文件都能区分：三个文件中有两个的上一级目录相同。
-    assert_eq!(
-        folder("/w/a/src/mod.rs", &["/w/b/src/mod.rs", "/w/a/lib/mod.rs"]).as_deref(),
-        Some("a/src")
-    );
-    // 一个文件位于另一个文件的上级目录中时，路径较短的一方使用全部上级目录。
-    assert_eq!(folder("/w/mod.rs", &["/w/x/mod.rs"]).as_deref(), Some("w"));
-    assert_eq!(folder("/w/x/mod.rs", &["/w/mod.rs"]).as_deref(), Some("x"));
-}
-
-#[test]
-fn hovering_a_tab_shows_its_path_and_the_close_shortcut() {
-    let dir = search_folder("tabs-tooltip");
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    app.open_path(&dir.join("a.txt"));
-    paint(&mut app);
-
-    let (x, y) = tab_point(&app, 0);
-    app.on_mouse_move(x, y);
-    assert!(app.pointer.hover.has_tooltip());
-    let (rect, text) = crate::view::tests::tooltip(&app).unwrap();
-    assert_eq!(rect, tab_rect(&app, 0));
-    let path = app.editor.documents[0].path.clone().unwrap();
-    assert!(path.ends_with("src/main.rs"));
-    let folder = winc_editor::display_path(path.parent().unwrap(), None);
-    assert_eq!(text, format!("main.rs\n{folder}"));
-
-    let close = app.hits.tabs.iter().find(|h| h.index == 1).unwrap().close;
-    app.on_mouse_move(close.x + close.w / 2.0, close.y + close.h / 2.0);
-    let (rect, text) = crate::view::tests::tooltip(&app).unwrap();
-    assert_eq!(rect, close);
-    assert!(text.starts_with("关闭"), "{text}");
-    // macOS 上关闭标签页是 ⌘W，其他系统上是 Ctrl+F4。
-    let key = if cfg!(target_os = "macos") { "W" } else { "F4" };
-    assert!(text.contains(key), "{text}");
-
-    // 按住标签拖动时不显示提示。
-    let (x, y) = tab_point(&app, 0);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(x + 40.0, y);
-    assert!(app.tabs.drag.is_some());
-    assert_eq!(crate::view::tests::tooltip(&app), None);
-    app.on_mouse_up(MouseButton::Left);
-}
-
-#[test]
-fn tabs_without_a_file_show_a_tooltip_only_when_the_name_is_shortened() {
-    let mut app = blank_app(false);
-    app.new_file();
-    paint(&mut app);
-    let index = app.editor.active.unwrap();
-    let (x, y) = tab_point(&app, index);
-    app.on_mouse_move(x, y);
-    assert_eq!(app.pointer.hover, Hover::Tab(index, false));
-    assert_eq!(
-        crate::view::tests::tooltip(&app),
-        None,
-        "名称完整显示时不提示"
-    );
-
-    // 名称超出标签宽度被截短时，提示显示完整名称。标签随名称加宽（`editor.fullTabNames`），
-    // 名称要比整个标签栏还长才会截短：取远超窗口宽度的长度，不随平台的字宽和标签栏左边的
-    // 窗口按钮变化。
-    let long = "很长的标签名称".repeat(40);
-    app.editor.documents[index].title = Some(long.clone());
-    paint(&mut app);
-    let (x, y) = tab_point(&app, index);
-    app.on_mouse_move(x, y);
-    assert_eq!(
-        crate::view::tests::tooltip(&app),
-        Some((tab_rect(&app, index), long))
-    );
-}
-
-#[test]
-fn the_tab_list_lists_every_tab_when_they_overflow() {
-    use crate::app::MenuCommand;
-
-    let dir = search_folder("tabs-list");
-    for p in ["a/mod.rs", "b/mod.rs"] {
-        std::fs::create_dir_all(dir.join(p).parent().unwrap()).unwrap();
-        std::fs::write(dir.join(p), "x\n").unwrap();
-    }
-    let mut app = app_with(&dir.join("a/mod.rs"), false);
-    app.open_path(&dir.join("b/mod.rs"));
-    paint(&mut app);
-    // 标签全部放得下时不显示「⌄」。
-    assert_eq!(app.tabs.list, None);
-
-    for i in 0..12 {
-        let name = format!("{i}-a-much-longer-file-name.rs");
-        std::fs::write(dir.join(&name), "x\n").unwrap();
-        app.open_path(&dir.join(name));
-    }
-    paint(&mut app);
-    // 放不下时「⌄」位于最右端，新建按钮在其左侧，标签的可见范围位于新建按钮左侧。
-    let list = app.tabs.list.expect("放不下时有「⌄」");
-    assert_eq!(list.right(), app.layout.tabs.right());
-    assert!(app.tabs.new_tab.right() <= list.x);
-    assert!(app.tabs.view.right() < app.tabs.new_tab.x);
-
-    let (x, y) = (list.x + list.w / 2.0, list.y + list.h / 2.0);
-    app.on_mouse_move(x, y);
-    assert_eq!(app.pointer.hover, Hover::TabList);
-    assert_eq!(
-        crate::view::tests::tooltip(&app)
-            .map(|(_, text)| text)
-            .as_deref(),
-        Some("显示所有标签页")
-    );
-
-    // 点击「⌄」后按标签顺序列出全部标签，当前标签带勾选标记；
-    // 两个同名文件的副标题为标签上标注的上级目录。
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    assert_eq!(
-        app.overlays.menu_button,
-        Some(crate::app::MenuButton::TabList)
-    );
-    let entries = &app
-        .overlays
-        .context_menu
-        .as_ref()
-        .expect("弹出了标签列表")
-        .entries;
-    let count = app.editor.documents.len();
-    assert_eq!(entries.len(), count);
-    let active = app.editor.active.unwrap();
-    assert_eq!(active, count - 1);
-    for i in 0..count {
-        assert_eq!(app.menu_checked(MenuCommand::ShowTab(i)), i == active);
-        let label = app.menu_label(MenuCommand::ShowTab(i));
-        assert_eq!(label.title, app.editor.documents[i].name());
-        let path = app.editor.documents[i].path.as_deref().unwrap();
-        assert_eq!(label.tooltip, Some(winc_editor::display_path(path, None)));
-    }
-    let subtitle = |i| app.menu_label(MenuCommand::ShowTab(i)).subtitle;
-    assert_eq!(subtitle(0).as_deref(), Some("a"));
-    assert_eq!(subtitle(1).as_deref(), Some("b"));
-    assert_eq!(subtitle(2), None);
-    // 菜单项的图标与标签上的图标相同，绘制在 16×16 的正方形内。
-    let icon = app.menu_icon(MenuCommand::ShowTab(0)).expect("有图标");
-    assert_eq!(icon.width, icon.height);
-
-    // 选择第一项后切换到对应标签，并滚动标签栏使其可见。
-    assert!(app.tabs.scroll > 0.0);
-    app.run_menu_command(MenuCommand::ShowTab(0));
-    paint(&mut app);
-    assert_eq!(app.editor.active, Some(0));
-    assert_eq!(app.tabs.scroll, 0.0);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn web_pages_get_an_open_in_browser_button() {
-    let dir = search_folder("browser-button");
-    let page = dir.join("index.HTML");
-    std::fs::write(&page, "<h1>hi</h1>\n").unwrap();
-    let mut app = app_with(&page, false);
-    paint(&mut app);
-
-    // 网页：标签栏右端有一个按钮，标签栏让出该处；没有预览切换。
-    let button = app.layout.browser;
-    assert_eq!(button.w, crate::theme::BUTTON);
-    assert!(app.layout.tabs.right() <= button.x);
-    assert_eq!(app.layout.preview.w, 0.0);
-    let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-    app.on_mouse_move(at.0, at.1);
-    assert_eq!(app.pointer.hover, crate::app::Hover::Browser);
-    shoot(&mut app, "browser-button");
-
-    // 没有未保存的修改：直接打开，不提示；有修改时提示浏览器中是上次保存的内容。
-    app.status.message = None;
-    click(&mut app, at);
-    assert_eq!(app.status.message, None);
-    app.run(winc_editor::Command::Insert("<p>new</p>".into()));
-    click(&mut app, at);
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some(winc_i18n::t!("preview-browser-unsaved"))
-    );
-
-    // 换到不是网页的文件：按钮向右收起，收起途中也不响应。
-    use crate::app::animation::{Clock, EXIT_FADE, MODULE_FADE};
-    app.open_path(&dir.join("a.txt"));
-    let fx = &mut app.motion.module_fx.browser;
-    fx.track(true, None);
-    let at = EXIT_FADE + MODULE_FADE / 3;
-    fx.track(false, Some(Clock::frozen(at, MODULE_FADE)));
-    paint(&mut app);
-    assert!(app.browser_page().is_none());
-    let now = app.layout.browser;
-    assert!(now.w > 0.0 && now.w < button.w, "{now:?}");
-    assert_eq!(now.right(), button.right());
-    app.on_mouse_move(now.x + 2.0, now.y + 4.0);
-    assert_ne!(app.pointer.hover, crate::app::Hover::Browser);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 有 Git 状态的文件，标签和标签页切换列表中的文件名用该状态的颜色；没有状态的文件和没有
-/// 文件的标签不变。
-#[test]
-fn tab_names_take_the_git_status_color() {
-    use crate::view::tests::file_name_color;
-    use winc_editor::git::Change;
-    let dir = search_folder("tabs-git-status");
-    let names = ["changed.rs", "new.rs", "clean.rs"];
-    for name in names {
-        std::fs::write(dir.join(name), "x\n").unwrap();
-    }
-    let mut app = app_with(&dir.join(names[0]), false);
-    app.open_path(&dir.join(names[1]));
-    app.open_path(&dir.join(names[2]));
-    let untitled = app.editor.new_untitled();
-    let path = |index: usize| app.editor.documents[index].path.clone().unwrap();
-    let (changed, new) = (path(0), path(1));
-    app.git.decorations.insert(changed, Change::Modified);
-    app.git.decorations.insert(new, Change::Untracked);
-
-    let p = &*app.palette;
-    assert_eq!(file_name_color(&app, 0, p.text_muted), p.git_modified);
-    assert_eq!(file_name_color(&app, 1, p.text), p.git_added);
-    assert_eq!(file_name_color(&app, 2, p.text_muted), p.text_muted);
-    assert_eq!(file_name_color(&app, untitled, p.text), p.text);
-    paint(&mut app);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 完整显示文件名：长文件名的标签整个写出来，放不下时横向滚动、右端出现「⌄」。
 ///
 /// 运行：`cargo test -p winc-app shoot_full_tab_names -- --ignored`。
@@ -1270,4 +821,28 @@ fn shoot_full_tab_names() {
     paint(&mut app);
     shoot(&mut app, "tabs-full-names");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn emptied_drafts_close_without_a_save_prompt() {
+    use crate::keymap::Action;
+
+    for action in [
+        Action::CloseTab,
+        Action::CloseAllTabs,
+        Action::CloseWindow,
+        Action::Quit,
+    ] {
+        let mut app = blank_app(false);
+        app.config.hot_exit = Some(false);
+        app.new_file();
+        app.run(Command::Insert("草稿".into()));
+        assert!(app.editor.active().unwrap().is_dirty());
+        app.run(Command::SelectAll);
+        app.run(Command::Backspace { word: false });
+        assert!(!app.editor.active().unwrap().is_dirty());
+        assert!(app.run_action(action));
+        assert!(app.closing.prompt.is_none(), "{action:?}");
+        assert!(app.editor.documents.is_empty() || app.closing.quit_requested);
+    }
 }

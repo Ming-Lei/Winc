@@ -83,6 +83,7 @@ workspace-start-new-file = 新建文件
 workspace-start-open = 打开文件或目录
 workspace-start-open-file = 打开文件
 workspace-start-open-folder = 打开目录
+workspace-start-clone = 克隆仓库
 workspace-start-version = 版本 { $version }
 workspace-start-module-remote = SSH 远程
 workspace-start-theme = 主题

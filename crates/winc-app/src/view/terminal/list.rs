@@ -12,7 +12,7 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     };
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
-    let clip = list.intersect(app.layout.terminal);
+    let clip = list.intersect(app.active_terminal_dock_card());
     frame.rect_clipped(
         Rect::new(list.x, list.y, 1.0, list.h),
         0.0,

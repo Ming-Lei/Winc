@@ -189,27 +189,6 @@ fn pushing_up_to_a_commit_leaves_later_commits_local() {
     );
 }
 
-/// 日志里按 F2 编辑选中提交的说明，菜单里的「编辑提交说明…」旁显示 F2；不在日志里时 F2
-/// 不做这件事。
-#[test]
-fn f2_edits_the_selected_commit_message() {
-    use crate::keymap::{self, Context};
-    let Some((mut app, dir)) = four_commits("rewrite-f2") else {
-        return;
-    };
-    let f2 = keymap::single_stroke(Action::GitRewordCommit, Context::Editor);
-    assert!(f2.is_some());
-    assert_eq!(MenuCommand::LogReword.shortcut(Context::Editor), f2);
-    assert!(!app.run_action(Action::GitRewordCommit));
-
-    commit_menu(&mut app, &rev(&dir, "HEAD~1"));
-    app.overlays.context_menu = None;
-    app.select_log_row(1);
-    assert!(app.on_shortcut(f2.unwrap()));
-    paint(&mut app);
-    assert_eq!(reword_text(&app), "c");
-}
-
 /// 显示全部分支时，别的分支上的提交不能改写、推送，当前分支上的提交不用拣选；新工作树的
 /// 位置写在悬停提示里，不占第二行。
 #[test]

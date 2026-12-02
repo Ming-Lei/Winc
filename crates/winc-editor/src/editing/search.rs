@@ -3,7 +3,8 @@
 //! 单行与跨行搜索均按时间片推进。保存按位置排序的匹配窗口，同时累计总数并记录检查点，供跳转时
 //! 按时间片重新填充窗口。
 
-pub(crate) use winc_search::{Matcher, Options, Pattern, count_chars, joined, unescape};
+use winc_search::Replacement;
+pub(crate) use winc_search::{Matcher, Options, Pattern, count_chars, joined};
 
 use std::cell::Cell;
 use std::ops::ControlFlow;
@@ -75,7 +76,9 @@ pub struct Search {
     pub query: String,
     /// 替换成的文字。
     ///
-    /// 正则模式下 `$1`、`${name}` 引用分组，`\n` 换成文档的换行符，`\t` 换成制表符。
+    /// 正则模式下，`$1`、`${name}` 和 `\1` 至 `\9` 引用分组，`\0` 引用整个匹配。
+    /// 反斜杠引用只读取一位数字，分组不存在时保留原文。`\\` 表示单个反斜杠。
+    /// `\n` 换成文档的换行符，`\t` 换成制表符。纯文本模式按字面替换。
     pub replacement: String,
     /// 是否区分大小写。
     pub case_sensitive: bool,
@@ -760,7 +763,7 @@ impl Search {
             return Vec::new();
         };
         let regex = matcher.template_regex();
-        let template = regex.map(|_| unescape(&self.replacement, doc.line_ending.as_str()));
+        let template = regex.map(|_| Replacement::new(&self.replacement, doc.line_ending.as_str()));
         let text = doc.text();
         let mut edits = Vec::new();
 

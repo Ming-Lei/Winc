@@ -51,6 +51,7 @@ const DOCUMENT: &[StatusKey] = &[
     StatusKey::Encoding,
     StatusKey::Indent,
     StatusKey::Language,
+    StatusKey::Lsp,
 ];
 
 /// 图片预览组的项，按从左到右的顺序。
@@ -80,6 +81,13 @@ const UPDATE_ERROR_TINT: (f32, f32) = (0.18, 0.27);
 
 /// 分支图标的线条超出内容左边的最大距离（逻辑像素，取自调参），裁剪时为其留出余量。
 const ICON_OVERHANG: f32 = 2.0;
+
+/// 状态项文字中代表错误图标的字符（Unicode 私用区）：绘制时换成图标，其后是条数。
+const ERROR_MARK: char = '\u{E000}';
+/// 状态项文字中代表警告图标的字符，见 [`ERROR_MARK`]。
+const WARNING_MARK: char = '\u{E001}';
+/// 一个图标记号所占的宽度（逻辑像素）：与前文的间距 8、图标 11、图标与条数的间距 3。
+const MARK_ADVANCE: f32 = 22.0;
 
 /// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
 ///
@@ -128,8 +136,8 @@ fn draw_group(
             };
             StatusEntry {
                 key,
-                content: frame.measure(Font::ui(size), &text) + extra,
-                width: frame.measure(Font::ui(size), &stable) + extra,
+                content: measure_marked(frame, size, &text) + extra,
+                width: measure_marked(frame, size, &stable) + extra,
                 text,
                 item,
             }
@@ -245,7 +253,47 @@ fn draw_content(
         let arrow = (x + icon + text_w + 7.0, cy);
         icons::chevron(frame, arrow, 5.5, Direction::Down, fade(p.text_dim), clip);
     }
-    ui_text_small(frame, app, x + icon, bar, text, fade(ink), clip);
+    // 文字中的图标记号换成错误、警告图标，颜色与行号栏的问题圆点相同。
+    let mut x = x + icon;
+    let mut rest = text;
+    while let Some(at) = rest.find([ERROR_MARK, WARNING_MARK]) {
+        x = ui_text_small(frame, app, x, bar, &rest[..at], fade(ink), clip);
+        let center = (
+            x + 8.0 + MARK_INK / 2.0,
+            icon_center_y(app, bar, app.fonts.ui_small),
+        );
+        if rest[at..].starts_with(ERROR_MARK) {
+            icons::error(frame, center, fade(p.error), clip);
+        } else {
+            icons::warning(frame, center, fade(p.warning), clip);
+        }
+        x += MARK_ADVANCE;
+        rest = &rest[at + ERROR_MARK.len_utf8()..];
+    }
+    ui_text_small(frame, app, x, bar, rest, fade(ink), clip);
+}
+
+/// 返回状态项文字 `text` 按小号界面字体绘制的宽度（逻辑像素），图标记号按 [`MARK_ADVANCE`] 计。
+fn measure_marked(frame: &mut Frame<'_>, size: f32, text: &str) -> f32 {
+    let is_mark = |c| c == ERROR_MARK || c == WARNING_MARK;
+    let marks = text.chars().filter(|&c| is_mark(c)).count();
+    let words: f32 = (text.split(is_mark))
+        .map(|part| frame.measure(Font::ui(size), part))
+        .sum();
+    words + MARK_ADVANCE * marks as f32
+}
+
+/// 返回语言服务器状态项的文字：状态文案，就绪时其后是错误、警告的图标记号和条数，没有的一项
+/// 省略。
+fn lsp_label(mut label: String, counts: Option<(usize, usize)>) -> String {
+    use std::fmt::Write as _;
+    let (errors, warnings) = counts.unwrap_or_default();
+    for (mark, count) in [(ERROR_MARK, errors), (WARNING_MARK, warnings)] {
+        if count > 0 {
+            let _ = write!(label, "{mark}{count}");
+        }
+    }
+    label
 }
 
 /// 状态栏上的更新按钮：按钮上显示点击会做什么，版本号、进度的细节和失败的原因在悬停提示里。
@@ -388,7 +436,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     if share > 0.0 {
         let item = StatusItem::Terminal;
         let (pill, center) = icon_slot(bar, &mut right, BOX_INK, share);
-        let open = app.terminal.open;
+        let open = app.terminal.primary.open;
         let hovered = enabled && app.pointer.hover == Hover::Status(item);
         frame.with_opacity(opacity, |frame| {
             draw_button(frame, p, pill, bar, hovered, false);
@@ -399,8 +447,20 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             p.text_muted
         };
         icons::terminal(frame, center, color.alpha(opacity), bar);
-        let unseen = app.terminal.all_tabs().filter_map(|t| t.unseen);
-        if !open && let Some(failed) = unseen.reduce(|a, b| a || b) {
+        let t = &app.terminal;
+        let unseen = (0..t.group_count())
+            .filter(|&at| {
+                if t.editor_at(at).is_none()
+                    && t.group_dock(at) == crate::app::terminal::Dock::Other
+                {
+                    !t.group_shown(at)
+                } else {
+                    !open
+                }
+            })
+            .flat_map(|at| t.group_tabs(at))
+            .filter_map(|tab| tab.unseen);
+        if let Some(failed) = unseen.reduce(|a, b| a || b) {
             let dot = if failed { p.error } else { p.accent };
             let at = Rect::new(pill.right() - 7.0, pill.y + 2.0, 5.0, 5.0);
             frame.rect_clipped(at, 2.5, dot.alpha(opacity), bar);
@@ -601,6 +661,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             (StatusKey::Position, position, Some(StatusItem::Position)),
             (StatusKey::Encoding, hex, Some(StatusItem::Encoding)),
         ];
+    }
+    if let Some(label) = app.lsp_status() {
+        let label = lsp_label(label, app.lsp_counts());
+        items.push((StatusKey::Lsp, label, Some(StatusItem::Lsp)));
     }
     draw_group(
         frame,

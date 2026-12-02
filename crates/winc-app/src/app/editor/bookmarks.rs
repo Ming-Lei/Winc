@@ -81,6 +81,7 @@ impl App {
                 relative: doc.name().into_owned(),
                 line,
                 col: None,
+                protocol_range: None,
                 preview: doc.bookmark_preview(line),
                 marks: Vec::new(),
             })

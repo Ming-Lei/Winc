@@ -834,3 +834,135 @@ fn the_selection_before_the_next_redo_is_available() {
     history.redo(&mut rope).unwrap();
     assert_eq!(history.redo_origin(), None);
 }
+
+/// 在 `rope` 的 `at` 处键入 `text`，记入 `history`。
+fn type_at(rope: &mut Rope, history: &mut History, at: usize, text: &str) {
+    let t = replace_selection(&*rope, Selection::point(at), text, EditKind::Typing);
+    t.apply(rope);
+    history.push(t);
+}
+
+#[test]
+fn provisional_edits_leave_no_undo_or_redo_entries() {
+    let mut rope = Rope::new();
+    let mut history = History::default();
+    type_at(&mut rope, &mut history, 0, "ab");
+    type_at(&mut rope, &mut history, 2, "c");
+    history.undo(&mut rope).unwrap();
+    assert_eq!(rope.to_string(), "");
+    history.redo(&mut rope).unwrap();
+    type_at(&mut rope, &mut history, 3, "d");
+    history.undo(&mut rope).unwrap();
+    // 撤销栈中是 `abc`，重做栈中是 `d`；临时键入紧接在 `abc` 之后，也不并入该撤销单元。
+    let (version, dirty) = (history.version(), history.is_dirty());
+    history.begin_provisional();
+    assert!(history.in_provisional());
+    type_at(&mut rope, &mut history, 3, "x");
+    type_at(&mut rope, &mut history, 4, "y");
+    assert_eq!(rope.to_string(), "abcxy");
+    // 撤销不越过开始时的位置。
+    history.undo(&mut rope).unwrap();
+    assert!(history.undo(&mut rope).is_none());
+    assert_eq!(rope.to_string(), "abc");
+    history.redo(&mut rope).unwrap();
+    assert_eq!(history.end_provisional(&mut rope), Some(3));
+    assert!(!history.in_provisional());
+    assert_eq!(rope.to_string(), "abc");
+    assert_eq!((history.version(), history.is_dirty()), (version, dirty));
+    // 开始前的重做记录仍可重做，撤销栈仍是开始前的一个单元。
+    history.redo(&mut rope).unwrap();
+    assert_eq!(rope.to_string(), "abcd");
+    history.undo(&mut rope).unwrap();
+    history.undo(&mut rope).unwrap();
+    assert_eq!(rope.to_string(), "");
+    assert!(history.undo(&mut rope).is_none());
+}
+
+#[test]
+fn provisional_edits_do_not_amend_earlier_units_and_end_after_clear() {
+    let mut rope = Rope::new();
+    let mut history = History::default();
+    type_at(&mut rope, &mut history, 0, "a");
+    history.begin_provisional();
+    let t = replace_selection(&rope, Selection::point(1), "b", EditKind::Other);
+    t.apply(&mut rope);
+    history.amend(t);
+    assert_eq!(history.end_provisional(&mut rope), Some(1));
+    assert_eq!(rope.to_string(), "a");
+    assert_eq!(history.end_provisional(&mut rope), None);
+    // 没有修改时结束不改变文本。
+    history.begin_provisional();
+    assert_eq!(history.end_provisional(&mut rope), None);
+    // 重新读取文件清空记录后，临时编辑随之结束。
+    history.begin_provisional();
+    history.clear();
+    assert!(!history.in_provisional());
+}
+
+/// 在 `rope` 上把 `ranges` 各处替换为 `text`，作为一个事务记入 `history`。
+fn replace_all(rope: &mut Rope, history: &mut History, ranges: &[(usize, usize)], text: &str) {
+    let mut changes = Vec::new();
+    let mut grown = 0isize;
+    for &(a, b) in ranges {
+        let start = a.saturating_add_signed(grown);
+        let removed: String = rope.slice(a..b).to_string();
+        changes.push(Change {
+            start,
+            removed,
+            inserted: text.to_owned(),
+        });
+        grown += text.chars().count() as isize - (b - a) as isize;
+    }
+    let t = Transaction::new(
+        changes,
+        Selection::point(0),
+        Selection::point(0),
+        EditKind::Other,
+    );
+    t.apply(rope);
+    history.push(t);
+}
+
+#[test]
+fn rebase_maps_edits_outside_the_provisional_regions() {
+    let mut rope = Rope::from_str("foo(foo); bar\n");
+    let mut history = History::default();
+    history.begin_provisional();
+    replace_all(&mut rope, &mut history, &[(0, 3), (4, 7)], "quux");
+    assert_eq!(rope.to_string(), "quux(quux); bar\n");
+    // 在 `bar` 之后插入：撤回临时编辑之后位置前移两个字符。
+    let outside = replace_selection(&rope, Selection::point(15), "!", EditKind::Other);
+    let rebased = history.rebase_provisional(&outside).unwrap();
+    assert_eq!(rebased.changes[0].start, 13);
+    assert_eq!(rebased.after, Selection::point(14));
+    // 紧挨着或落在改动过的区间中的修改无法换算。
+    for at in [4, 7, 9] {
+        let touching = replace_selection(&rope, Selection::point(at), "!", EditKind::Other);
+        assert!(history.rebase_provisional(&touching).is_none(), "{at}");
+    }
+    history.end_provisional(&mut rope);
+    rebased.apply(&mut rope);
+    assert_eq!(rope.to_string(), "foo(foo); bar!\n");
+}
+
+#[test]
+fn kept_provisional_edits_become_ordinary_undo_units() {
+    let mut rope = Rope::from_str("foo\n");
+    let mut history = History::default();
+    history.begin_provisional();
+    replace_all(&mut rope, &mut history, &[(0, 3)], "bar");
+    let mut copy = rope.clone();
+    history.revert_provisional_in(&mut copy);
+    assert_eq!(copy.to_string(), "foo\n");
+    assert!(!history.was_dirty());
+    assert!(history.is_dirty());
+    history.set_provisional_editing(true);
+    assert!(!history.provisional_foreign());
+    history.set_provisional_editing(false);
+    assert!(history.provisional_foreign());
+    history.keep_provisional();
+    assert!(!history.in_provisional());
+    assert_eq!(rope.to_string(), "bar\n");
+    history.undo(&mut rope).unwrap();
+    assert_eq!(rope.to_string(), "foo\n");
+}

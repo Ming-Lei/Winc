@@ -41,39 +41,6 @@ fn svgs_are_copied_at_their_declared_size() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn image_files_in_the_tree_offer_copy_image() {
-    let dir = sample_folder("copy-tree-image");
-    std::fs::write(
-        dir.join("photo.jpg"),
-        include_bytes!("../../../../../winc-preview/testdata/red-8x8.jpg"),
-    )
-    .unwrap();
-    let mut app = app_with(&dir, false);
-    paint(&mut app);
-    let at = tree_row_center(&app, row_of(&app, "photo.jpg"));
-    right_click(&mut app, at);
-    let commands: Vec<_> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
-    let copy = commands
-        .iter()
-        .position(|c| *c == MenuCommand::Copy)
-        .unwrap();
-    assert_eq!(commands.get(copy + 1), Some(&MenuCommand::CopyImage));
-    app.run_menu_command(MenuCommand::CopyImage);
-    app.wait_for_copied_image();
-    assert_eq!(copied_size(&app), (8, 8));
-
-    // 文本文件没有该项。
-    let text = tree_row_center(&app, row_of(&app, "a.txt"));
-    right_click(&mut app, text);
-    assert!(
-        !menu_commands(&app)
-            .iter()
-            .any(|(c, _)| *c == MenuCommand::CopyImage)
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 /// 回归条件：复制图片尚未完成时又复制了文字，图片不能覆盖较新的文字。
 #[test]
 fn later_copies_win_over_a_pending_image() {

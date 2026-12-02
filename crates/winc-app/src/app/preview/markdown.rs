@@ -886,10 +886,8 @@ impl App {
     /// 目标同为 Markdown 时沿用当前的显示方式（分栏或只看预览）；`其他.md#标题` 在排版完成后
     /// 滚动到该标题。
     fn open_markdown_file(&mut self, path: &Path, url: &str) {
-        let mode = self
-            .editor
-            .active()
-            .map(winc_editor::Document::preview_mode);
+        let source = self.editor.active().map(|d| (d.id, d.preview_mode()));
+        let count = self.editor.documents.len();
         let anchor = url
             .split_once('#')
             .map(|(_, anchor)| anchor.to_owned())
@@ -899,7 +897,7 @@ impl App {
                 return;
             };
             let id = doc.id;
-            if let Some(mode) = mode
+            if let Some((_, mode)) = source
                 && doc.can_preview()
                 && doc.preview_mode() == PreviewMode::Source
             {
@@ -911,6 +909,12 @@ impl App {
                 None => {}
             }
         });
+        // 标签立即出现；不等待读取完成，避免快速关闭时丢失来源。
+        if self.editor.documents.len() > count
+            && let Some((id, _)) = source
+        {
+            self.editor.set_tab_opener(id);
+        }
     }
 
     /// 键盘焦点在预览上时（只看预览，或分栏时点击了预览）按键滚动预览，返回是否处理了该键。
@@ -1141,7 +1145,7 @@ impl App {
         self.place_caret_at_source(source);
     }
 
-    /// 处理预览上不在链接上的右键点击，返回是否点在预览上。
+    /// 处理预览上的右键点击，返回是否弹出预览菜单。
     ///
     /// 预览获得焦点，点击位置在选区外时取消选区。可编辑的预览中改为将文档的光标移到该处
     /// （点在文档的选区内时不移动）。
@@ -1149,9 +1153,10 @@ impl App {
         let pictures = &self.hits.markdown_pictures;
         let picture = (pictures.iter().rev()).find(|(r, _)| r.contains(x, y));
         self.preview.markdown.menu_picture = picture.map(|(_, path)| path.clone());
-        // 链接上的右键点击不在此处理，包在链接中的图片除外。
-        let on_link = self.markdown_link_at(x, y).is_some() && picture.is_none();
-        if !self.preview.markdown.area.contains(x, y) || on_link {
+        let on_control = self
+            .markdown_link_at(x, y)
+            .is_some_and(|i| self.markdown_link_is_control(i));
+        if !self.preview.markdown.area.contains(x, y) || (on_control && picture.is_none()) {
             return false;
         }
         self.focus = crate::app::Focus::Editor;

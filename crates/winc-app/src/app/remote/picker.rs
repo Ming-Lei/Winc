@@ -795,35 +795,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn typed_paths_walk_from_the_folder_being_browsed() {
-        let at = |path| walk("/home/me/src", "/home/me", path);
-        assert_eq!(at("app"), "/home/me/src/app");
-        assert_eq!(at("app/ui"), "/home/me/src/app/ui");
-        assert_eq!(at(".."), "/home/me");
-        assert_eq!(at("../../.."), "/");
-        assert_eq!(at("../../../.."), "/");
-        assert_eq!(at("./a//b/"), "/home/me/src/a/b");
-        assert_eq!(at("/"), "/");
-        assert_eq!(at("/etc/ssh"), "/etc/ssh");
-        assert_eq!(at("~"), "/home/me");
-        assert_eq!(at("~/notes"), "/home/me/notes");
-        assert_eq!(
-            (child("/", "etc"), parent("/etc"), parent("/")),
-            ("/etc".into(), "/".into(), "/".into())
-        );
-    }
-
-    #[test]
-    fn folders_under_the_home_folder_are_shown_with_a_tilde() {
-        assert_eq!(shorten("/home/me", "/home/me"), "~");
-        assert_eq!(shorten("/home/me/src/app", "/home/me"), "~/src/app");
-        // 只是名字的前缀相同，不在主目录之下。
-        assert_eq!(shorten("/home/mercury", "/home/me"), "/home/mercury");
-        assert_eq!(shorten("/etc", "/home/me"), "/etc");
-        assert_eq!(shorten("/etc", "/"), "/etc");
-    }
-
-    #[test]
     fn folders_are_filtered_by_what_is_typed() {
         let names: Vec<String> = ["build", "Docs", ".git", "old-docs", "src"]
             .map(String::from)

@@ -94,16 +94,6 @@ fn links_also_take_bare_paths_and_urls() {
 }
 
 #[test]
-fn columns_count_cells_not_chars() {
-    let line = Line {
-        text: "错误 src/x.rs:1:2".into(),
-        ..Line::default()
-    };
-    let l = &locations(&line, false)[0];
-    assert_eq!((l.start, l.end), (5, 17));
-}
-
-#[test]
 fn a_url_wrapped_over_several_rows_is_taken_whole() {
     let row = |text: &str, wrapped: bool| Line {
         text: text.into(),

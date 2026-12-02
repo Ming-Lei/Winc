@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 
+use winc_config::{AutoPair, AutoPairs};
 use winc_core::edit::{self, EditKind, EditOptions, Transaction};
 use winc_core::text::Aligned;
 use winc_core::transform::{self, Case, JsonLayout};
@@ -208,12 +209,23 @@ impl Command {
 }
 
 impl Document {
-    /// 在文档上执行 `command`。
+    /// 在文档上执行 `command`，括号和引号的自动配对全部开启。
     ///
-    /// `page_lines` 是翻页命令一次移动的行数（行），`tab_width` 是制表符宽度（列）。
-    /// 只读文档拒绝编辑类命令，此时不做任何事。有多个选区时，除撤销、重做外的命令在每个
-    /// 选区上各执行一次。
+    /// `page_lines` 是翻页命令一次移动的行数（行），`tab_width` 是制表符宽度（列）。只读文档
+    /// 拒绝编辑类命令；有多个选区时，除撤销、重做外的命令在每个选区上各执行一次。按用户设置
+    /// 执行时使用 [`Self::execute_with_auto_pairs`]。
     pub fn execute(&mut self, command: Command, page_lines: usize, tab_width: usize) {
+        self.execute_with_auto_pairs(command, page_lines, tab_width, AutoPairs::default());
+    }
+
+    /// 按指定的自动配对设置执行命令，其余参数与 [`Self::execute`] 相同。
+    pub fn execute_with_auto_pairs(
+        &mut self,
+        command: Command,
+        page_lines: usize,
+        tab_width: usize,
+        auto_pairs: AutoPairs,
+    ) {
         if self.edit_blocked(&command).is_some() {
             return;
         }
@@ -224,14 +236,20 @@ impl Document {
         }
 
         if self.has_cursors() && !matches!(command, Command::Undo | Command::Redo) {
-            self.execute_each(command, page_lines, tab_width);
+            self.execute_each(command, page_lines, tab_width, auto_pairs);
         } else {
-            self.execute_one(command, page_lines, tab_width);
+            self.execute_one(command, page_lines, tab_width, auto_pairs);
         }
     }
 
     /// 只按主选区执行 `command`；参数含义同 [`Self::execute`]，调用方已检查过能否执行。
-    pub(crate) fn execute_one(&mut self, command: Command, page_lines: usize, tab_width: usize) {
+    pub(crate) fn execute_one(
+        &mut self,
+        command: Command,
+        page_lines: usize,
+        tab_width: usize,
+        auto_pairs: AutoPairs,
+    ) {
         let page = page_lines.max(1) as isize;
         let vertical = match command {
             Command::MoveUp { extend } => Some((-1, extend)),
@@ -280,6 +298,7 @@ impl Document {
                     whole: &mut self.whole,
                     marks: &mut self.marks,
                     parked: &mut self.parked,
+                    lsp: &mut self.lsp,
                 };
                 let result = if command == Command::Undo {
                     self.history.undo(&mut text)
@@ -289,7 +308,7 @@ impl Document {
                 self.restore(result);
             }
             command if command.is_edit() => {
-                if let Some(transaction) = self.transaction(&command, tab_width) {
+                if let Some(transaction) = self.transaction(&command, tab_width, auto_pairs) {
                     self.apply(transaction);
                 }
             }
@@ -460,7 +479,12 @@ impl Document {
     }
 
     /// 把编辑类命令转换为事务；命令没有产生修改时返回 `None`。
-    pub(crate) fn transaction(&self, command: &Command, tab_width: usize) -> Option<Transaction> {
+    pub(crate) fn transaction(
+        &self,
+        command: &Command,
+        tab_width: usize,
+        auto_pairs: AutoPairs,
+    ) -> Option<Transaction> {
         let text = &self.text;
         let sel = self.selection;
         let language = self.highlighter.language();
@@ -483,6 +507,7 @@ impl Document {
                 sel,
                 &normalize_newlines(s, line_ending),
                 language,
+                auto_pairs,
             )),
             Command::Paste(s) => Some(edit::paste(text, sel, &normalize_newlines(s, line_ending))),
             Command::InsertLinesAbove(s) => Some(edit::insert_lines_above(
@@ -492,7 +517,7 @@ impl Document {
             )),
             Command::Newline => Some(edit::newline(text, sel, &options)),
             &Command::Backspace { word } => {
-                if !word && inside_empty_pair(text, sel, language) {
+                if !word && inside_empty_pair(text, sel, language, auto_pairs) {
                     edit::delete_pair(text, sel)
                 } else {
                     edit::backspace(text, sel, word, &options)
@@ -568,7 +593,15 @@ fn normalize_newlines<'a>(s: &'a str, line_ending: &str) -> Cow<'a, str> {
 }
 
 /// 输入文字：单个括号或引号自动补全另一半，有选区时包住选区；右半边已在光标之后时直接跳过。
-fn insert(text: &impl Lines, sel: Selection, s: &str, language: &Language) -> Transaction {
+///
+/// `auto_pairs` 中关掉的字符组不补全、不跳过，有选区时仍包住选区。
+fn insert(
+    text: &impl Lines,
+    sel: Selection,
+    s: &str,
+    language: &Language,
+    auto_pairs: AutoPairs,
+) -> Transaction {
     let typing = sel.is_empty() && s.chars().count() == 1;
     let kind = if typing {
         EditKind::Typing
@@ -584,6 +617,9 @@ fn insert(text: &impl Lines, sel: Selection, s: &str, language: &Language) -> Tr
     let next = text.char_at(sel.head);
     let prev = sel.from().checked_sub(1).and_then(|pos| text.char_at(pos));
     let wrapping = !sel.is_empty();
+    if !wrapping && auto_pair_group(c).is_some_and(|pair| !auto_pairs.enabled(pair)) {
+        return edit::replace_selection(text, sel, s, kind);
+    }
 
     let skips = matches!(c, ')' | ']' | '}' | '"' | '\'' | '`')
         || (language.cjk_pairs && CJK_PAIRS.iter().any(|p| p.1 == c));
@@ -638,6 +674,25 @@ const CJK_PAIRS: [(char, char); 7] = [
     ('‘', '’'),
 ];
 
+/// 返回字符所属的自动配对组，左右两侧使用同一个开关。
+fn auto_pair_group(c: char) -> Option<AutoPair> {
+    Some(match c {
+        '(' | ')' => AutoPair::Parentheses,
+        '[' | ']' => AutoPair::SquareBrackets,
+        '{' | '}' => AutoPair::Braces,
+        '"' => AutoPair::DoubleQuotes,
+        '\'' => AutoPair::SingleQuotes,
+        '`' => AutoPair::Backticks,
+        _ if CJK_PAIRS
+            .iter()
+            .any(|&(open, close)| c == open || c == close) =>
+        {
+            AutoPair::Cjk
+        }
+        _ => return None,
+    })
+}
+
 /// 位于字符 `prev` 之后的引号 `quote` 是否不作为字符串的起始引号。
 ///
 /// 紧跟单词的引号是撇号（如 don't），紧跟同种引号的是代码块围栏或三引号字符串的一部分。
@@ -661,7 +716,12 @@ fn before_gap(next: Option<char>) -> bool {
 /// 光标是否位于空的括号或引号对之间，此时退格同时删除左右两个字符。
 ///
 /// 引号沿用自动补全的判断规则：`"a"|"b"` 中光标两侧的引号分属两个字符串，不构成引号对。
-fn inside_empty_pair(text: &impl Lines, sel: Selection, language: &Language) -> bool {
+fn inside_empty_pair(
+    text: &impl Lines,
+    sel: Selection,
+    language: &Language,
+    auto_pairs: AutoPairs,
+) -> bool {
     if !sel.is_empty() {
         return false;
     }
@@ -671,6 +731,9 @@ fn inside_empty_pair(text: &impl Lines, sel: Selection, language: &Language) -> 
     let (Some(open), Some(close)) = (text.char_at(open_at), text.char_at(sel.head)) else {
         return false;
     };
+    if auto_pair_group(open).is_some_and(|pair| !auto_pairs.enabled(pair)) {
+        return false;
+    }
     match (open, close) {
         ('(', ')') | ('[', ']') | ('{', '}') => true,
         ('"', '"') => quotes_pair(text, sel.head, open),

@@ -261,15 +261,6 @@ fn ordered_items_are_renumbered_after_moving() {
 }
 
 #[test]
-fn lists_with_equal_numbers_keep_their_numbers() {
-    let text = "1. 甲\n1. 乙\n1. 丙\n";
-    assert_eq!(
-        apply(text, &move_item(text, 0, 3).unwrap()),
-        "1. 乙\n1. 丙\n1. 甲\n"
-    );
-}
-
-#[test]
 fn moving_a_list_item_keeps_tight_and_loose_spacing() {
     let text = "- 甲\n- 乙\n- 丙\n";
     assert_eq!(

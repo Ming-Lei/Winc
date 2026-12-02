@@ -1,7 +1,7 @@
 # Releasing winc
 
 Every merge into `main` is a release. It creates the annotated tag `v<version>`, explicitly
-dispatches the Release workflow on that tag, builds five native targets, and assembles one
+dispatches the Release workflow on that tag, builds six native targets, and assembles one
 **draft** GitHub Release. A maintainer reviews and publishes the draft. No platform job uploads
 directly to a Release.
 
@@ -14,7 +14,7 @@ of releasing it again. To retry a failed build, rerun the Release workflow on th
 | Path | Contents |
 | --- | --- |
 | `.github/workflows/release-tag.yml` | Tags each merge into `main` and starts the Release workflow |
-| `.github/workflows/release.yml` | Entry point: prepare, the five platform builds, and the draft |
+| `.github/workflows/release.yml` | Entry point: prepare, the six platform builds, and the draft |
 | `.github/workflows/release-arch-repo.yml` | Stages the signed Arch repository after a stable release is published |
 | `.github/workflows/release-winget.yml` | Opens the winget-pkgs pull request after a stable release is published |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
@@ -40,13 +40,17 @@ tag that moved after the build began.
 
 The Release workflow can also be dispatched manually. With `release_tag` set, a branch-context request
 dispatches a new run on that existing tag. With no tag selected, a branch run builds downloadable
-Actions artifacts and does not create a Release. An existing version tag is not recreated;
-rerun the Release workflow on that tag to retry a failed build.
+Actions artifacts and does not create a Release. The builds sign the update feed, so a branch run
+needs that branch added to the `release` environment's deployment branches first. An existing
+version tag is not recreated; rerun the Release workflow on that tag to retry a failed build.
 
 ## Signing configuration
 
-Apart from the update key, names are identical to DEEIX Chat. Store private values as repository or
-organization **Secrets**, not Variables or committed files.
+Apart from the update key, names are identical to DEEIX Chat. Store private values as **Secrets**
+of the `release` environment (**Settings → Environments → release**), not as repository Secrets,
+Variables or committed files. The environment admits only `v*` tags and needs a maintainer's
+approval, so a workflow changed on a branch cannot read the keys. Each release run waits for that
+approval before the platform builds start, and the Arch repository run waits again.
 
 | Secrets | Purpose |
 | --- | --- |
@@ -61,7 +65,7 @@ configuration fails; with no Apple provider, packages are ad-hoc signed. Without
 certificate, installers are unsigned. Updater signatures remain mandatory on every platform.
 
 `WINC_UPDATE_PRIVATE_KEY` is a **Sparkle seed** that signs every update package and appcast. Store
-it in this repository's Secrets; it is never shared with other projects. With the pinned Sparkle
+it in the `release` environment; it is never shared with other projects. With the pinned Sparkle
 tools, generate a dedicated Winc key and export it using
 `generate_keys --account com.deeix.winc`, followed by
 `generate_keys --account com.deeix.winc -x <private-key-file>`. Use the exported file's contents as
@@ -80,6 +84,7 @@ version (see below). Neither needs a repository Variable.
 | Linux x86_64 | `linux-x64.AppImage`, `linux-x64.deb`, `linux-x64.rpm` |
 | Linux ARM64 | `linux-arm64.AppImage`, `linux-arm64.deb`, `linux-arm64.rpm` |
 | Windows x86_64 | `windows-x64-setup.exe`, `windows-x64.msi`, `windows-x64-portable.zip` |
+| Windows ARM64 | `windows-arm64-setup.exe`, `windows-arm64.msi`, `windows-arm64-portable.zip` |
 
 All packages include the terminal helper. macOS containers use the same final app and retain the
 macOS 11 minimum. Linux programs are compiled in a manylinux_2_28 image (`release/linux/baseline.sh`),
@@ -93,9 +98,9 @@ prerelease versions use `~` so the final release sorts after its betas.
 Stable `X.Y.Z` releases also include `winc-<version>-1-x86_64.pkg.tar.zst` built from the same
 x86_64 Linux binaries. The Arch package uses pacman for updates.
 
-Each release also has five signed appcasts for the in-app updater: `appcast-macos-arm64.xml`,
-`appcast-macos-x86_64.xml`, `appcast-linux.xml` (x86_64), `appcast-linux-arm64.xml`, and
-`appcast-windows.xml`. They list the dmg, the
+Each release also has six signed appcasts for the in-app updater: `appcast-macos-arm64.xml`,
+`appcast-macos-x86_64.xml`, `appcast-linux.xml` (x86_64), `appcast-linux-arm64.xml`,
+`appcast-windows.xml` (x86_64), and `appcast-windows-arm64.xml`. They list the dmg, the
 AppImage, and the NSIS and MSI installers, each with its EdDSA signature; the deb, the rpm and the
 portable zip are downloads only. Installs that cannot update themselves (deb, rpm, the Arch
 package, the portable zip) still read their platform's appcast and only notify: the update button
@@ -148,8 +153,7 @@ continue to use manual or package-manager updates.
 ### Arch repository (winc.si)
 
 The **Release · Sign Arch repository** workflow stages `deeix-ai-winc` after a stable GitHub
-Release is published. In the repository's **Settings → Secrets and variables → Actions**, add the
-following repository secrets.
+Release is published. Add the following secrets to the `release` environment.
 
 | Name | Value |
 | --- | --- |
@@ -190,7 +194,7 @@ need, the AppImage for bundled Wayland libraries, inspects the deb, installs the
 containers, and installs the stable Arch package in a clean container. Windows checks
 signatures and exercises NSIS/MSI installation and the update launcher using paths containing spaces.
 
-The single publication job requires all five verified target artifacts. It refuses missing,
+The single publication job requires all six verified target artifacts. It refuses missing,
 duplicate or unexpected assets, multiple drafts for the tag, and replacing an already published
 Release. Retrying a draft replaces the same expected asset names. Publishing remains a manual
 action after reviewing the draft, release notes and checksums.

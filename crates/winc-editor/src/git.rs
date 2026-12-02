@@ -11,6 +11,7 @@ pub mod recent;
 
 mod branch;
 mod commit;
+mod ignore_rules;
 mod output;
 mod parse;
 mod pathspec;
@@ -21,13 +22,17 @@ mod sync;
 
 pub use branch::BranchDeleted;
 pub use commit::RecentHistory;
+pub use ignore_rules::{IgnoreFile, add_ignore_rule};
 pub use output::{on_output, output_since, output_snapshot, output_text};
 pub use pending::{FilePatch, PatchLimits, PendingPatch};
 pub use rebase::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep, rebase_todo};
-pub use remote::{Remote, TagTarget, repository_dir_name};
+pub use remote::{CloneProgress, Remote, TagTarget, repository_dir_name};
 pub use sync::{Carried, MINIMUM_VERSION, Outgoing, Synced};
 mod discover;
-pub use discover::{find_repositories, find_root, nested_repositories, scan_repositories};
+pub use discover::{
+    are_repositories, find_repositories, find_root, is_repository, nested_repositories,
+    scan_repositories,
+};
 mod history;
 mod line_counts;
 pub use line_counts::LineCounts;
@@ -256,6 +261,18 @@ pub struct BlameCommit {
     pub uncommitted: bool,
 }
 
+/// 日志按分支筛选时的范围：全部分支、仅本地分支或仅远程分支。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BranchScope {
+    /// 全部本地分支、远程分支与标签（不含储藏）。
+    #[default]
+    All,
+    /// 仅本地分支（`--branches`）。
+    Local,
+    /// 仅远程分支（`--remotes`）。
+    Remote,
+}
+
 /// 日志的筛选条件。
 ///
 /// 都不填时是所有分支的全部提交。
@@ -263,8 +280,10 @@ pub struct BlameCommit {
 pub struct LogQuery {
     /// 说明里含有这段文字（不分大小写，按字面找，不是正则）。
     pub text: String,
-    /// 只看这些分支（本地或远程，如 `origin/main`）能走到的提交；空着是全部分支。
+    /// 只看这些分支（本地或远程，如 `origin/main`）能走到的提交，为空时按 `branch_scope` 决定范围。
     pub branches: Vec<String>,
+    /// 未指定具体分支时按全部分支、仅本地分支或仅远程分支筛选。
+    pub branch_scope: BranchScope,
     /// 作者名字或邮箱里含有其中任一段文字（不分大小写，按字面找）；空着是全部作者。
     pub authors: Vec<String>,
     /// 只看改过该文件的提交（文件历史），越过改名继续往前查找。
@@ -306,6 +325,7 @@ impl LogQuery {
     pub fn filtered(&self) -> bool {
         !self.text.trim().is_empty()
             || !self.branches.is_empty()
+            || self.branch_scope != BranchScope::All
             || !self.authors.is_empty()
             || self.pin.is_some()
             || self.since_days.is_some()
@@ -656,6 +676,15 @@ pub struct Git {
     askpass: Option<Askpass>,
 }
 
+/// 运行中的 `git` 命令接受的控制（见 [`Git::run_controlled`]）。
+#[derive(Default)]
+struct Control {
+    /// 取消运行：终止进程组。
+    cancel: Cancel,
+    /// 运行途中读到的输出另外交给它；在远端运行的命令结束后才取回输出，途中不调用。
+    watch: Option<process::Watch>,
+}
+
 /// askpass 程序作为凭据助手运行时的第一个参数，其后是 `git` 给出的动作。
 pub const CREDENTIAL_HELPER_ARG: &str = "git-credential";
 
@@ -984,6 +1013,19 @@ impl Git {
         timeout: Duration,
         prepare: impl FnOnce(&mut Command),
     ) -> Result<String, String> {
+        self.run_controlled(root, args, input, timeout, prepare, Control::default())
+    }
+
+    /// 和 [`Git::run_prepared`] 相同，运行中按 `control` 取消或读取输出。
+    fn run_controlled<S: AsRef<OsStr>>(
+        &self,
+        root: &Path,
+        args: &[S],
+        input: Vec<u8>,
+        timeout: Duration,
+        prepare: impl FnOnce(&mut Command),
+        control: Control,
+    ) -> Result<String, String> {
         let mut command = self.command(root);
         self.ask_through(root, &mut command);
         // 本机的 `git`（不是远端主机和 WSL 里的）在联网的命令上跟随系统的代理设置；暂存、提交
@@ -998,10 +1040,16 @@ impl Git {
         let live = output::begin(root, args);
         let watch: process::Watch = {
             let live = Arc::clone(&live);
-            Arc::new(move |bytes: &[u8]| output::feed(&live, bytes))
+            let extra = control.watch;
+            Arc::new(move |bytes: &[u8]| {
+                output::feed(&live, bytes);
+                if let Some(extra) = &extra {
+                    extra(bytes);
+                }
+            })
         };
-        let cancel = Cancel::default();
-        match process::run_watched(&mut command, input, timeout, &cancel, Some(watch)) {
+        let cancel = &control.cancel;
+        match process::run_watched(&mut command, input, timeout, cancel, Some(watch)) {
             Ok(output) => {
                 let mut text = output.stderr;
                 text.extend_from_slice(&output.stdout);
@@ -1126,6 +1174,12 @@ impl Git {
     pub fn publish_target(&self, root: &Path) -> Result<String, String> {
         let remotes = self.remotes(root, &Cancel::default())?;
         let usable: Vec<&String> = remotes.iter().filter(|r| !r.starts_with('-')).collect();
+        if usable.is_empty() {
+            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
+        }
+        if let [only] = usable.as_slice() {
+            return Ok((*only).clone());
+        }
         let preferred = self.preferred_remote(root);
         publish_remote(&usable, &preferred)
             .cloned()

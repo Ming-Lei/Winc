@@ -10,7 +10,7 @@ use std::rc::Rc;
 use winc_i18n::t;
 
 use super::*;
-use crate::app::git::log::Wrapped;
+use crate::app::git::log::{DETAILS_FOOTER, Wrapped};
 
 /// 提示中「单击比较」所按修饰键的写法（见 `App::command_held`）。
 const COMMAND: &str = if cfg!(target_os = "macos") {
@@ -67,6 +67,9 @@ pub(super) fn draw_details(
 ) -> f32 {
     let p = &*app.palette;
     let area = parts.details;
+    if area.w <= 0.0 || area.h <= 0.0 {
+        return area.y;
+    }
     // 内容的上沿（随滚动往上走）：没有内容时返回它，内容高度就是 0。
     let top = area.y - drawn_scroll(view.details_scroll);
     // 列表空着（筛完没有、还在读、出错）：提示在 `draw_list` 里整个标签居中写，这里不画。
@@ -77,7 +80,7 @@ pub(super) fn draw_details(
         return draw_compare(app, frame, view, compare, area, (hits, long_files));
     }
     // 最下面一行快捷键提示在 `draw_details_footer` 里画（不跟着内容淡入）。
-    let area = Rect::new(area.x, area.y, area.w, area.h - 30.0);
+    let area = Rect::new(area.x, area.y, area.w, area.h - DETAILS_FOOTER);
     let Some(selected) = view.selected.and_then(|i| view.commits.get(i)) else {
         // 和其他空列表共用 `draw_empty_state`。
         draw_empty_state(
@@ -235,6 +238,30 @@ pub(super) fn draw_details(
         }
     }
     y += 22.0;
+    let children = app.log_child_oids(view, &commit.oid);
+    if !children.is_empty() {
+        let row = Rect::new(x, y, width, 22.0);
+        let label = t!("git-log-details-children", count = children.len());
+        let start = ui_text_small(frame, app, x, row, &label, p.text_dim, area) + 8.0;
+        let mut cx = start;
+        for (i, child) in children.iter().enumerate() {
+            let text = short(child);
+            let w = frame.measure(Font::mono(app.fonts.ui_small), text);
+            if cx > start && cx + w > x + width {
+                cx = start;
+                y += 20.0;
+            }
+            let row = Rect::new(x, y, width, 22.0);
+            let hovered = app.pointer.hover == Hover::Log(LogTarget::Child(i));
+            let end = mono(app, frame, (cx, row), text, link(p, hovered), area);
+            hits.push((
+                Rect::new(cx - 2.0, y, end - cx + 4.0, 22.0).intersect(area),
+                LogTarget::Child(i),
+            ));
+            cx = end + 8.0;
+        }
+        y += 22.0;
+    }
     y = draw_branches(app, frame, details, (x, y, width), area);
 
     // 改动的文件。
@@ -444,10 +471,20 @@ pub(super) fn draw_details_footer(
 ) {
     let p = &*app.palette;
     let area = parts.details;
-    if view.commits.is_empty() || view.compare.is_some() || view.selected.is_none() {
+    if area.w <= 0.0
+        || area.h < DETAILS_FOOTER
+        || view.commits.is_empty()
+        || view.compare.is_some()
+        || view.selected.is_none()
+    {
         return;
     }
-    let row = Rect::new(area.x, area.bottom() - 30.0, area.w, 30.0);
+    let row = Rect::new(
+        area.x,
+        area.bottom() - DETAILS_FOOTER,
+        area.w,
+        DETAILS_FOOTER,
+    );
     frame.rect(Rect::new(area.x, row.y, area.w, 1.0), p.separator);
     let mut items: Vec<(String, &str)> = if app.git.log.file.is_some() {
         vec![

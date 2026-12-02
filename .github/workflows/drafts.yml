@@ -16,12 +16,14 @@
 # Only a classic personal access token can change whether a pull request is a draft; the
 # workflow token, GitHub App tokens and fine-grained tokens are refused. That uses the secret
 # DRAFTS_TOKEN: a classic token with only the public_repo scope. Comments are still posted with
-# the workflow token.
+# the workflow token. The secret belongs to the drafts environment, which only `dev` may use, so a
+# workflow changed on another branch cannot read it.
 
 name: Drafts
 
 on:
   pull_request_target:
+    branches: [dev]
     types: [opened, edited, reopened, ready_for_review, synchronize]
   workflow_run:
     workflows: [CLA]
@@ -45,6 +47,9 @@ jobs:
   drafts:
     if: github.repository == 'DEEIX-AI/Winc'
     runs-on: ubuntu-24.04
+    environment:
+      name: drafts
+      deployment: false
     steps:
       - uses: actions/github-script@v9
         env:

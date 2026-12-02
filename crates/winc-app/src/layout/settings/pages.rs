@@ -18,6 +18,8 @@ pub enum SettingsPage {
     Markdown,
     /// 格式化：保存时的格式化和修复，以及各语言的工具命令。
     Format,
+    /// 语言服务器：自动启动，以及各语言使用的服务器和检查结果。
+    LanguageServices,
     /// Git：Git 模块的选项；模块关闭时不列出。
     Git,
     /// 终端：默认 shell、面板位置、字体、字号、字重和终端行为。
@@ -40,17 +42,19 @@ pub struct Modules {
     pub git: bool,
     pub terminal: bool,
     pub remote: bool,
+    pub lsp: bool,
 }
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 13] = [
+    pub const ALL: [SettingsPage; 14] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
         SettingsPage::Files,
         SettingsPage::Markdown,
         SettingsPage::Format,
+        SettingsPage::LanguageServices,
         SettingsPage::Git,
         SettingsPage::Terminal,
         SettingsPage::Remote,
@@ -66,6 +70,7 @@ impl SettingsPage {
             SettingsPage::Git => modules.git,
             SettingsPage::Terminal => modules.terminal,
             SettingsPage::Remote => modules.remote,
+            SettingsPage::LanguageServices => modules.lsp,
             _ => true,
         })
     }
@@ -79,6 +84,7 @@ impl SettingsPage {
             SettingsPage::Files => t!("settings-page-files"),
             SettingsPage::Markdown => t!("settings-page-markdown"),
             SettingsPage::Format => t!("settings-page-format"),
+            SettingsPage::LanguageServices => t!("settings-page-language-services"),
             SettingsPage::Git => t!("settings-page-git"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Remote => t!("settings-page-remote"),
@@ -169,6 +175,7 @@ impl SettingsPage {
                     vec![
                         S::EditorFont,
                         S::EditorSize,
+                        S::EditorLineHeight,
                         S::EditorFontWeight,
                         S::TabWidth,
                     ],
@@ -195,6 +202,14 @@ impl SettingsPage {
                     ],
                 ),
                 group(
+                    t!("settings-group-brackets"),
+                    vec![
+                        S::BracketGuides,
+                        S::BracketGuidesHorizontal,
+                        S::HighlightActiveBracketPair,
+                    ],
+                ),
+                group(
                     t!("settings-group-caret"),
                     vec![
                         S::CursorStyle,
@@ -202,6 +217,10 @@ impl SettingsPage {
                         S::SmoothCaret,
                         S::DragAndDrop,
                     ],
+                ),
+                group(
+                    t!("settings-group-auto-pair"),
+                    AutoPair::ALL.into_iter().map(S::AutoPair).collect(),
                 ),
                 group(
                     t!("settings-group-new-files"),
@@ -353,7 +372,12 @@ impl SettingsPage {
             )],
             SettingsPage::Modules => vec![group(
                 t!("settings-page-modules"),
-                vec![S::GitModule, S::TerminalModule, S::RemoteModule],
+                vec![
+                    S::GitModule,
+                    S::TerminalModule,
+                    S::RemoteModule,
+                    S::LspModule,
+                ],
             )],
             SettingsPage::Format => {
                 let tools = |ids: &[&'static str], make: fn(&'static str) -> Setting, add| {
@@ -372,6 +396,17 @@ impl SettingsPage {
                     group(
                         t!("settings-section-fix-tools"),
                         tools(&listed.fix, S::FixCommand, S::AddFixLanguage),
+                    ),
+                ]
+            }
+            SettingsPage::LanguageServices => {
+                let servers = listed.lsp.iter().map(|&id| S::LspCommand(id));
+                vec![
+                    plain(vec![S::LspAutoStart]),
+                    // 与格式化页相同：没有列出的语言时只有「添加语言…」。
+                    group(
+                        t!("settings-section-lsp-servers"),
+                        servers.chain([S::AddLspLanguage]).collect(),
                     ),
                 ]
             }
@@ -423,18 +458,23 @@ impl Setting {
             S::BackgroundImage | S::BackgroundFit | S::BackgroundOpacity | S::NewTheme(_) => {
                 SettingsPage::Appearance
             }
-            S::EditorFont | S::EditorSize | S::EditorFontWeight | S::TabWidth => {
-                SettingsPage::Editor
-            }
+            S::EditorFont
+            | S::EditorSize
+            | S::EditorLineHeight
+            | S::EditorFontWeight
+            | S::TabWidth => SettingsPage::Editor,
             S::EditorLigatures => SettingsPage::Editor,
             S::LineNumbers | S::WordWrap | S::EditorRulers => SettingsPage::Editor,
             S::AlignColumns => SettingsPage::Editor,
             S::Minimap | S::StickyScroll | S::RenderWhitespace | S::RenderLineEndings => {
                 SettingsPage::Editor
             }
+            S::BracketGuides | S::BracketGuidesHorizontal | S::HighlightActiveBracketPair => {
+                SettingsPage::Editor
+            }
             S::UnsavedChanges => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
-            S::CursorBlinking | S::DragAndDrop => SettingsPage::Editor,
+            S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
@@ -459,6 +499,9 @@ impl Setting {
                 SettingsPage::Format
             }
             S::FixCommand(_) | S::AddLanguage | S::AddFixLanguage => SettingsPage::Format,
+            S::LspAutoStart | S::LspCommand(_) | S::AddLspLanguage => {
+                SettingsPage::LanguageServices
+            }
             S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition | S::TerminalFont => {
                 SettingsPage::Terminal
             }
@@ -491,7 +534,9 @@ impl Setting {
             }
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
             S::ExportSettings | S::ImportSettings => SettingsPage::General,
-            S::GitModule | S::TerminalModule | S::RemoteModule => SettingsPage::Modules,
+            S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule => {
+                SettingsPage::Modules
+            }
             S::RemoteRememberPasswords => SettingsPage::Remote,
             S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
                 SettingsPage::About

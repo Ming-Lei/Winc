@@ -55,6 +55,7 @@ impl App {
         if let Some(window) = &self.window.handle {
             window.set_decorations(!self.window.controls);
         }
+        self.sync_window_corners();
     }
 
     /// 在顶栏右端放置窗口按钮，标签栏让出这一块；终端面板在右边时它的标签栏也让出。

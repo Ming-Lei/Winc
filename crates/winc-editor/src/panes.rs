@@ -1,5 +1,8 @@
 //! 编辑区的窗格：按左右或上下拆分、可以嵌套的一棵树，每个窗格有自己的标签。
 
+use crate::DocumentId;
+use std::collections::HashMap;
+
 /// 窗格编号，在同一个 `Editor` 内唯一。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneId(pub u32);
@@ -134,6 +137,8 @@ pub struct Panes {
     pub others: Vec<PaneTabs>,
     /// `Editor::documents` 中属于前台窗格的标签个数。
     pub(crate) shown: usize,
+    /// 经链接新开的标签及其来源，仅在两者均未离开该窗格时有效。
+    openers: HashMap<(PaneId, DocumentId), DocumentId>,
     next: u32,
 }
 
@@ -144,6 +149,7 @@ impl Default for Panes {
             focused: PaneId(0),
             others: Vec::new(),
             shown: 0,
+            openers: HashMap::new(),
             next: 1,
         }
     }
@@ -153,6 +159,14 @@ impl Panes {
     /// 是否拆分过（不止一个窗格）。
     pub fn is_split(&self) -> bool {
         !self.others.is_empty()
+    }
+
+    /// 取出被移除标签的来源，同时清除以它为来源的记录。
+    pub(crate) fn take_opener(&mut self, pane: PaneId, tab: DocumentId) -> Option<DocumentId> {
+        let opener = self.openers.remove(&(pane, tab));
+        self.openers
+            .retain(|&(p, _), source| p != pane || *source != tab);
+        opener
     }
 
     /// 分配一个新的窗格编号。

@@ -150,23 +150,29 @@ impl Emulator {
         // 尺寸变化后屏幕和回滚缓冲之间可能移动过行，上一次移入的内容不能再用于比较。
         self.last_kept = None;
         let old_cols = self.cols;
-        if cols != old_cols {
-            self.clear_prompt(cols);
-        }
+        let prompt = (cols != old_cols)
+            .then(|| self.redrawing_prompt())
+            .flatten();
 
         // 重排主屏的行。
         let primary = &mut self.primary;
         let cursor = primary.cursor;
-        let used = primary
+        let last_content = primary
             .rows
             .iter()
-            .rposition(|r| r.content_len() > 0 || r.wrapped)
-            .map_or(0, |i| i + 1)
-            .max(cursor.row + 1);
+            .rposition(|r| r.content_len() > 0 || r.wrapped);
+        // 主屏上的隐藏光标停在内容下方时，空行不参与重排。重排后在内容下方恢复光标。
+        let parked =
+            last_content.filter(|&last| !self.alt && !self.cursor_visible && last < cursor.row);
+        let pending_wrap = parked.is_none() && cursor.pending_wrap;
+        // 等待折行时，以最后一个字符之后的一格作为重排位置。
+        let at = parked.map_or(
+            (cursor.row, cursor.col + usize::from(pending_wrap)),
+            |last| (last, primary.rows[last].content_len().saturating_sub(1)),
+        );
+        let used = last_content.map_or(0, |i| i + 1).max(at.0 + 1);
         let mut screen = std::mem::take(&mut primary.rows);
         screen.truncate(used);
-        // 等待折行时把光标算在最后一个字符之后的一格，重排后随该字符移动。
-        let at = (cursor.row, cursor.col + usize::from(cursor.pending_wrap));
         let (screen, moved) = if cols == old_cols {
             reflow::resize_rows(&mut self.history, screen, at, self.cleared, cols, rows)
         } else {
@@ -176,11 +182,12 @@ impl Emulator {
                 history,
                 screen,
                 at,
-                cursor.pending_wrap,
+                pending_wrap,
                 (self.cleared.clamp(first, last) - first) as usize,
                 old_cols,
                 cols,
                 rows,
+                prompt,
             );
             // 重排后行号从原来的起点继续排列。
             self.cleared = first + result.cleared as u64;
@@ -189,11 +196,11 @@ impl Emulator {
         };
         self.primary.rows = screen;
         self.blocks.dirty = true;
-        let pending_wrap = cursor.pending_wrap && moved.1 >= cols;
+        let below = parked.map_or(0, |last| cursor.row - last);
         let new = Pos {
-            row: moved.0,
-            col: moved.1.min(cols - 1),
-            pending_wrap,
+            row: (moved.0 + below).min(rows - 1),
+            col: parked.map_or(moved.1, |_| cursor.col).min(cols - 1),
+            pending_wrap: pending_wrap && moved.1 >= cols,
         };
         self.primary.cursor = new;
         // 保存的光标（DECSC 与进入备用屏时保存的）随内容移动：与当前光标位置相同的直接取新
@@ -202,7 +209,7 @@ impl Emulator {
             saved.pos = if saved.pos == cursor {
                 new
             } else {
-                let row = (saved.pos.row + new.row).saturating_sub(cursor.row);
+                let row = (saved.pos.row + moved.0).saturating_sub(at.0);
                 Pos {
                     row: row.min(rows - 1),
                     col: saved.pos.col.min(cols - 1),
@@ -273,35 +280,13 @@ impl Emulator {
         self.screen_mut().saved = None;
     }
 
-    /// 改宽度前擦掉从提示符第一行往下的内容，光标所在行和总行数不变。
-    ///
-    /// 仅在 shell 停在会自行重画的提示符上时执行（[`Blocks::redraws_prompt`]）。不擦除时重排会把
-    /// 用点填满的提示符第一行折成两行，shell 收到 SIGWINCH 后无法退回顶部，旧提示符留在屏幕上。
-    fn clear_prompt(&mut self, cols: usize) {
+    /// 返回会由 shell 自行重画的提示符的第一行。
+    fn redrawing_prompt(&self) -> Option<usize> {
         if self.alt || !self.blocks.at_prompt || !self.blocks.redraws_prompt {
-            return;
+            return None;
         }
-        let (new_cols, cols) = (cols, self.cols);
-        let primary = &mut self.primary;
-        let cursor = primary.cursor.row;
-        let Some(start) = primary.rows[..=cursor]
+        self.primary.rows[..=self.primary.cursor.row]
             .iter()
             .rposition(|r| r.marks.flags & Marks::PROMPT != 0)
-        else {
-            return;
-        };
-        // 标记保留在提示符所在行：重画时不再发送 `A`，命令块仍依赖该标记。
-        let marks = primary.rows[start].marks;
-        for row in &mut primary.rows[start..] {
-            row.reset(cols, Color::Default);
-        }
-        primary.rows[start].marks = marks;
-        // 上一行（zsh 的 `PROMPT_SP` 写出的半行标记）不再与提示符相连，重排时分别处理。
-        if let Some(above) = start.checked_sub(1) {
-            primary.rows[above].wrapped = false;
-        }
-        primary.cursor.pending_wrap = false;
-        primary.cursor.col = primary.cursor.col.min(new_cols.saturating_sub(1));
-        self.blocks.dirty = true;
     }
 }

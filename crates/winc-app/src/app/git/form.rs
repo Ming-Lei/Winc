@@ -17,6 +17,7 @@ use super::log::short;
 use super::question::QuestionView;
 use super::rebase::RebaseForm;
 use super::worktree::NameTarget;
+use crate::app::animation::{CONFIRM_MOTION, Clock};
 use crate::app::editor::find::ref_name_field;
 use crate::app::{App, Focus, Hover, TextField, UserEvent};
 use crate::askpass::Prompt;
@@ -35,8 +36,8 @@ pub(crate) enum FormKind {
     /// `git`、`ssh` 的输入请求，见 [`super::question`]；请求来自远端主机上的命令时，后一项是
     /// 那台主机。
     Question(Prompt, Option<String>),
-    /// 克隆仓库：地址、位置。
-    Clone,
+    /// 克隆仓库：地址、名称、位置。
+    Clone(super::clone::CloneForm),
     /// 添加远程仓库，或修改 `editing` 的地址。
     Remote { editing: Option<String> },
     /// 在 Git 日志中转到一个提交：输入提交号、分支名或标签名。
@@ -114,7 +115,7 @@ impl FormKind {
             FormKind::RenameGroup => Some(QuestionView::rename_group()),
             FormKind::Worktree
             | FormKind::Branch { .. }
-            | FormKind::Clone
+            | FormKind::Clone(_)
             | FormKind::Transfer(_)
             | FormKind::Rebase(_) => None,
         }
@@ -155,14 +156,22 @@ pub(crate) struct FormDialog {
     pub running: Option<u64>,
     /// 上一次创建失败的原因，显示在按钮左侧；修改名称时清空。
     pub error: Option<String>,
+    /// 主按钮按字定宽时这一帧的目标宽度（逻辑像素，见 [`App::track_confirm_width`]）；按钮
+    /// 固定宽度、或还没有绘制过时为 `None`。
+    pub confirm_width: Option<f32>,
+    /// 主按钮换了字后宽度的过渡：（起始宽度、目标宽度、时钟）。
+    pub confirm_motion: Option<(f32, f32, Clock)>,
     /// 打开对话框前的焦点，关闭以后还回去。
     back: Focus,
 }
 
 /// 按「创建」会做什么，跟着输入的名称、选的起点变。
+#[derive(Default)]
 pub(crate) struct FormPlan {
     /// 不能创建的原因，用错误色写在输入框右端；框里就是名称，原因里不再重复。
     pub problem: Option<String>,
+    /// 原因写在哪个输入框里；`None` 是第一个输入框。
+    pub problem_in: Option<DialogPart>,
     /// 主按钮的字。
     pub confirm: &'static str,
     /// 主按钮能不能按。
@@ -339,6 +348,8 @@ impl App {
             focus,
             running: None,
             error: None,
+            confirm_width: None,
+            confirm_motion: None,
             back,
         });
         self.focus = Focus::Dialog;
@@ -351,6 +362,10 @@ impl App {
         let Some(dialog) = self.overlays.form_dialog.take() else {
             return;
         };
+        // 克隆完成前关闭对话框即取消克隆。
+        if dialog.running.is_some() && matches!(dialog.kind, FormKind::Clone(_)) {
+            self.cancel_clone();
+        }
         if matches!(dialog.kind, FormKind::Question(..)) {
             self.decline_git_question();
         }
@@ -365,12 +380,36 @@ impl App {
         self.request_redraw();
     }
 
+    /// 绘制主按钮之前调用：按字定宽的按钮这一帧应有的宽度是 `target`（逻辑像素）。宽度变了
+    /// 时从当前显示的宽度过渡过去；对话框刚打开、或动态效果关闭时直接取 `target`。
+    pub(crate) fn track_confirm_width(&mut self, target: f32) {
+        let Some(dialog) = &self.overlays.form_dialog else {
+            return;
+        };
+        if dialog.confirm_width == Some(target) {
+            return;
+        }
+        let shown = (dialog.confirm_width).map(|_| confirm_shown(dialog));
+        let motion = match shown {
+            Some(shown) => self.clock(CONFIRM_MOTION).map(|c| (shown, target, c)),
+            None => None,
+        };
+        if let Some(dialog) = &mut self.overlays.form_dialog {
+            (dialog.confirm_width, dialog.confirm_motion) = (Some(target), motion);
+        }
+    }
+
     /// 对话框的几何；窗口太小时卡片缩到窗口以内。
     pub(crate) fn dialog_layout(&self) -> DialogLayout {
         let window = self.layout.window;
-        match self.overlays.form_dialog.as_ref().map(|d| &d.kind) {
-            Some(FormKind::Clone) => DialogLayout::clone_form(window),
-            Some(FormKind::Connect) => DialogLayout::connect_form(window),
+        let dialog = self.overlays.form_dialog.as_ref();
+        match dialog.map(|d| &d.kind) {
+            Some(FormKind::Clone(_)) => {
+                DialogLayout::clone_form(window, dialog.map_or(0.0, confirm_shown))
+            }
+            Some(FormKind::Connect) => {
+                DialogLayout::connect_form(window, dialog.map_or(0.0, confirm_shown))
+            }
             Some(FormKind::Rebase(form)) if form.reword => DialogLayout::reword(window),
             Some(FormKind::Rebase(form)) => {
                 DialogLayout::rebase(window, form.rows.len(), form.pushed > 0)
@@ -419,7 +458,7 @@ impl App {
             FormKind::Worktree => self.worktree_plan(dialog),
             FormKind::Branch { at } => self.branch_plan(dialog, at.as_deref()),
             FormKind::Rebase(form) => self.rebase_plan(form, dialog.name.text()),
-            FormKind::Clone => self.clone_plan(dialog.name.text().trim(), dialog.folder.as_deref()),
+            FormKind::Clone(form) => self.clone_plan(form),
             FormKind::Remote { editing } => {
                 self.remote_plan(editing.as_deref(), dialog.name.text(), dialog.second.text())
             }
@@ -431,6 +470,7 @@ impl App {
                 let problem = revision.starts_with('-') || revision.contains(char::is_whitespace);
                 FormPlan {
                     problem: problem.then(|| t!("git-go-to-invalid").to_owned()),
+                    problem_in: None,
                     confirm: if matches!(dialog.kind, FormKind::GoToRevision) {
                         t!("git-go-to-button")
                     } else {
@@ -444,6 +484,7 @@ impl App {
             }
             FormKind::RenameGroup => FormPlan {
                 problem: None,
+                problem_in: None,
                 confirm: t!("workspace-group-rename-button"),
                 enabled: true,
                 base: String::new(),
@@ -452,6 +493,7 @@ impl App {
             },
             FormKind::AddRepository => FormPlan {
                 problem: None,
+                problem_in: None,
                 confirm: t!("git-repository-add-button"),
                 enabled: !dialog.name.text().trim().is_empty(),
                 base: String::new(),
@@ -462,6 +504,7 @@ impl App {
                 let path = dialog.name.text().trim();
                 FormPlan {
                     problem: None,
+                    problem_in: None,
                     confirm: t!("git-log-path-button"),
                     enabled: !path.is_empty(),
                     base: String::new(),
@@ -471,6 +514,7 @@ impl App {
             }
             FormKind::Question(prompt, _) => FormPlan {
                 problem: None,
+                problem_in: None,
                 confirm: QuestionView::of(prompt, None).confirm,
                 // 用户名为空的登录请求必然失败；密码和口令允许为空。
                 enabled: !matches!(prompt, Prompt::Username { .. })
@@ -509,6 +553,7 @@ impl App {
             },
             enabled: !name.is_empty() && problem.is_none() && !remote.is_empty() && !nothing,
             problem,
+            problem_in: None,
             base: remote,
             base_enabled: self.git.remotes.len() > 1,
             dir: None,
@@ -532,6 +577,7 @@ impl App {
         FormPlan {
             enabled: !name.is_empty() && problem.is_none(),
             problem: problem.map(str::to_owned),
+            problem_in: None,
             confirm: t!("git-form-create"),
             base,
             base_enabled,
@@ -553,6 +599,7 @@ impl App {
         let plan = |problem: Option<String>| FormPlan {
             enabled: problem.is_none(),
             problem,
+            problem_in: None,
             confirm: t!("git-form-create"),
             base: base.clone(),
             base_enabled: true,
@@ -704,7 +751,7 @@ impl App {
             | FormKind::RenameGroup
             | FormKind::LogPath
             | FormKind::AddRepository => {}
-            FormKind::Clone => self.submit_clone(),
+            FormKind::Clone(_) => self.submit_clone(),
             FormKind::Transfer(form) => {
                 let remote = dialog.base.clone().unwrap_or_else(|| form.remote.clone());
                 let target = dialog.name.text().trim().to_owned();
@@ -1098,11 +1145,21 @@ impl App {
         chosen.is_some() && chosen == self.git.remotes.get(i).map(String::as_str)
     }
 
-    /// 目录按钮选好了目录：工作树建在它下面。
+    /// 目录按钮选好了目录：工作树建在它下面，克隆到它下面。
     pub(in crate::app) fn worktree_folder_picked(&mut self, folder: PathBuf) {
         if let Some(dialog) = &mut self.overlays.form_dialog {
             dialog.folder = Some(folder);
         }
+        self.refresh_clone_check();
         self.request_redraw();
+    }
+}
+
+/// 对话框主按钮这一帧显示的宽度（逻辑像素）：过渡中取过渡到的位置，否则取目标宽度；按钮固定
+/// 宽度时为 0（布局取标准宽度）。
+fn confirm_shown(dialog: &FormDialog) -> f32 {
+    match dialog.confirm_motion {
+        Some((from, to, clock)) => clock.between(from, to),
+        None => dialog.confirm_width.unwrap_or(0.0),
     }
 }

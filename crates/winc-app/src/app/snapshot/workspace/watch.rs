@@ -479,18 +479,25 @@ fn large_files_save_in_the_background_and_skip_their_own_write() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 只初始化仓库，不依赖 shell 脚本或提交身份，Windows 上同样运行 Git 监视的回归测试。
-fn git_watch_app(name: &str) -> Option<(App, PathBuf)> {
-    let dir = sample_folder(name);
+/// 在 `dir` 中初始化仓库，成功时返回 `true`；本机无法运行 `git` 时跳过测试（CI 上必须能运行）。
+fn git_init(dir: &Path) -> bool {
     let initialized = std::process::Command::new("git")
         .args(["init", "-q"])
-        .arg(&dir)
+        .arg(dir)
         .output()
         .is_ok_and(|output| output.status.success());
     if !initialized {
         assert!(std::env::var_os("CI").is_none(), "CI 上必须能运行 git");
         eprintln!("跳过：无法初始化 Git 测试仓库");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    initialized
+}
+
+/// 只初始化仓库，不依赖 shell 脚本或提交身份，Windows 上同样运行 Git 监视的回归测试。
+fn git_watch_app(name: &str) -> Option<(App, PathBuf)> {
+    let dir = sample_folder(name);
+    if !git_init(&dir) {
         return None;
     }
     let mut app = app_with(&dir, false);
@@ -498,6 +505,59 @@ fn git_watch_app(name: &str) -> Option<(App, PathBuf)> {
     assert!(app.git.status.is_some(), "{:?}", app.git.problem);
     let root = app.editor.root().unwrap().to_path_buf();
     Some((app, root))
+}
+
+/// 打开时还不是仓库的目录，开启 Git 模块后返回应用和打开的目录。
+fn plain_folder_app(name: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let mut app = app_with(&dir, false);
+    app.settings_toggle(Setting::GitModule);
+    let root = app.editor.root().unwrap().to_path_buf();
+    assert!(app.git.root.is_none());
+    assert!(!app.sidebar_views().contains(&SidebarView::Commit));
+    (app, root)
+}
+
+/// 只报告某个 `.git` 本身或其中的状态文件变化的一批通知。
+fn git_changed() -> Changes {
+    Changes {
+        paths: Vec::new(),
+        rescan: false,
+        git: true,
+    }
+}
+
+/// 打开的目录在打开以后由其他程序初始化成仓库：目录监视报告 `.git` 的出现，提交视图随之出现，
+/// 不需要重新打开目录。
+#[test]
+fn a_repository_created_after_opening_makes_the_commit_view_available() {
+    let (mut app, root) = plain_folder_app("git-init-after-open");
+    if !git_init(&root) {
+        return;
+    }
+    // `git init` 在 `.git` 中写入的文件可能早于监视建立：通知里可靠的是 `.git` 本身。
+    app.apply_changes(git_changed());
+    app.poll_git();
+    assert_eq!(app.git.root.as_deref(), Some(root.as_path()));
+    assert!(app.sidebar_views().contains(&SidebarView::Commit));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 当前仓库的 `.git` 被其他程序删除后不再位于仓库中：提交视图消失，侧栏回到文件树。
+#[test]
+fn deleting_the_repository_removes_the_commit_view() {
+    let Some((mut app, root)) = git_watch_app("git-delete-repository") else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Commit);
+    std::fs::remove_dir_all(root.join(".git")).unwrap();
+    app.apply_changes(git_changed());
+    assert!(app.git.root.is_none());
+    assert!(app.git.repositories.is_empty());
+    assert!(!app.sidebar_views().contains(&SidebarView::Commit));
+    assert_eq!(app.panels.sidebar.view, SidebarView::Files);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// 没收到任何目录通知时，当前 Git 视图仍会在补查后显示磁盘上的新文件。

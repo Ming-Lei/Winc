@@ -1,7 +1,10 @@
-//! 转到文件中的符号（`⇧⌘O`，或在快速打开中输入 `@`）。
+//! 转到文件中的符号（命令「转到符号」，或在快速打开中输入 `@`）。
 //!
 //! 在快速打开的卡片中列出当前文件的函数、类型、标题等符号，输入内容可筛选。上下移动选中项时，
 //! 编辑区预览滚动到该符号；回车跳转到该符号，`Esc` 恢复打开前的滚动位置。
+//!
+//! 查询为空时列表保持文件中的顺序，符号是完整的树，名字按层级缩进（见 [`SymbolList::indented`]）；
+//! 有查询时按匹配度重排，缩进失去意义，改用行尾淡色的上级符号表示归属。
 
 use winc_editor::DocumentId;
 use winc_editor::symbols::{self, Symbol};
@@ -17,6 +20,8 @@ pub struct SymbolList {
     pub items: Vec<Symbol>,
     /// 文档是否为大文件（全文没有读入内存）；为真时不提取符号，`items` 为空。
     pub too_large: bool,
+    /// 列表是否按层级缩进各行的名字：查询为空、符号保持文件中的顺序时为真，有查询时为假。
+    pub indented: bool,
     /// 打开列表时编辑区的滚动位置：首行（行，从 0 起）和横向偏移（逻辑像素）。
     ///
     /// 未选择符号就离开时据此恢复。
@@ -24,7 +29,8 @@ pub struct SymbolList {
 }
 
 impl App {
-    /// 打开符号列表（`⇧⌘O`）：在快速打开的卡片中列出当前文档的符号，不需要先打开目录。
+    /// 打开符号列表（命令「转到符号」）：在快速打开的卡片中列出当前文档的符号，不需要先打开
+    /// 目录。
     ///
     /// 没有打开的文档，或当前标签不显示文本时，在状态栏提示并返回。
     pub(in crate::app) fn open_symbols(&mut self) {
@@ -67,9 +73,11 @@ impl App {
 
     /// 按当前查询刷新符号列表。
     ///
-    /// 查询为空时保持符号在文件中的顺序，并选中光标所在的符号；
-    /// 否则按名字的匹配度（见 [`input::palette::rate`]）排序，匹配度相同时保持文件中的顺序。
+    /// 查询为空时保持符号在文件中的顺序，并选中光标所在的符号，各行按层级缩进；
+    /// 否则按名字的匹配度（见 [`input::palette::rate`]）排序，匹配度相同时保持文件中的顺序，
+    /// 各行不再缩进。
     pub(in crate::app) fn symbols_refresh(&mut self) {
+        self.ask_lsp_symbols();
         let Some(doc) = self.editor.active() else {
             self.overlays.picker.symbols = None;
             self.overlays.picker.hits.clear();
@@ -82,22 +90,33 @@ impl App {
             .as_ref()
             .is_none_or(|l| l.id != doc.id)
         {
-            let items = doc.text().rope().map_or_else(Vec::new, |rope| {
-                symbols::symbols(rope, doc.highlighter.language())
-            });
+            let items = self.lsp_symbols(doc).map_or_else(
+                || {
+                    doc.text().rope().map_or_else(Vec::new, |rope| {
+                        symbols::symbols(rope, doc.highlighter.language())
+                    })
+                },
+                <[Symbol]>::to_vec,
+            );
             self.overlays.picker.symbols = Some(SymbolList {
                 id: doc.id,
                 items,
                 too_large: doc.is_large(),
+                indented: true,
                 scroll: (doc.scroll_line, doc.scroll_x),
             });
+        }
+
+        let needle =
+            input::palette::needle(self.overlays.picker.input.text().trim_start_matches('@'));
+        // 查询为空时符号保持文件中的顺序，缩进能读出层级；有查询时按匹配度重排，缩进会显得浮空。
+        if let Some(list) = self.overlays.picker.symbols.as_mut() {
+            list.indented = needle.is_empty();
         }
         let Some(list) = &self.overlays.picker.symbols else {
             return;
         };
 
-        let needle =
-            input::palette::needle(self.overlays.picker.input.text().trim_start_matches('@'));
         let caret_line = self
             .editor
             .active()
@@ -129,6 +148,26 @@ impl App {
         }
         self.overlays.picker.hits = scored.into_iter().map(|(_, i)| i).collect();
         self.symbols_preview();
+    }
+
+    /// 用当前服务器符号替换已经打开的列表，同时保留打开前的滚动位置。
+    pub(in crate::app) fn replace_lsp_symbols(&mut self) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let Some(items) = self.lsp_symbols(doc).map(<[Symbol]>::to_vec) else {
+            return;
+        };
+        if let Some(list) = self
+            .overlays
+            .picker
+            .symbols
+            .as_mut()
+            .filter(|list| list.id == doc.id)
+        {
+            list.items = items;
+            self.symbols_refresh();
+        }
     }
 
     /// 将编辑区滚动到选中的符号并预览，光标位置不变；该行已经可见时不滚动。

@@ -210,7 +210,7 @@ impl Backups {
     ///
     /// 正在预览的 SVG 仍然备份：预览只是暂时只读，内容仍然是用户未保存的修改。
     pub fn wanted(doc: &Document) -> bool {
-        doc.is_dirty() && doc.text_editable() && doc.title.is_none() && doc.text().rope().is_some()
+        doc.was_dirty() && doc.text_editable() && doc.title.is_none() && doc.text().rope().is_some()
     }
 
     /// 取 `doc` 当前内容的快照；`tab` 是文档当前的标签序号（从 0 起）。
@@ -220,11 +220,14 @@ impl Backups {
         if !Backups::wanted(doc) {
             return None;
         }
-        let rope = doc.text().rope()?.clone();
+        // 临时编辑（就地重命名）期间备份开始前的内容，光标换算到其中：临时修改在结束时撤回或另行
+        // 记录。
+        let rope = doc.rope_before_provisional()?;
+        let selection = doc.selection_before_provisional();
 
         let mut fields = vec![
-            ("anchor".to_owned(), number(doc.selection.anchor)),
-            ("head".to_owned(), number(doc.selection.head)),
+            ("anchor".to_owned(), number(selection.anchor)),
+            ("head".to_owned(), number(selection.head)),
             ("tab".to_owned(), number(tab)),
         ];
         if let Some(path) = &doc.path {

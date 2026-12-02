@@ -20,6 +20,7 @@ use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 use crate::layout::hit;
 
+mod checks;
 mod labels;
 mod menu_icon;
 mod menus;
@@ -121,6 +122,8 @@ pub enum MenuCommand {
     OpenGroup(usize),
     /// 最近列表第几项这一组中的第几个目录（0 为打开的目录）：单独打开它。
     GroupFolder(usize, usize),
+    /// 用系统为该类文件设置的默认应用打开；目录在系统文件管理器中打开。
+    OpenWithDefaultApp,
     /// 在系统文件管理器中显示。
     Reveal,
     OpenInTerminal,
@@ -181,6 +184,34 @@ pub enum MenuCommand {
     ShowTab(usize),
     /// LaTeX 编译的错误列表：打开出错的文件并跳到那一行，参数为第几个错误。
     LatexProblem(usize),
+    /// 启动当前文档的语言服务器。
+    LspStart,
+    /// 停止当前文档的语言服务器。
+    LspStop,
+    /// 重新启动当前文档的语言服务器。
+    LspRestart,
+    /// 显示服务器日志。
+    LspLog,
+    /// 列出所有运行中服务器的诊断。
+    LspProblems,
+    /// 停用此项目的语言服务器：停止服务器并清除启用记录，再次打开时重新询问。
+    LspRevoke,
+    /// 不再为此项目显示语言服务器启动提示。
+    LspSilence,
+    /// 打开问题列表中的一项。
+    LspProblem(usize),
+    /// 问题列表中的文件标题，参数为该组第一项的下标。
+    LspProblemFile(usize),
+    /// 问题列表末尾的说明：超过上限而未列出的条数。
+    LspProblemsHidden,
+    /// 打开光标处的代码操作。
+    LspCodeActions,
+    /// 执行服务器返回的一项代码操作。
+    LspApplyAction(usize),
+    /// 代码操作菜单中一组的标题，参数为该组第一项的下标。
+    LspActionGroup(usize),
+    /// 为符号输入新名称。
+    LspRename,
     /// LaTeX 编译的错误列表：询问要不要运行项目中没有运行的 `latexmkrc`。
     LatexRunRc,
     /// 选中第几个运行配置。
@@ -195,6 +226,8 @@ pub enum MenuCommand {
     OpenRecentInNewWindow(usize),
     /// 项目菜单：新建窗口。
     NewWindow,
+    /// 文件树菜单：在新窗口中打开所选目录或文件。
+    OpenInNewWindow,
     OpenFolder,
     /// 项目菜单：打开 WSL 发行版中的目录。
     OpenWslFolder(usize),
@@ -247,6 +280,8 @@ pub enum MenuCommand {
     CompareSelectionWithClipboard,
     /// 编辑区菜单「比较」中的一项：把文档与磁盘上已保存的版本比较。
     CompareWithSaved,
+    /// 将文件与指定 Git 分支或标签中的版本比较。
+    CompareWithBranch,
     /// 设置中「添加语言…」菜单的一项，参数为语言在 `winc_syntax::languages()` 中的序号（从 0 起）。
     Language(usize),
     /// 设置中「排除的语言」菜单的一项：切换某种语言保存时是否跳过格式化和修复，
@@ -260,6 +295,9 @@ pub enum MenuCommand {
     /// 设置中「空白符」菜单的一项，参数为
     /// [`RenderWhitespace::ALL`](winc_config::RenderWhitespace::ALL) 中的序号（从 0 起）。
     Whitespace(usize),
+    /// 括号对引导线的设置项，以及 [`BracketGuides::ALL`](winc_config::BracketGuides::ALL) 中的
+    /// 序号（从 0 起）。
+    BracketGuides(Setting, usize),
     /// 设置中「Vim 剪贴板」菜单的一项，参数为
     /// [`VimClipboard::ALL`](winc_config::VimClipboard::ALL) 中的序号（从 0 起）。
     VimClipboard(usize),
@@ -335,6 +373,10 @@ pub enum MenuCommand {
     ToolInstall,
     /// 设置中某种语言的格式化工具：把这种语言从列表中移除。
     ToolRemove,
+    /// 设置中某种语言的语言服务器：内置服务器，参数为 [`winc_lsp::SERVERS`] 中的序号（从 0 起）。
+    LspServerChoice(usize),
+    /// 设置中某种语言的语言服务器：删除配置的命令，恢复按内置顺序选取。
+    LspDefault,
     IndentUsingSpaces,
     IndentUsingTabs,
     /// 缩进宽度：空格缩进时为空格数，制表符缩进时为一个 Tab 占的列数。
@@ -398,10 +440,18 @@ pub enum MenuCommand {
     GitRollbackFile,
     /// 提交视图：储藏选中的文件（先输入说明）。
     GitStashFiles,
-    /// 提交视图：把未跟踪的文件按给定的范围加入 `.gitignore`。
-    GitIgnore(crate::app::git::commit::IgnoreKind),
+    /// 提交视图、文件树：把未跟踪的文件或目录按给定的范围加入 `.gitignore` 或
+    /// `.git/info/exclude`。
+    GitIgnore(
+        winc_editor::git::IgnoreFile,
+        crate::app::git::commit::IgnoreKind,
+    ),
     /// 提交视图里多选时：勾上（`true`）或勾掉选中的各个文件。
     CommitCheck(bool),
+    /// 两个文件的比较：把光标处的一段改动复制到左侧的文件。
+    DiffCopyToLeft,
+    /// 两个文件的比较：把光标处的一段改动复制到右侧的文件。
+    DiffCopyToRight,
     /// 差异里的文字：把光标处的一处改动换回 `HEAD` 的样子。
     GitRevertHunk,
     /// 文件树、标签上的文件：打开它的 Git 历史。
@@ -568,6 +618,8 @@ pub enum MenuCommand {
     MoveTerminalRight,
     /// 终端：向下分栏（面板在右侧时）。
     MoveTerminalDown,
+    /// 将终端标签移到另一侧的面板。
+    MoveTerminalToDock(bool),
     /// 把终端标签移到编辑区。
     MoveTerminalToEditor,
     /// 把编辑区里的终端标签移回终端面板。
@@ -602,6 +654,10 @@ pub enum MenuCommand {
     OpenImage,
     /// 把图片的像素复制到剪贴板：图片预览、Markdown 预览中的图片、文件树中的图片文件。
     CopyImage,
+    /// 复制预览链接的显示文字。
+    CopyLinkText,
+    /// 复制预览链接的地址。
+    CopyLinkUrl,
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件原本就是 CR 时才列出。
@@ -629,7 +685,9 @@ impl MenuCommand {
             MenuCommand::SaveProject => t!("menu-save-project"),
             MenuCommand::OpenGroup(_) => t!("menu-open-group"),
             MenuCommand::GroupFolder(..) => "",
+            MenuCommand::OpenWithDefaultApp => t!("common-open-with-default-app"),
             MenuCommand::Reveal | MenuCommand::LocationReveal => crate::system::reveal_label(),
+            MenuCommand::OpenInNewWindow => t!("menu-open-in-new-window"),
             MenuCommand::OpenInTerminal => t!("menu-open-in-terminal"),
             MenuCommand::RunScript => t!("menu-run-in-terminal"),
             MenuCommand::FindInFolder => t!("cmd-find-in-folder"),
@@ -668,6 +726,20 @@ impl MenuCommand {
             MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
             MenuCommand::RevealInTree => t!("menu-reveal-in-tree"),
             MenuCommand::RunEdit => t!("cmd-edit-run-configurations"),
+            MenuCommand::LspStart => t!("cmd-lsp-start"),
+            MenuCommand::LspStop => t!("cmd-lsp-stop"),
+            MenuCommand::LspRestart => t!("cmd-lsp-restart"),
+            MenuCommand::LspLog => t!("lsp-log"),
+            MenuCommand::LspProblems => t!("lsp-problems"),
+            MenuCommand::LspRevoke => t!("lsp-revoke"),
+            MenuCommand::LspSilence => t!("lsp-silence"),
+            MenuCommand::LspProblem(_)
+            | MenuCommand::LspProblemFile(_)
+            | MenuCommand::LspProblemsHidden
+            | MenuCommand::LspApplyAction(_)
+            | MenuCommand::LspActionGroup(_) => "",
+            MenuCommand::LspCodeActions => t!("cmd-lsp-code-actions"),
+            MenuCommand::LspRename => t!("cmd-lsp-rename"),
             MenuCommand::LatexRunRc => t!("latex-rc-run"),
             MenuCommand::OpenRecent(_)
             | MenuCommand::ImportKeymap(_)
@@ -720,7 +792,9 @@ impl MenuCommand {
             MenuCommand::GitOpenFile => t!("menu-git-open-file"),
             MenuCommand::GitRollbackFile => t!("menu-git-roll-back"),
             MenuCommand::GitStashFiles => t!("menu-git-stash-files"),
-            MenuCommand::GitIgnore(kind) => kind.label(),
+            MenuCommand::GitIgnore(_, kind) => kind.label(),
+            MenuCommand::DiffCopyToLeft => t!("cmd-diff-copy-to-left"),
+            MenuCommand::DiffCopyToRight => t!("cmd-diff-copy-to-right"),
             MenuCommand::GitRevertHunk => t!("menu-git-roll-back-change"),
             MenuCommand::FileHistory => t!("menu-git-file-history"),
             MenuCommand::LogCheckout => t!("menu-log-checkout"),
@@ -795,6 +869,8 @@ impl MenuCommand {
             MenuCommand::SplitTerminal => t!("cmd-split-terminal"),
             MenuCommand::MoveTerminalRight => t!("menu-terminal-move-right"),
             MenuCommand::MoveTerminalDown => t!("menu-terminal-move-down"),
+            MenuCommand::MoveTerminalToDock(true) => t!("menu-terminal-move-to-right-panel"),
+            MenuCommand::MoveTerminalToDock(false) => t!("menu-terminal-move-to-bottom-panel"),
             MenuCommand::MoveTerminalToEditor => t!("terminal-move-to-editor"),
             MenuCommand::MoveTerminalToPanel => t!("terminal-move-to-panel"),
             MenuCommand::RenameTerminal => t!("cmd-rename-file"),
@@ -836,6 +912,9 @@ impl MenuCommand {
             MenuCommand::Language(i) | MenuCommand::SkipOnSave(i) => {
                 winc_syntax::languages().get(i).map_or("", |l| l.name)
             }
+            MenuCommand::BracketGuides(_, i) => winc_config::BracketGuides::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::bracket_guides_label(choice)),
             MenuCommand::Whitespace(i) => winc_config::RenderWhitespace::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::whitespace_label(choice)),
@@ -883,6 +962,8 @@ impl MenuCommand {
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::OpenImage => t!("menu-open-image"),
             MenuCommand::CopyImage => t!("menu-copy-image"),
+            MenuCommand::CopyLinkText => t!("menu-copy-link-text"),
+            MenuCommand::CopyLinkUrl => t!("menu-copy-link-url"),
             MenuCommand::ImageWidth(percent) => match percent {
                 25 => "25%",
                 50 => "50%",
@@ -923,6 +1004,7 @@ impl MenuCommand {
                 t!("menu-compare-selection-with-clipboard")
             }
             MenuCommand::CompareWithSaved => t!("menu-compare-with-saved"),
+            MenuCommand::CompareWithBranch => t!("menu-compare-with-branch"),
             MenuCommand::FormatSelection => t!("cmd-format-selection"),
             MenuCommand::Fix => t!("cmd-fix"),
             MenuCommand::ToolAuto => t!("format-tool-auto"),
@@ -930,6 +1012,8 @@ impl MenuCommand {
             MenuCommand::ToolCustom => t!("format-tool-custom-command"),
             MenuCommand::ToolInstall => t!("format-install-link"),
             MenuCommand::ToolRemove => t!("format-tool-remove"),
+            MenuCommand::LspServerChoice(i) => winc_lsp::SERVERS.get(i).map_or("", |s| s.name),
+            MenuCommand::LspDefault => t!("settings-reset"),
             MenuCommand::IndentUsingSpaces => t!("cmd-indent-using-spaces"),
             MenuCommand::IndentUsingTabs => t!("cmd-indent-using-tabs"),
             MenuCommand::IndentSize(n) => ["1", "2", "3", "4", "5", "6", "7", "8"]
@@ -999,10 +1083,13 @@ impl MenuCommand {
             MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                 Action::MoveTerminalToGroup
             }
+            MenuCommand::MoveTerminalToDock(_) => Action::MoveTerminalToOtherDock,
             MenuCommand::MoveTerminalToEditor => Action::MoveTerminalToEditor,
             MenuCommand::MoveTerminalToPanel => Action::MoveTerminalToPanel,
             MenuCommand::RenameTerminal => Action::RenameTerminal,
             MenuCommand::CloseTerminal => Action::CloseTerminal,
+            MenuCommand::DiffCopyToLeft => Action::DiffCopyToLeft,
+            MenuCommand::DiffCopyToRight => Action::DiffCopyToRight,
             MenuCommand::GitRevertHunk => Action::GitRevertChange,
             MenuCommand::ToggleBlame => Action::GitBlame,
             MenuCommand::GitShowDiff => Action::ChangesShowDiff,
@@ -1011,6 +1098,8 @@ impl MenuCommand {
             MenuCommand::GoToDefinition => Action::GoToDefinition,
             MenuCommand::OpenLink => Action::OpenLink,
             MenuCommand::FindReferences => Action::FindReferences,
+            MenuCommand::LspCodeActions => Action::LspCodeActions,
+            MenuCommand::LspRename => Action::LspRename,
             MenuCommand::AddBookmark | MenuCommand::RemoveBookmark => Action::ToggleBookmark,
             MenuCommand::ListBookmarks => Action::ListBookmarks,
             MenuCommand::Format => Action::Format,
@@ -1020,6 +1109,7 @@ impl MenuCommand {
                 Action::CompareWithClipboard
             }
             MenuCommand::CompareWithSaved => Action::CompareWithSaved,
+            MenuCommand::CompareWithBranch => Action::GitCompareWithBranch,
             MenuCommand::NewFile => Action::NewFile,
             MenuCommand::IndentUsingSpaces => Action::IndentUsingSpaces,
             MenuCommand::IndentUsingTabs => Action::IndentUsingTabs,
@@ -1054,6 +1144,38 @@ impl MenuCommand {
     }
 }
 
+/// 右键点击时记录的预览链接文字和可复制的地址。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownMenuLink {
+    text: std::sync::Arc<str>,
+    url: Option<String>,
+}
+
+impl MarkdownMenuLink {
+    fn at(app: &App, x: f32, y: f32) -> Option<Self> {
+        let index = app.markdown_link_at(x, y)?;
+        let (_, url, text) = app.hits.markdown_links.get(index)?;
+        let text = text.clone()?;
+        // 脚注的地址和 EPUB 的书内锚点由预览生成，只复制显示的文字。
+        let footnote = url
+            .strip_prefix("#fn-")
+            .or_else(|| url.strip_prefix("#fnref-"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let book_anchor = url.starts_with('#')
+            && app
+                .editor
+                .active()
+                .is_some_and(|doc| doc.unsupported == Some(winc_editor::Unsupported::Epub));
+        let url = url
+            .strip_prefix(winc_preview::markdown::syntax::WIKI)
+            .unwrap_or(url);
+        Some(Self {
+            text,
+            url: (!footnote && !book_anchor).then(|| url.to_owned()),
+        })
+    }
+}
+
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
@@ -1065,8 +1187,8 @@ pub enum MenuTarget {
     Editor(DocumentId),
     /// 当前标签显示的图片（图片、SVG 的预览，含分栏预览右侧的 SVG）。
     Picture,
-    /// Markdown 预览（分栏右边，或只看预览时整个编辑区）。
-    Markdown,
+    /// Markdown 预览（分栏右边，或只看预览时整个编辑区），可带有点中的链接。
+    Markdown(Option<MarkdownMenuLink>),
     /// 差异标签里的文字：`true` 是右侧（工作区，可以编辑），`false` 是左侧。
     Diff(DocumentId, bool),
     /// 差异标签中两侧的行号栏、逐行追溯一栏。
@@ -1083,6 +1205,8 @@ pub enum MenuTarget {
     NamedTheme(bool),
     /// 设置的编辑器页中的「空白符」。
     Whitespace,
+    /// 设置中的括号对引导线，`Setting::BracketGuides` 为竖向、`BracketGuidesHorizontal` 为横向。
+    BracketGuides(Setting),
     /// 设置的编辑器页中的「Vim 剪贴板」。
     VimClipboard,
     /// 设置的编辑器页中「快捷键冲突」的一行：`Ctrl` 与这个字符的组合。
@@ -1131,6 +1255,10 @@ pub enum MenuTarget {
     Font(Setting),
     /// 设置的格式化页中一种语言的格式化（修复）工具。
     Tool(Task, &'static str),
+    /// 设置的语言服务器页中一种语言（语言 id）的服务器。
+    LspServer(&'static str),
+    /// 设置的语言服务器页中「服务器」一组下面的「添加语言…」。
+    AddLspLanguage,
     /// 状态栏中一个文档的缩进。
     Indent(DocumentId),
     /// 状态栏中一个文档的行尾。
@@ -1167,6 +1295,12 @@ pub enum MenuTarget {
     NewTab,
     /// LaTeX 预览右上角的错误数弹出的错误列表。
     LatexProblems,
+    /// 状态栏中的语言服务器菜单。
+    Lsp(DocumentId),
+    /// 按文件分组的语言服务器问题列表。
+    LspProblems,
+    /// 光标处的代码操作菜单。
+    LspActions,
     /// 终端面板标签栏上的运行配置列表。
     RunConfigs,
     /// 终端面板标签栏上可选的 shell。

@@ -143,7 +143,7 @@ fn snapshot_settings_format() {
 #[test]
 #[ignore = "截图，手动运行"]
 fn snapshot_settings_git() {
-    let dir = search_folder("settings-git-shot");
+    let dir = search_folder("settings-git-shots");
     for (tag, dark) in [("light", false), ("dark", true)] {
         let mut app = app_with(&dir.join("short.rs"), dark);
         app.config.git_enabled = Some(true);

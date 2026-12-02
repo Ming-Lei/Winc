@@ -50,6 +50,8 @@ pub enum StatusKey {
     Indent,
     /// 语言。
     Language,
+    /// 语言服务器及当前文档的诊断。
+    Lsp,
     /// 新版本提示。
     Update,
 }
@@ -239,13 +241,6 @@ impl<K: Copy + Ord> StatusMotion<K> {
             .filter(|r| group.contains(&r.key))
             .map(Row::view)
             .collect()
-    }
-
-    /// 返回项 `key` 显示的文字；没有该项或该项正在消失时为 `None`。只有 PDF 预览的测试使用。
-    #[cfg(all(test, any(target_os = "macos", windows)))]
-    pub(crate) fn text(&self, key: K) -> Option<&str> {
-        let row = self.rows.iter().find(|r| r.key == key)?;
-        (!matches!(row.presence, Presence::Leaving(_))).then_some(row.text.as_str())
     }
 
     /// 是否有项在过渡途中。

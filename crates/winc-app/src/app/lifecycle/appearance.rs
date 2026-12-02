@@ -179,8 +179,14 @@ impl App {
     pub(in crate::app) fn apply_fonts(&mut self) -> Result<(), String> {
         let fonts = font_set(&self.config);
         let unusable = || winc_i18n::t!("workspace-font-unusable").to_owned();
-        // 有渲染器时就地换字体，共用这份字体的窗口一同更新。
         match &mut self.frame.renderer {
+            #[cfg(test)]
+            Some(renderer) if startup::is_cached_test_font(&self.frame.fonts) => {
+                // 测试共用的默认字体需要换成独立实例。
+                self.frame.fonts = FontSystem::new(&fonts).map_err(|_| unusable())?;
+                renderer.set_font_system(self.frame.fonts.clone());
+            }
+            // 有渲染器时就地换字体，共用这份字体的窗口一同更新。
             Some(renderer) => renderer.set_fonts(&fonts).map_err(|_| unusable())?,
             None => self.frame.fonts = FontSystem::new(&fonts).map_err(|_| unusable())?,
         }

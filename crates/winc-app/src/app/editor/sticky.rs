@@ -103,7 +103,7 @@ impl App {
         }
         let max = self.sticky_max();
         let tab_width = self.editor.active_tab_width();
-        let Some(doc) = self.editor.active_mut().filter(|d| d.shows_text()) else {
+        let Some(doc) = self.editor.active().filter(|d| d.shows_text()) else {
             return Vec::new();
         };
         // 顶部显示的文件行：有折叠时行号不连续；自动换行时一行的每个显示行各产生一项，
@@ -127,10 +127,19 @@ impl App {
                     == (doc.id, doc.revision, &rows, partial, max, tab_width)
         });
         if !fresh {
-            let (scopes, settled) = doc.sticky_scopes(&rows, partial, max, tab_width);
+            let (id, revision) = (doc.id, doc.revision);
+            let (scopes, settled) = match self.lsp_sticky(doc, &rows, partial, max) {
+                Some(scopes) => (scopes, true),
+                None => {
+                    let Some(doc) = self.editor.active_mut() else {
+                        return Vec::new();
+                    };
+                    doc.sticky_scopes(&rows, partial, max, tab_width)
+                }
+            };
             self.caches.sticky_cache = Some(StickyCache {
-                id: doc.id,
-                revision: doc.revision,
+                id,
+                revision,
                 rows,
                 partial,
                 max,

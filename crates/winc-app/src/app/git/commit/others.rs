@@ -213,7 +213,7 @@ impl App {
     /// 排出 [`App::commit_other_rows`] 的各行：先是有更改的仓库，之后是没有更改的仓库一组。
     ///
     /// 状态尚未读到的仓库暂时排在没有更改的一组里。
-    fn build_other_rows(&self) -> Vec<OtherRow> {
+    pub(super) fn build_other_rows(&self) -> Vec<OtherRow> {
         let root = self.git.root.as_deref();
         let staging = self.git.commit.staging();
         let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);

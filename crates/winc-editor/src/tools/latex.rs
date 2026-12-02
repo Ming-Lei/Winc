@@ -451,8 +451,7 @@ pub fn out_dir(cache: &Path, root: &Path) -> PathBuf {
 
 /// 编译没有任何输出多久后停下。
 const STALL: std::time::Duration = if cfg!(test) {
-    // 测试里等不了五分钟。
-    std::time::Duration::from_secs(1)
+    std::time::Duration::from_millis(300)
 } else {
     std::time::Duration::from_secs(300)
 };

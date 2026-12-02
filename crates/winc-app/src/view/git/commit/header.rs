@@ -32,6 +32,7 @@ pub(super) fn draw_header(
                 icons::refresh_turned(frame, c, icons::spin_turn(), color, header);
             }
             CommitTarget::Refresh => icons::refresh(frame, c, color, header),
+            CommitTarget::CollapseAll => icons::collapse_all(frame, c, color, header),
             _ => icons::more(frame, c, color, header),
         }
         hits.push((rect, target));

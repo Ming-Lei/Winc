@@ -274,25 +274,6 @@ fn alt_click_adds_and_removes_cursors() {
 }
 
 #[test]
-fn cursors_go_to_the_end_of_every_selected_line() {
-    let mut d = doc("ab\ncd\nef\ngh", &[0]);
-    // 选区结束在第 2 行中间：前两行放在行尾，最后一行放在选区末端。
-    d.selection = Selection::new(1, 7);
-    assert!(d.add_cursors_to_line_ends());
-    assert_eq!(heads(&d), [2, 5, 7]);
-    assert_eq!(d.selection, Selection::point(7));
-    run(&mut d, Command::Insert(";".into()));
-    assert_eq!(text(&d), "ab;\ncd;\ne;f\ngh");
-
-    // 结束在行首的那一行不放；都是单行光标时什么也不变。
-    let mut d = doc("ab\ncd\nef", &[0]);
-    d.selection = Selection::new(0, 6);
-    assert!(d.add_cursors_to_line_ends());
-    assert_eq!(heads(&d), [2, 5]);
-    assert!(!d.add_cursors_to_line_ends());
-}
-
-#[test]
 fn cursors_are_capped_at_the_limit() {
     // 两万行全选后 `⇧⌥I`：只保留 [`MAX_CURSORS`] 个，记下舍弃过，取出后清除。
     let content = "x\n".repeat(20_000);

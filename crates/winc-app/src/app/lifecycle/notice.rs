@@ -19,6 +19,8 @@ pub use stack::{Logged, Notice, NoticeKey, Notices};
 /// 点击提示条按钮后执行的操作。
 #[derive(Debug, Clone, PartialEq)]
 pub enum NoticeAction {
+    /// 启用提示中列出的服务器。
+    EnableLsp(crate::app::lsp::ServerKey),
     /// 「查看输出」：在只读标签中打开格式化工具的完整输出。
     ShowOutput(String),
     /// 「安装方法」：在只读标签中打开各个格式化工具的安装说明。
@@ -74,6 +76,7 @@ impl NoticeAction {
     /// 按钮上显示的文字。
     pub fn label(&self) -> &'static str {
         match self {
+            NoticeAction::EnableLsp(_) => t!("lsp-enable"),
             NoticeAction::ShowOutput(_) | NoticeAction::GitOutput => {
                 t!("workspace-notice-show-output")
             }
@@ -127,6 +130,7 @@ impl App {
                 key: Some(NoticeKey::Flash),
                 kind: NoticeKind::Info,
                 text: message.into(),
+                detail: None,
                 action: None,
                 life: Some(NOTICE_DURATION),
             });
@@ -145,6 +149,13 @@ impl App {
     pub(crate) fn status_text(&self) -> Option<Cow<'_, str>> {
         if let Some(hint) = self.chord_hint() {
             return Some(Cow::Owned(hint));
+        }
+        // 就地重命名期间显示确认与取消的按键，确认之后显示正在等待服务器应答。
+        if let Some(committed) = self.lsp_rename_state() {
+            return Some(Cow::Borrowed(match committed {
+                true => t!("lsp-renaming"),
+                false => t!("lsp-rename-hint"),
+            }));
         }
         if let Some(message) = &self.status.message {
             return Some(Cow::Borrowed(message));
@@ -176,6 +187,7 @@ impl App {
             key: None,
             kind,
             text: message.into(),
+            detail: None,
             action: None,
             life: Some(NOTICE_DURATION),
         });
@@ -203,6 +215,26 @@ impl App {
             key: None,
             kind,
             text: message.into(),
+            detail: None,
+            action: Some(action),
+            life: Some(NOTICE_ACTION_DURATION),
+        });
+    }
+
+    /// 显示带一个按钮的提示，消息下方以次要文字显示一行说明 `detail`，例如操作的风险；显示时间
+    /// 为 [`NOTICE_ACTION_DURATION`]。
+    pub(in crate::app) fn notify_detailed(
+        &mut self,
+        kind: NoticeKind,
+        message: impl Into<String>,
+        detail: impl Into<String>,
+        action: NoticeAction,
+    ) {
+        self.post_notice(Posted {
+            key: None,
+            kind,
+            text: message.into(),
+            detail: Some(detail.into()),
             action: Some(action),
             life: Some(NOTICE_ACTION_DURATION),
         });
@@ -221,6 +253,7 @@ impl App {
             key: Some(key),
             kind: NoticeKind::Info,
             text: message.into(),
+            detail: None,
             action: Some(action),
             life: None,
         });
@@ -252,7 +285,7 @@ impl App {
     }
 
     /// 执行最新一条提示上按钮对应的操作（测试中代替点击）。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn run_top_notice_action(&mut self) {
         if let Some(id) = self.notices.top().map(|notice| notice.id) {
             self.run_notice_action(id);
@@ -284,6 +317,7 @@ impl App {
     /// 执行提示上的按钮 `action` 对应的操作。
     fn perform_notice_action(&mut self, action: NoticeAction) {
         match action {
+            NoticeAction::EnableLsp(key) => self.enable_lsp(key),
             NoticeAction::ShowOutput(text) => {
                 self.editor
                     .show_output(t!("workspace-format-output-title"), &text);

@@ -5,10 +5,10 @@ use std::os::unix::ffi::OsStrExt;
 use super::*;
 
 /// 远端目录的窗口添加同一台主机上的目录：从打开的目录的上级开始浏览，第一行是「添加此目录」。
-/// 另存为项目后，项目文件按主机记下这些目录。由
-/// [`super::a_folder_on_a_connected_host_opens_as_the_workspace`] 调用，原因同
-/// [`super::folders_on_a_remote_host_are_not_taken_for_files`]。
-pub(super) fn remote_folders_are_added_and_saved_as_a_project() {
+/// 另存为项目后，项目文件按主机记下这些目录。
+#[test]
+fn remote_folders_are_added_and_saved_as_a_project() {
+    let _connections = remote_test();
     let dir = sample_folder("remote-project-main").canonicalize().unwrap();
     let other = sample_folder("remote-project-other")
         .canonicalize()
@@ -52,10 +52,10 @@ pub(super) fn remote_folders_are_added_and_saved_as_a_project() {
 }
 
 /// 远端主机上的项目文件从面板、`ssh://` 参数、「打开项目」提示和新窗口打开，沿用已有的连接；
-/// 不写主机的目录在同一台主机上，相对路径按项目文件所在的目录展开。由
-/// [`super::a_folder_on_a_connected_host_opens_as_the_workspace`] 调用，原因同
-/// [`super::folders_on_a_remote_host_are_not_taken_for_files`]。
-pub(super) fn remote_project_files_open_over_the_connection() {
+/// 不写主机的目录在同一台主机上，相对路径按项目文件所在的目录展开。
+#[test]
+fn remote_project_files_open_over_the_connection() {
+    let _connections = remote_test();
     let dir = sample_folder("remote-workspace").canonicalize().unwrap();
     let other = sample_folder("remote-workspace-other")
         .canonicalize()
@@ -73,7 +73,6 @@ pub(super) fn remote_project_files_open_over_the_connection() {
     let file = on_host(&dir.join("dev.code-workspace"));
     let mut app = blank_app(false);
     app.config.remote_enabled = Some(true);
-    remote::forbid_blocking();
 
     // 面板列出项目文件，不列出其他文件和远端不打开的 IDEA 项目；选中后打开项目。
     let home = dir.to_string_lossy().into_owned();

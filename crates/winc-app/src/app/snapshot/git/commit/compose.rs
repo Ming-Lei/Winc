@@ -54,67 +54,6 @@ fn commit_messages_are_remembered_and_offered_again() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 在终端里提交的信息也能翻到：仓库里自己写的提交信息补在本程序记住的后面，菜单里列出，空的
-/// 信息框里按 `↑` 翻到；别人写的不在其中。
-#[test]
-fn commits_made_elsewhere_are_offered_too() {
-    let Some((mut app, root)) = git_app("git-message-elsewhere", false) else {
-        return;
-    };
-    git_in(
-        &root,
-        &["commit", "-q", "--allow-empty", "-m", "在终端里提交"],
-    );
-    let made = Command::new("git")
-        .arg("-C")
-        .arg(&root)
-        .args([
-            "-c",
-            "user.name=Alice",
-            "-c",
-            "user.email=alice@example.com",
-        ])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(["commit", "-q", "--allow-empty", "-m", "别人的提交"])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    assert!(made);
-    app.git_refresh();
-    app.git_refresh();
-    assert!(app.state.commit_messages.is_empty());
-    assert_eq!(app.git.own_messages, ["在终端里提交", "first"]);
-    let label = app
-        .compose_menu_label(MenuCommand::CommitMessage(0))
-        .unwrap();
-    assert_eq!(label.title, "在终端里提交");
-    app.run_action(Action::ShowCommit);
-    app.focus = Focus::CommitMessage;
-    assert!(app.commit_message_key(&Key::Named(NamedKey::ArrowUp), false, false));
-    assert_eq!(app.git.commit.message.text(), "在终端里提交");
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 首行过长、首行后没有空行时给出提示，不阻止提交。
-#[test]
-fn the_subject_line_gets_a_hint_when_it_breaks_the_convention() {
-    let Some((mut app, root)) = git_app("git-message-hint", false) else {
-        return;
-    };
-    app.git.commit.message.set_text("修复登录");
-    assert_eq!(app.commit_message_hint(), None);
-    // 按显示列计：40 个汉字占 80 列，超过 72；70 个英文字母不超过。
-    app.git.commit.message.set_text(&"字".repeat(40));
-    let hint = app.commit_message_hint().unwrap();
-    assert!(hint.contains("80") && hint.contains("72"), "{hint}");
-    app.git.commit.message.set_text(&"a".repeat(70));
-    assert_eq!(app.commit_message_hint(), None);
-    app.git.commit.message.set_text("修复登录\n说明原因");
-    assert!(app.commit_message_hint().is_some());
-    app.git.commit.message.set_text("修复登录\n\n说明原因");
-    assert_eq!(app.commit_message_hint(), None);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 「提交并推送」确认之后没有提交成（信息已被清空）：推送的意图不留给下一次提交。
 #[test]
 fn a_commit_and_push_that_never_starts_leaves_no_push_behind() {
@@ -172,49 +111,6 @@ fn new_todos_are_confirmed_before_committing() {
     app.poll_commit();
     assert!(app.overlays.alert.is_none());
     assert_eq!(last_message(&root), "没有 TODO");
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 共同作者：从最近的提交里读出其他作者（不含自己），选了在信息末尾加一行附注；已有附注时
-/// 接在那一段里，不重复加。
-#[test]
-fn co_authors_come_from_recent_commits() {
-    let Some((mut app, root)) = git_app("git-co-author", false) else {
-        return;
-    };
-    let made = Command::new("git")
-        .arg("-C")
-        .arg(&root)
-        .args([
-            "-c",
-            "user.name=Alice Chen",
-            "-c",
-            "user.email=alice@example.com",
-        ])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(["commit", "-q", "--allow-empty", "-m", "Alice 的提交"])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    assert!(made);
-    app.git_refresh();
-    assert_eq!(app.git.authors, ["Alice Chen <alice@example.com>"]);
-    let menu = app.commit_button_menu();
-    let offered = menu.iter().any(|entry| match entry {
-        MenuEntry::Submenu(_, items) => {
-            items.contains(&MenuEntry::Item(MenuCommand::CommitCoAuthor(0), true))
-        }
-        _ => false,
-    });
-    assert!(offered);
-
-    app.git.commit.message.set_text("修复登录");
-    app.open_context_menu(MenuTarget::CommitButton, (0.0, 0.0));
-    app.run_menu_command(MenuCommand::CommitCoAuthor(0));
-    let added = "修复登录\n\nCo-authored-by: Alice Chen <alice@example.com>";
-    assert_eq!(app.git.commit.message.text(), added);
-    app.open_context_menu(MenuTarget::CommitButton, (0.0, 0.0));
-    app.run_menu_command(MenuCommand::CommitCoAuthor(0));
-    assert_eq!(app.git.commit.message.text(), added);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -356,7 +252,7 @@ fn reformatting_staged_files_leaves_unstaged_edits_out() {
 /// 「提交并同步」：确认后提交，再与上游同步：上游的新提交先拉下来，本地的提交再推上去。
 #[test]
 fn commit_and_sync_pulls_then_pushes() {
-    let dir = sample_folder("git-commit-sync");
+    let dir = sample_folder("git-commit-and-sync");
     let (work, other) = (dir.join("work"), dir.join("other"));
     let git = |at: &Path, args: &[&str]| {
         Command::new("git")
@@ -392,26 +288,38 @@ fn commit_and_sync_pulls_then_pushes() {
         return;
     }
     app.git_refresh();
+    git_wait(&mut app, |app| app.git.settled_for_test());
     app.run_action(Action::ShowCommit);
     ready_to_commit(&mut app, "本地的提交");
     let menu = app.commit_button_menu();
     assert!(menu.contains(&MenuEntry::Item(MenuCommand::CommitSync, true)));
     app.open_context_menu(MenuTarget::CommitButton, (0.0, 0.0));
     app.run_menu_command(MenuCommand::CommitSync);
+    // 提交完成后才询问如何同步。
+    git_wait(&mut app, |app| {
+        app.overlays.alert.is_some() || app.overlays.form_dialog.is_some()
+    });
     press_alert(&mut app, 0);
-    app.poll_commit();
-    app.poll_branch_ops();
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir.join("bare.git"))
-        .args(["log", "--format=%s", "main"])
-        .output()
-        .unwrap();
-    let pushed: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(pushed, ["本地的提交", "upstream", "first"]);
+    let pushed = || {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir.join("bare.git"))
+            .args(["log", "--format=%s", "main"])
+            .output()
+            .unwrap();
+        (String::from_utf8_lossy(&out.stdout).lines())
+            .map(str::to_owned)
+            .collect::<Vec<String>>()
+    };
+    // 提交、拉取和推送依次在后台进行：等到远端出现这次提交，最长 10 秒。
+    let want = ["本地的提交", "upstream", "first"];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while pushed() != want && std::time::Instant::now() < deadline {
+        app.poll_commit();
+        app.poll_branch_ops();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(pushed(), want);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

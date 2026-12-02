@@ -10,8 +10,10 @@
 )]
 
 pub(crate) mod environment;
+mod lsp;
 pub(crate) mod process;
 
+pub use lsp::{LspCheck, VersionCheck, validate_lsp_command};
 pub use process::Cancel;
 
 use std::ffi::{OsStr, OsString};
@@ -141,6 +143,13 @@ impl Shell {
             .env("NO_COLOR", "1");
         command
     }
+}
+
+/// 命令名是否按路径解析：含路径分隔符，或在 Windows 上含盘符前缀。
+///
+/// Windows 上的 `C:server` 相对于 C 盘的当前目录，不能作为程序名在 `PATH` 中查找。
+fn names_a_path(name: &str, windows: bool) -> bool {
+    name.contains('/') || (windows && (name.contains('\\') || name.contains(':')))
 }
 
 /// 返回环境 `vars` 中 `PATH` 的值。

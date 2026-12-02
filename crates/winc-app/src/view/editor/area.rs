@@ -7,6 +7,8 @@ mod line;
 
 pub(in crate::view) use gutter::{blame_ages, draw_blame_cell};
 
+use cpui_render::Color;
+use winc_config::BracketGuides;
 use winc_core::diff::LineHunk;
 use winc_core::text::Columns;
 use winc_core::wrap::Breaks;
@@ -63,6 +65,13 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     let origin_x = layout.text.x + pad - doc.scroll_x;
     let span = (origin_x, layout.text.right(), app.metrics.cell);
     let read_cap = line_read_cap(doc, columns.is_some(), span, (layout.text.x, tab_width));
+    // 括号对解析只在需要绘制引导线时构建；大文件不解析，也不绘制引导线。
+    let vertical_guides = app.config.bracket_pair_guides.unwrap_or_default();
+    if vertical_guides == BracketGuides::Off || doc.is_large() {
+        doc.clear_brackets();
+    } else {
+        doc.update_brackets(tab_width);
+    }
     let mut pending = false;
     let states: Vec<Option<LineState>> = segments
         .iter()
@@ -163,6 +172,23 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             Indent::Spaces(n) => n,
         };
         let visible = segments.first().map_or(0, |r| r.start)..segments.last().map_or(0, |r| r.end);
+        // 包含各个光标的最内层括号对（含同一行内的括号对）都是激活对。
+        let mut active_pairs: Vec<u32> = Vec::new();
+        // 光标在多行括号对内时由该括号对的引导线标出所在的代码块，缩进参考线不再加深。
+        let mut block_marked = false;
+        if let Some(brackets) = doc.brackets() {
+            let carets =
+                std::iter::once((caret_line, caret_col)).chain(extra_carets.iter().copied());
+            for (line, col) in carets {
+                if let Some(open) = brackets.innermost_pair_at(line, col)
+                    && !active_pairs.contains(&open)
+                {
+                    active_pairs.push(open);
+                    block_marked |= brackets.guide(open).is_some_and(|guide| !guide.single_line);
+                }
+            }
+        }
+        let renamed = (!show_matches).then(|| app.lsp_rename_marks(doc)).flatten();
         let screen = Screen {
             app,
             doc,
@@ -183,18 +209,22 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             tab_width,
             // 缩进参考线使用该文件自身的缩进宽度，与按 Tab 键插入的缩进一致。
             indent_unit,
-            active_guide: line::active_guide(text, caret_line, &visible, tab_width, indent_unit),
+            active_guide: (!block_marked)
+                .then(|| line::active_guide(text, caret_line, &visible, tab_width, indent_unit))
+                .flatten(),
             columns: columns.as_deref(),
             language: doc.highlighter.language(),
             focused: app.focus == Focus::Editor,
             show_matches,
-            // 光标所在的词在屏幕上其他位置的出现。查找条打开时只标注查找结果，避免两种底色混杂；
-            // 屏幕上只有该词本身时不标注。
-            occurrences: (!show_matches)
+            // 光标所在的词在屏幕上其他位置的出现。查找条打开时只标注查找结果，重命名时只标注
+            // 服务器给出的出现，避免两种底色混杂；屏幕上只有该词本身时不标注。
+            renamed,
+            occurrences: (!show_matches && renamed.is_none())
                 .then(|| Occurrences::of(doc))
                 .flatten()
                 .filter(|o| o.count(text, &segments) >= 2),
             brace,
+            active_pairs: &active_pairs,
             foldable: &foldable,
             selection,
             extra: &extra,
@@ -222,6 +252,10 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             problems: app.latex_problem_lines(id),
             http_requests: app.http_request_lines(doc),
             http_mark: app.http_mark(id),
+            lsp_action: app
+                .lsp_action_line()
+                .filter(|(doc, _)| *doc == id)
+                .map(|(_, line)| line),
         };
 
         screen.draw_conflict_tints(frame, &conflicts);
@@ -272,6 +306,10 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         screen.draw_conflict_markers(frame, &conflicts, &mut merge_hits);
     }
     app.hits.merge = merge_hits;
+    app.hits.lsp_diagnostics.extend(scratch.lsp_hits);
+    if scratch.lsp_actions.is_some() {
+        app.hits.lsp_actions = scratch.lsp_actions;
+    }
 
     // 主光标的移动动画在行都画完之后绘制：滑动途中经过其他行时不会被后面绘制的行遮住。
     // 前台以外的窗格没有光标，动画状态属于前台的文档。
@@ -291,6 +329,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
 
     app.hits.folded = scratch.folded_hits;
     app.hits.long_lines = scratch.long_hits;
+    app.hits.inline_blame = scratch.inline_blame_hit;
     app.hits.http_runs = scratch.http_hits;
     draw_sticky(app, frame, index);
     minimap::draw_minimap(app, frame, index);
@@ -346,9 +385,13 @@ struct Screen<'a> {
     focused: bool,
     /// 是否标注查找结果。
     show_matches: bool,
+    /// 就地重命名时该符号在文档中的各处出现；未在重命名时为 `None`。
+    renamed: Option<&'a crate::app::lsp::RenameMarks>,
     occurrences: Option<Occurrences>,
     /// 光标旁的括号和与之配对的括号（字符偏移）。
     brace: Option<(usize, usize)>,
+    /// 包含各个光标的最内层括号对（开括号在解析结果中的下标），用激活色绘制。
+    active_pairs: &'a [u32],
     /// 绘制折叠箭头的行（鼠标在行号栏上时）。
     foldable: &'a [usize],
     /// 主选区，以及位于可见范围内的其余选区和光标（行，列）。
@@ -385,10 +428,31 @@ struct Screen<'a> {
     http_requests: Option<std::rc::Rc<[usize]>>,
     /// 正在发送或刚结束的请求：（请求行的行号，按钮的样子）。
     http_mark: Option<(usize, crate::app::editor::http::RunMark)>,
+    /// 本文档显示快速修复灯泡的行（从 0 起）；每帧查询一次，供各行共用。
+    lsp_action: Option<usize>,
 }
 
 /// 行尾可点击的区域及其所在的行。
 type LineHits = Vec<(Rect, usize)>;
+
+/// 一行上的一条括号对竖线。
+struct VerticalGuide {
+    /// 所在的显示列（从 0 起）。
+    cells: u32,
+    /// 颜色。
+    color: Color,
+}
+
+/// 一行上的一条括号对横线：从竖线所在的列连到括号。
+struct HorizontalGuide {
+    /// 横向的起止坐标（逻辑像素）。
+    x0: f32,
+    x1: f32,
+    /// 顶边（逻辑像素）。
+    y: f32,
+    /// 颜色。
+    color: Color,
+}
 
 /// 逐行绘制时复用的缓冲区，以及从各行收集的结果。
 struct Scratch {
@@ -397,15 +461,29 @@ struct Scratch {
     cells: Vec<usize>,
     fields: Vec<usize>,
     tokens: Vec<Token>,
+    /// 逐行复用的语义标记合并缓冲区。
+    merged_tokens: Vec<Token>,
     number: String,
     /// 上一个非空行的缩进（单元格）；空行按该缩进绘制缩进参考线。
     guide_indent: usize,
+    /// 本行的括号对竖线。
+    vertical_guides: Vec<VerticalGuide>,
+    /// 本行的括号对横线。
+    horizontal_guides: Vec<HorizontalGuide>,
     /// 折叠行之后的小块及其所在的行，点击小块后展开。
     folded_hits: LineHits,
     /// 截断说明中「显示整行」的位置及其所在的行。
     long_hits: LineHits,
+    /// 行尾当前行追溯标注的位置及其所在的行。
+    inline_blame_hit: Option<(Rect, usize)>,
     /// `.http` 文件行号栏中发送请求的按钮及其所在的请求行。
     http_hits: LineHits,
+    /// 这一帧所绘制的诊断及其提示。
+    lsp_hits: Vec<crate::app::hits::DiagnosticHit>,
+    /// 逐行复用：本行标为未使用的诊断覆盖的列（相对 `Row::chars`），升序且互不重叠。
+    faded: Vec<Range<usize>>,
+    /// 当前文档可用的快速修复按钮。
+    lsp_actions: Option<Rect>,
     /// 主光标的位置；输入法候选框跟随该位置。
     ime_cursor: Option<Rect>,
     /// 主光标这一帧的绘制方式。
@@ -431,11 +509,18 @@ impl Scratch {
             cells: Vec::new(),
             fields: Vec::new(),
             tokens: Vec::with_capacity(32),
+            merged_tokens: Vec::new(),
             number: String::new(),
             guide_indent: 0,
+            vertical_guides: Vec::new(),
+            horizontal_guides: Vec::new(),
             folded_hits: Vec::new(),
             long_hits: Vec::new(),
+            inline_blame_hit: None,
             http_hits: Vec::new(),
+            lsp_hits: Vec::new(),
+            faded: Vec::new(),
+            lsp_actions: None,
             ime_cursor: None,
             caret: CaretDraw::default(),
         }

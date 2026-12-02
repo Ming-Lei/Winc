@@ -131,6 +131,20 @@ pub fn up_down(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Re
     draw(frame, icon, center, extent, CHEVRON_STROKE, color, clip);
 }
 
+/// 绘制「折叠所有文件」或「展开所有文件」图标，8×12：上下两个 `V` 形箭头。`fold` 为 `true`
+/// 时两个箭头相向，表示收拢；否则相背，表示撑开。
+pub fn fold_files(frame: &mut Frame<'_>, center: (f32, f32), fold: bool, color: Color, clip: Rect) {
+    let (top, bottom) = if fold {
+        (Direction::Down, Direction::Up)
+    } else {
+        (Direction::Up, Direction::Down)
+    };
+    // 两个箭头各高 4 逻辑像素，中心离图标中心 4 逻辑像素，之间留 4 逻辑像素的空隙：空隙再窄，
+    // 相向的两个箭头会连成叉号。
+    chevron(frame, (center.0, center.1 - 4.0), 8.0, top, color, clip);
+    chevron(frame, (center.0, center.1 + 4.0), 8.0, bottom, color, clip);
+}
+
 /// 绘制外链箭头，9×9：指向右上方的箭头，表示在浏览器中打开。
 pub fn external(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let (icon, extent) = (Icon::ArrowUpRight, fit(7.0, 12.0));

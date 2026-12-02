@@ -86,7 +86,13 @@ pub(super) fn draw_branches(
         let hovered = fold.is_none() && idle && app.pointer.hover == Hover::Log(target);
         let named = |name: Option<&String>| name.is_some_and(|n| filter.contains(n));
         let chosen = match row {
-            BranchRow::All => filter.is_empty(),
+            BranchRow::All => filter.is_empty() && view.query.branch_scope == BranchScope::All,
+            BranchRow::LocalAll => {
+                filter.is_empty() && view.query.branch_scope == BranchScope::Local
+            }
+            BranchRow::RemoteAll => {
+                filter.is_empty() && view.query.branch_scope == BranchScope::Remote
+            }
             BranchRow::Branch { index, .. } => named(app.git.branches.get(*index).map(|b| &b.name)),
             BranchRow::Tag(index) => named(app.git.tags.get(*index)),
             _ => false,
@@ -186,10 +192,14 @@ fn draw_branch_row(
         }
     };
     match row {
-        BranchRow::All => {
+        BranchRow::All | BranchRow::LocalAll | BranchRow::RemoteAll => {
             plain(frame, 0);
             let text = arrow_x(x, 0) + 10.0;
-            let title = t!("git-log-all-branches");
+            let title = match row {
+                BranchRow::LocalAll => t!("git-log-local-branches"),
+                BranchRow::RemoteAll => t!("git-log-remote-branches"),
+                _ => t!("git-log-all-branches"),
+            };
             ui_text(frame, app, text, band, title, p.text, line.clip);
             BranchOut {
                 spill: None,

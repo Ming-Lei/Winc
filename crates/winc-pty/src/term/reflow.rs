@@ -37,6 +37,7 @@ enum Item {
 /// 是光标在其中的行号和列号；返回的屏幕正好 `rows` 行。`pending` 为真时光标停在写满的行尾
 /// 等待折行，重排后该字仍在行尾时保持等待。`history` 开头的 `cleared` 行属于清屏之前的内容，
 /// 不拉回屏幕。
+/// 从 `prompt` 开始的屏幕行只调整宽度，保留行数供 shell 重画。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reflow(
     history: VecDeque<Line>,
@@ -47,6 +48,7 @@ pub(super) fn reflow(
     old_cols: usize,
     cols: usize,
     rows: usize,
+    prompt: Option<usize>,
 ) -> Reflowed {
     let mut items: Vec<Item> = Vec::with_capacity(history.len() + screen.len());
     let mut group: Vec<Row> = Vec::new();
@@ -74,7 +76,24 @@ pub(super) fn reflow(
                 }
                 Row::from_line(&line, old_cols)
             }
-            Source::Row(index, row) => {
+            Source::Row(index, mut row) => {
+                if prompt.is_some_and(|start| index >= start) {
+                    // 提示符保留原有内容和行距，shell 可从光标所在行退回提示符首行重画。
+                    flush(
+                        &mut group,
+                        &mut group_cursor,
+                        pending,
+                        cols,
+                        &mut items,
+                        &mut cursor_at,
+                    );
+                    if index == cursor.0 {
+                        cursor_at = Some((items.len(), cursor.1.min(cols - 1)));
+                    }
+                    row.resize(cols);
+                    items.push(Item::Row(row));
+                    continue;
+                }
                 if index == cursor.0 {
                     group_cursor = Some((group.len(), cursor.1));
                 }

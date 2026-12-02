@@ -170,8 +170,7 @@ pub(crate) struct Key {
     /// mermaid 图的高度上限（逻辑像素，见 `Cx::tall`）。
     pub(crate) tall: f32,
     /// 比正文宽的表格可以占用的两侧留白（逻辑像素，见 `Cx::bleed`）。
-    ///
-    /// 只决定表格的位置，不影响排版缓存（列宽、折行不变）。
+    /// 计入表格可用宽度，影响列宽和单元格的折行。
     pub(crate) bleed: (f32, f32),
 }
 
@@ -1222,8 +1221,29 @@ pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
         .ranges
         .iter()
         .rposition(|r| r.start <= source && source <= r.end)?;
+    let live = laid
+        .live
+        .as_ref()
+        .filter(|key| key.0 == block && key.3 == Some(source));
     let upstream = laid.upstream.get() == Some(source);
     let source = source - laid.ranges[block].start;
+    // 隐藏的单元格前缀没有文字项，光标应停在该格开头，避免落在前一格的末尾。
+    let source = live
+        .and_then(|_| {
+            laid.blocks[block]
+                .block
+                .items
+                .iter()
+                .rev()
+                .find_map(|item| match item {
+                    Item::Table {
+                        caret_prefix: Some((at, start)),
+                        ..
+                    } if *at == source => Some(*start),
+                    _ => None,
+                })
+        })
+        .unwrap_or(source);
     // 光标应画在上一显示行的末尾：取原文位置在它之前的最后一段，该段正好在此结束时用其末尾。
     if upstream
         && let Some((top, x, baseline, size, span, text)) = laid

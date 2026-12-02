@@ -261,6 +261,45 @@ fn saving_a_key_takes_it_from_changed_commands() {
     );
 }
 
+/// 终端专用的命令录入编辑区改过的键时不提示冲突，保存后两者都保留该键。
+#[test]
+fn terminal_paste_binding_keeps_a_custom_editor_paste() {
+    let mut app = keys_page();
+    let paste = key(KeyCode::F(7), Mods::CTRL | Mods::ALT);
+    app.change_shortcuts(|custom| custom.set(Action::Paste, vec![(paste, None)]));
+
+    app.start_key_edit(Action::TerminalPaste, true);
+    app.key_edit_stroke(paste);
+    assert!(app.key_edit_conflicts().is_empty());
+    app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
+
+    assert_eq!(app.current_keys(Action::Paste), [(paste, None)]);
+    assert!(
+        app.current_keys(Action::TerminalPaste)
+            .contains(&(paste, None))
+    );
+    assert_eq!(runs(paste), Some(Action::Paste));
+}
+
+/// 全局命令录入终端专用的键时提示冲突，保存后终端专用的命令让出该键。
+#[test]
+fn a_global_key_takes_the_terminal_key() {
+    let mut app = keys_page();
+    let (first, second) = app.current_keys(Action::NewTerminal)[0];
+    assert_eq!(second, None);
+
+    app.start_key_edit(Action::Settings, true);
+    app.key_edit_stroke(first);
+    assert!(app.key_edit_conflicts().contains(&Action::NewTerminal));
+    app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
+
+    assert!(app.current_keys(Action::Settings).contains(&(first, None)));
+    assert!(
+        !app.current_keys(Action::NewTerminal)
+            .contains(&(first, None))
+    );
+}
+
 #[test]
 #[ignore = "截图，手动运行"]
 fn shoot_keys_page() {

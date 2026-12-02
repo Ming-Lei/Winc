@@ -136,6 +136,7 @@ impl App {
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
+        self.overlays.picker.compare_file = None;
         self.overlays.picker.open = true;
         // 上一次没能列出远端的文件：打开面板时重试。
         let index = &mut self.overlays.picker.index;
@@ -167,6 +168,7 @@ impl App {
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
+        self.overlays.picker.compare_file = None;
         self.hits.picker_parts.clear();
         self.overlays.picker.fold = None;
         self.overlays.picker.places_in = None;
@@ -779,6 +781,8 @@ pub struct Picker {
     pub(crate) vim_list: Option<crate::app::vim::VimList>,
     /// 分支选择器、位置选择器的展开位置。
     pub(crate) anchor: GitAnchor,
+    /// 「与分支比较…」选中的仓库根目录与文件路径，选择分支后用于打开差异。
+    pub(crate) compare_file: Option<(PathBuf, PathBuf)>,
     /// ⌘P 面板上次排版时的高度，以及当时的窗口大小。
     pub(crate) height: Option<(f32, (f32, f32))>,
     pub(in crate::app) motion: Option<PickerMotion>,
@@ -822,6 +826,7 @@ impl Default for Picker {
             remote: None,
             vim_list: None,
             anchor: GitAnchor::Branch,
+            compare_file: None,
             height: None,
             motion: None,
             fold: None,

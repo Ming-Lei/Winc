@@ -190,7 +190,7 @@ impl LaidBlock {
             _ => None,
         });
         let links = self.items.iter().filter_map(|item| match item {
-            Item::Link { rect, url } => Some((Arc::clone(url), rect.y, rect.h)),
+            Item::Link { rect, url, .. } => Some((Arc::clone(url), rect.y, rect.h)),
             _ => None,
         });
         LaidBlock {
@@ -216,7 +216,7 @@ impl LaidBlock {
         let kept = self.shed.iter().flat_map(|shed| shed.links.iter());
         let kept = kept.map(|(u, y, h)| (&**u, *y, *h));
         let drawn = self.items.iter().filter_map(|item| match item {
-            Item::Link { rect, url } => Some((&**url, rect.y, rect.h)),
+            Item::Link { rect, url, .. } => Some((&**url, rect.y, rect.h)),
             _ => None,
         });
         let mut links = kept.chain(drawn);
@@ -442,6 +442,8 @@ pub enum Item {
         rect: Rect,
         /// 链接的地址。
         url: Arc<str>,
+        /// 跨越所有折行的链接文字。预览控件为 `None`。
+        text: Option<Arc<str>>,
     },
     /// 点击时光标移到原文 `at` 处的范围，不画：单独成行的公式中没有可定位的文字。
     ///
@@ -482,6 +484,8 @@ pub enum Item {
         rect: Rect,
         /// 光标所在列的对齐方式。
         align: Option<Align>,
+        /// 光标位于隐藏的单元格前缀时的原文位置和内容起点，均为相对顶层块的字节偏移。
+        caret_prefix: Option<(usize, usize)>,
         /// 各列的宽度。
         cols: Arc<[f32]>,
         /// 各行的高度。
@@ -680,7 +684,7 @@ pub struct Cx<'a, 'f> {
     pub toggles: HashMap<u64, u32>,
     /// 比正文一栏宽的表格可以占用的两侧留白（左，右）（逻辑像素），不占用时为 0。
     ///
-    /// 列宽不受影响，只决定表格摆在哪里、超出多少才横向滚动；左侧只用于不缩进的表格。
+    /// 留白计入列宽分配及横向滚动的显示区域。左侧只用于不缩进的表格。
     pub bleed: (f32, f32),
 }
 

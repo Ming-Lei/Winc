@@ -131,7 +131,7 @@ impl App {
             |app: &App| app.commit_parts().list.contains(x, y) || app.in_commit_overflow(x, y);
         // 分栏时按鼠标所在的那一栏的标签栏算。
         let group = (self.terminal_group_at(x, y))
-            .and_then(|at| self.terminal_group_cards_in(l.terminal).get(at).copied())
+            .and_then(|at| self.terminal_group_cards().get(at).copied())
             .unwrap_or(l.terminal);
         let terminal_header = group.y + crate::app::terminal::header_height(group);
         if self.overlays.picker.open && l.picker.contains(x, y) {
@@ -159,7 +159,7 @@ impl App {
         } else if self
             .terminal_tab_list()
             .is_some_and(|list| list.contains(x, y))
-            || (l.terminal.contains(x, y) && y < terminal_header)
+            || (self.terminal_dock_at(x, y).is_some() && y < terminal_header)
         {
             ScrollTarget::TerminalStrip
         } else if self.terminal_contains(x, y) {

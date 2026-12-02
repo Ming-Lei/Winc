@@ -452,16 +452,11 @@ impl App {
             };
             let id = self.editor.documents[index].id;
             self.git.diff_tabs.insert(id, tab);
-            // 打开时定位到第一处改动。
-            let doc = &mut self.editor.documents[index];
-            if let Some(row) = doc.diff.as_deref().and_then(|v| {
-                v.hunk_rows[winc_editor::diff_view::RIGHT]
-                    .first()
-                    .map(|r| r.start)
-            }) {
-                set_scroll_line(doc, row.saturating_sub(3) as f64);
-            }
             self.relayout();
+            // 打开时定位到第一处改动；固定在顶部的行按刚排好的版面计算。
+            if let Some(top) = self.diff_hunk_scroll(index, 0) {
+                set_scroll_line(&mut self.editor.documents[index], top);
+            }
             self.clamp_scroll();
             self.land_diff_file();
             self.sync_index_texts();

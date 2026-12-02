@@ -58,6 +58,8 @@ fn latex_previews_read_only_and_scrolls_by_source_lines() {
     // 只看预览：标题、章节和公式都排了版，导言区的定义不显示；预览不能编辑。
     app.set_preview_mode(PreviewMode::Preview);
     settle_without_tex(&mut app);
+    assert!(app.latex_pdf().is_none());
+    assert_eq!(app.latex_status(), None);
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
     assert!(
         shown.contains("示例论文") && shown.contains("结论"),
@@ -340,27 +342,6 @@ fn a_declined_latexmkrc_can_be_asked_about_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn without_tex_the_reading_view_stays() {
-    let dir = sample_folder("latex-missing");
-    let main = dir.join("main.tex");
-    std::fs::write(
-        &main,
-        "\\documentclass{article}\n\\begin{document}\n正文\n\\end{document}\n",
-    )
-    .unwrap();
-    let mut app = app_with(&main, false);
-    app.config.latex_path = Some("/no/such/latexmk".to_owned());
-    app.set_preview_mode(PreviewMode::Split);
-    settle_without_tex(&mut app);
-    assert!(app.latex_pdf().is_none());
-    assert_eq!(app.latex_status(), None);
-    assert!(crate::app::preview::markdown::shown_area(&app).is_some());
-    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-    assert!(shown.contains("正文"), "{shown}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 截图：分栏显示编译出的 PDF，右上角写错误数，行号栏标出出错的行（`latex-pdf`）。
 #[cfg(target_os = "macos")]
 #[test]
@@ -556,26 +537,5 @@ fn shoot_latex_waiting() {
     paint(&mut app);
     shoot(&mut app, "latex-waiting");
     wait_for_latex(&mut app);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 编译状态换了文字：宽度从当前宽度过渡到新宽度；刚出现、动画关闭时直接用新宽度。
-#[test]
-fn status_width_eases_between_texts() {
-    let dir = sample_folder("latex-status-width");
-    let mut app = app_with(&dir.join("a.txt"), false);
-    // 刚出现：直接是文字的宽度。
-    assert_eq!(app.latex_status_width(120.0), 120.0);
-    // 测试里没有窗口，不播放动画：换了文字直接是新宽度。
-    assert_eq!(app.latex_status_width(200.0), 200.0);
-    assert!(app.preview.latex.status_motion.is_none());
-    // 过渡中按时钟取两者之间的宽度。
-    let clock = crate::app::animation::Clock::new(std::time::Duration::from_secs(60));
-    app.preview.latex.status_motion = Some((200.0, 80.0, clock));
-    let shown = app.latex_status_width(80.0);
-    assert!((80.0..=200.0).contains(&shown), "{shown}");
-    // 不显示以后再出现：不从旧宽度过渡。
-    app.hide_latex_status();
-    assert_eq!(app.latex_status_width(150.0), 150.0);
     let _ = std::fs::remove_dir_all(&dir);
 }

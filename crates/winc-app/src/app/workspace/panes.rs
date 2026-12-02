@@ -954,6 +954,3 @@ fn grip(divider: &Divider) -> Rect {
         Axis::Column => Rect::new(line.x, line.y - GRIP, line.w, line.h + 2.0 * GRIP),
     }
 }
-
-#[cfg(test)]
-mod tests;

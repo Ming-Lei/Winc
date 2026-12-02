@@ -460,8 +460,8 @@ pub fn app_pipe_name() -> PathBuf {
 
 /// 返回目录 `dir` 的散列（64 位 FNV-1a），不区分大小写：Windows 上路径不区分大小写。
 ///
-/// 用于命名管道名；同一目录在各次运行中得到相同的值。
-#[cfg(any(windows, test))]
+/// 用于命名管道名，同一目录在各次运行中得到相同的值。
+#[cfg(windows)]
 fn path_tag(dir: &Path) -> u64 {
     let text = dir.to_string_lossy().to_lowercase();
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {

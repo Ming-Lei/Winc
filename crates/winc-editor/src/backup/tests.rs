@@ -500,3 +500,69 @@ fn chosen_languages_survive_a_restore() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn backups_during_provisional_edits_keep_the_earlier_content() {
+    let dir = scratch("provisional");
+    let backups = Backups::new(&dir.join("backups"), None);
+    let mut editor = Editor::default();
+    editor.new_untitled();
+    let doc = &mut editor.documents[0];
+    type_into(doc, 0, "foo(foo)\n");
+    doc.begin_provisional();
+    doc.set_selections(vec![Selection::new(0, 3), Selection::new(4, 7)], 0);
+    doc.execute_provisional(
+        crate::Command::Paste("quux".into()),
+        10,
+        4,
+        Default::default(),
+    );
+    let name = untitled_name();
+    backups.snapshot(doc, &name, 0).unwrap().write().unwrap();
+    assert_eq!(backups.read_all()[0].text().unwrap(), "foo(foo)\n");
+    // 开始时没有未保存的修改：临时修改不需要备份。
+    let mut clean = Document::from_text(crate::DocumentId(9), "foo\n");
+    clean.begin_provisional();
+    clean.set_selections(vec![Selection::new(0, 3)], 0);
+    clean.execute_provisional(
+        crate::Command::Paste("bar".into()),
+        10,
+        4,
+        Default::default(),
+    );
+    assert!(!Backups::wanted(&clean));
+    // 结束之后照常备份当前内容。
+    let doc = &mut editor.documents[0];
+    doc.end_provisional();
+    type_into(doc, 0, "x");
+    backups.snapshot(doc, &name, 0).unwrap().write().unwrap();
+    assert_eq!(backups.read_all()[0].text().unwrap(), "xfoo(foo)\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn backup_cursors_during_provisional_edits_point_into_the_earlier_content() {
+    let dir = scratch("provisional-cursor");
+    let backups = Backups::new(&dir.join("backups"), None);
+    let mut editor = Editor::default();
+    editor.new_untitled();
+    let doc = &mut editor.documents[0];
+    type_into(doc, 0, "foo(foo)\n");
+    doc.begin_provisional();
+    doc.set_selections(vec![Selection::new(0, 3), Selection::new(4, 7)], 1);
+    doc.execute_provisional(
+        crate::Command::Paste("longer".into()),
+        10,
+        4,
+        Default::default(),
+    );
+    assert_eq!(doc.selection, Selection::point(13));
+    backups
+        .snapshot(doc, &untitled_name(), 0)
+        .unwrap()
+        .write()
+        .unwrap();
+    // 光标在第二处名称之后：换算到开始前的内容中同一处名称之后。
+    assert_eq!(backups.read_all()[0].selection, Selection::point(7));
+    let _ = fs::remove_dir_all(&dir);
+}

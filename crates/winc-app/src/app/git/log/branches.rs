@@ -112,7 +112,7 @@ impl App {
             toggled: &git.branch_folders,
             tags: &git.tags,
         };
-        let mut rows = vec![BranchRow::All];
+        let mut rows = vec![BranchRow::All, BranchRow::LocalAll, BranchRow::RemoteAll];
         rows.extend(without_recent(branch_rows(&list)));
         let key = (
             git.branches.clone(),
@@ -174,6 +174,27 @@ impl App {
         self.relayout();
     }
 
+    /// 提交详情栏露出的比例：收起时为 0，展开时为 1，开合动画途中在两者之间。
+    pub(crate) fn log_details_shown(&self) -> f32 {
+        let open = f32::from(u8::from(self.state.log_details.unwrap_or(true)));
+        let motion = self.git.log.details_motion;
+        motion.map_or(open, |(from, clock)| clock.between(from, open))
+    }
+
+    /// 显示或隐藏提交详情栏，与分支面板采用相同的状态记忆和开合动画。
+    pub(super) fn toggle_log_details(&mut self) {
+        let from = self.log_details_shown();
+        let shown = !self.state.log_details.unwrap_or(true);
+        self.update_state(move |state| state.log_details = Some(shown));
+        let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
+        self.git.log.details_motion = clock.map(|clock| (from, clock));
+        if !shown {
+            self.git.log.file = None;
+            self.git.log.text_sel = None;
+        }
+        self.relayout();
+    }
+
     /// 点击分支面板的第 `i` 行：「全部分支」不再按分支筛选；分支、标签只看它的提交，已经在看它
     /// 时改回全部，按住 `⌘` 点时加上或去掉它；组、目录收起或展开（和分支选择器共用）。
     pub(super) fn press_log_branch_row(&mut self, i: usize) {
@@ -187,7 +208,12 @@ impl App {
             BranchRow::Tag(index) => self.git.tags.get(*index).cloned(),
             _ => None,
         };
-        let all = row == BranchRow::All;
+        let scope = match row {
+            BranchRow::All => Some(BranchScope::All),
+            BranchRow::LocalAll => Some(BranchScope::Local),
+            BranchRow::RemoteAll => Some(BranchScope::Remote),
+            _ => None,
+        };
         let fold = match row {
             BranchRow::Locals { recent, .. } => Some(locals_key(recent)),
             BranchRow::Remotes { .. } => Some((true, String::new())),
@@ -200,20 +226,32 @@ impl App {
         } else if let Some(name) = name {
             match self.command_held() {
                 // 按住 `⌘` 点：在已选的分支里加上或去掉它，同时看几个分支。
-                true => {
-                    self.change_log_query(|q| match q.branches.iter().position(|b| *b == name) {
+                true => self.change_log_query(|q| {
+                    q.branch_scope = BranchScope::All;
+                    match q.branches.iter().position(|b| *b == name) {
                         Some(at) => _ = q.branches.remove(at),
                         None => q.branches.push(name),
-                    })
-                }
+                    }
+                }),
                 false => {
                     let same = self.log_branch_filter() == Some(name.as_str());
                     let chosen = (!same).then_some(name).into_iter().collect();
-                    self.change_log_query(|q| q.branches = chosen);
+                    self.change_log_query(|q| {
+                        q.branch_scope = BranchScope::All;
+                        q.branches = chosen;
+                    });
                 }
             }
-        } else if all {
-            self.change_log_query(|q| q.branches.clear());
+        } else if let Some(scope) = scope {
+            let next = if scope != BranchScope::All && self.log_branch_scope() == Some(scope) {
+                BranchScope::All
+            } else {
+                scope
+            };
+            self.change_log_query(|q| {
+                q.branches.clear();
+                q.branch_scope = next;
+            });
         }
         self.request_redraw();
     }

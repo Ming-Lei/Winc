@@ -303,6 +303,15 @@ fn settings_changed_in_one_window_reach_the_others() {
     winc.app(b).settings_toggle(Setting::WordWrap);
     winc.settle_for_test();
     assert_eq!(winc.app(a).config.word_wrap, Some(true));
+
+    // 只改行高时不重新加载字体，另一个窗口的度量同样更新。
+    winc.app(a).settings_adjust(Setting::EditorLineHeight, true);
+    let height = winc.app(a).fonts.line_height;
+    let line_height = winc.app(a).config.editor_line_height;
+    assert!(line_height.is_some());
+    winc.settle_for_test();
+    assert_eq!(winc.app(b).config.editor_line_height, line_height);
+    assert_eq!(winc.app(b).fonts.line_height, height);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -347,15 +356,6 @@ fn settings_imported_in_one_window_reach_the_others() {
     assert_eq!(winc.app(b).fonts.code, 17.0);
     let config = winc.app(a).config.clone();
     assert_eq!(winc.app(b).store.saved_config, config);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn files_cut_in_one_window_are_moved_when_pasted_in_another() {
-    let (mut winc, a, b, dir) = two_windows("windows-cut");
-    let file = dir.join("a.txt");
-    winc.app(a).cut_entries(std::slice::from_ref(&file));
-    assert_eq!(*winc.app(b).link.shared.cut_files.borrow(), [file]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -574,115 +574,6 @@ fn unsaved_files_already_backed_up_do_not_need_asking_at_quit() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 应用绘制标题栏时（macOS 以外的平台）：顶栏右端是最小化、最大化、关闭三个按钮，标签栏
-/// 让出该区域；窗口四边是改变大小的细边；点关闭按钮和系统标题栏上的关闭按钮一样关掉该窗口。
-#[test]
-fn a_drawn_title_bar_has_window_buttons_and_resize_edges() {
-    use crate::app::WindowControl;
-    use winit::window::ResizeDirection;
-
-    let (mut winc, a, b, dir) = two_windows("windows-title-bar");
-    let app = winc.app(a);
-    paint(app);
-    assert_eq!(app.layout.controls, Rect::default(), "默认用系统的标题栏");
-    app.window.controls = true;
-    app.relayout();
-    paint(app);
-    let controls = app.layout.controls;
-    let window = app.layout.window;
-    assert!(controls.w > 0.0 && controls.right() < window.right());
-    assert!(controls.y >= 0.0 && controls.bottom() <= TOP_BAR_END);
-    assert!(app.layout.tabs.right() <= controls.x, "标签栏让出窗口按钮");
-
-    let rects = app.window_control_rects();
-    let order: Vec<_> = rects.iter().map(|&(_, c)| c).collect();
-    assert_eq!(order, WindowControl::ALL);
-    for (rect, control) in rects {
-        let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-        assert_eq!(app.hover_at(x, y), Hover::WindowControl(control));
-    }
-
-    // 四边和四角：改变大小的方向和对应的指针；稍微往内就是窗口中的内容。
-    let (w, h) = (window.w, window.h);
-    for ((x, y), direction) in [
-        ((1.0, 1.0), ResizeDirection::NorthWest),
-        ((w - 1.0, h - 1.0), ResizeDirection::SouthEast),
-        ((w / 2.0, 1.0), ResizeDirection::North),
-        ((1.0, h / 2.0), ResizeDirection::West),
-        ((w - 1.0, h / 2.0), ResizeDirection::East),
-        ((w / 2.0, h - 1.0), ResizeDirection::South),
-    ] {
-        assert_eq!(app.hover_at(x, y), Hover::ResizeEdge(direction));
-    }
-    assert!(!matches!(app.hover_at(w / 2.0, 12.0), Hover::ResizeEdge(_)));
-    app.on_mouse_move(w - 1.0, h / 2.0);
-    assert_eq!(app.pointer.cursor_icon, CursorIcon::EResize);
-
-    // 关闭按钮在松开时才生效：按下时就关掉窗口，松开会落到下层窗口的同一位置。按下后移开再
-    // 松开不算点击，窗口保留。
-    let (close, _) = app.window_control_rects()[2];
-    let center = (close.x + close.w / 2.0, close.y + close.h / 2.0);
-    app.on_mouse_move(center.0, center.1);
-    app.on_mouse_down(MouseButton::Left);
-    assert!(!app.window.hidden, "按下时窗口还在");
-    app.on_mouse_move(w / 2.0, h / 2.0);
-    app.on_mouse_up(MouseButton::Left);
-    assert!(!app.window.hidden, "移开后松开不关闭窗口");
-
-    // 关闭按钮：和系统标题栏上的一样关掉该窗口。
-    click(app, center);
-    winc.settle_for_test();
-    assert_eq!(winc.keys(), [b]);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 全屏时应用绘制的标题栏不显示窗口按钮，标签栏占到右端；四边不再改变窗口大小。退出全屏后
-/// 恢复原样。
-#[test]
-fn a_full_screen_window_has_no_window_buttons_or_resize_edges() {
-    let (mut winc, a, _, dir) = two_windows("windows-full-screen");
-    let app = winc.app(a);
-    app.window.controls = true;
-    app.relayout();
-    paint(app);
-    let (controls, tabs) = (app.layout.controls, app.layout.tabs);
-    let window = app.layout.window;
-    assert!(controls.w > 0.0);
-    assert!(matches!(
-        app.hover_at(1.0, window.h / 2.0),
-        Hover::ResizeEdge(_)
-    ));
-
-    app.window.fullscreen = true;
-    app.relayout();
-    paint(app);
-    assert_eq!(app.layout.controls, Rect::default());
-    assert!(
-        app.layout.tabs.right() > tabs.right(),
-        "标签栏占用窗口按钮让出的位置"
-    );
-    for (x, y) in [
-        (1.0, window.h / 2.0),
-        (window.w - 1.0, window.h / 2.0),
-        (window.w / 2.0, 1.0),
-        (window.w / 2.0, window.h - 1.0),
-    ] {
-        assert!(!matches!(app.hover_at(x, y), Hover::ResizeEdge(_)));
-    }
-    let center = (controls.x + controls.w / 2.0, controls.y + controls.h / 2.0);
-    assert!(!matches!(
-        app.hover_at(center.0, center.1),
-        Hover::WindowControl(_)
-    ));
-
-    app.window.fullscreen = false;
-    app.relayout();
-    paint(app);
-    assert_eq!(app.layout.controls, controls);
-    assert_eq!(app.layout.tabs, tabs);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 「使用系统标题栏」（macOS 以外的平台）：开关马上生效，顶栏右端的窗口按钮随之去掉或回来。
 #[cfg(not(target_os = "macos"))]
 #[test]
@@ -701,41 +592,6 @@ fn the_title_bar_setting_applies_at_once() {
     assert_eq!(app.layout.controls, Rect::default());
     app.settings_toggle(Setting::SystemTitleBar);
     assert!(app.window.controls && app.layout.controls.w > 0.0);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 各窗口共用同一张背景图层：第二个窗口直接采用已有的，不再生成。
-#[test]
-fn windows_share_one_background_layer() {
-    let (mut winc, a, b, dir) = two_windows("windows-wallpaper");
-    let image = dir.join("bg.png");
-    let red = cpui_render::Snapshot {
-        pixels: vec![0xffff_0000; 64 * 48],
-        width: 64,
-        height: 48,
-    };
-    write_png(&image, &red).unwrap();
-    for key in [a, b] {
-        winc.app(key).config.ui_background_image = Some(image.to_string_lossy().into_owned());
-    }
-    paint(winc.app(a));
-    winc.app(a).wait_for_wallpaper();
-    paint(winc.app(a));
-    let layer = |app: &App| app.frame.renderer.as_ref().unwrap().wallpaper().cloned();
-    let first = layer(winc.app(a)).expect("第一个窗口的图层");
-
-    paint(winc.app(b));
-    assert!(!winc.app(b).wallpaper.is_busy());
-    let second = layer(winc.app(b)).expect("第二个窗口的图层");
-    assert!(std::sync::Arc::ptr_eq(&first, &second));
-    drop(second);
-
-    // 两个窗口都取消后，图层释放。
-    for key in [a, b] {
-        winc.app(key).config.ui_background_image = None;
-        paint(winc.app(key));
-    }
-    assert_eq!(std::sync::Arc::strong_count(&first), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

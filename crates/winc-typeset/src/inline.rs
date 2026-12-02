@@ -88,6 +88,42 @@ struct RunStyle {
     rise: f32,
 }
 
+/// 按链接序号收集完整的文字，保留自动折行时省略的空格，并用替代文字表示图片。
+fn inline_links(inline: &Inline) -> Vec<(Arc<str>, Arc<str>)> {
+    if inline.links.is_empty() {
+        return Vec::new();
+    }
+    let mut labels = vec![String::new(); inline.links.len()];
+    let mut images = inline.images.iter();
+    for (range, style) in inline.runs() {
+        let text = &inline.text[range];
+        let Some(label) = style
+            .link
+            .checked_sub(1)
+            .and_then(|i| labels.get_mut(usize::from(i)))
+        else {
+            for _ in text.matches(IMAGE_MARK) {
+                images.next();
+            }
+            continue;
+        };
+        let mut parts = text.split(IMAGE_MARK);
+        label.push_str(parts.next().unwrap_or_default());
+        for part in parts {
+            if let Some(image) = images.next() {
+                label.push_str(&image.alt);
+            }
+            label.push_str(part);
+        }
+    }
+    inline
+        .links
+        .iter()
+        .zip(labels)
+        .map(|(url, label)| (url.as_str().into(), label.replace('\t', " ").into()))
+        .collect()
+}
+
 impl Cx<'_, '_> {
     fn style_of(&self, style: Style, para: Para) -> RunStyle {
         let code = style.has(Style::CODE);
@@ -414,6 +450,7 @@ impl Cx<'_, '_> {
     ) -> Flow {
         let (atoms, runs) = self.atoms(inline, para, width);
         let lines = break_lines(&atoms, width);
+        let links = inline_links(inline);
         // 没有文字的段落（只有记号的列表项）仍记下原文位置，可编辑的预览中光标落在该行。
         // 光标所在的空段落按原文重新生成，没有对照，取段落的起点。
         let anchor = atoms
@@ -491,7 +528,7 @@ impl Cx<'_, '_> {
                 Align::Right => (width - used).max(0.0),
                 Align::None | Align::Left => 0.0,
             };
-            self.emit_line(atoms, &runs, &mut pen, baseline, (top, height), inline, out);
+            self.emit_line(atoms, &runs, &mut pen, baseline, (top, height), &links, out);
             if let Some(source) = anchor {
                 out.push(Item::Text {
                     x: pen,
@@ -525,7 +562,7 @@ impl Cx<'_, '_> {
         pen: &mut f32,
         baseline: f32,
         (top, height): (f32, f32),
-        inline: &Inline,
+        links: &[(Arc<str>, Arc<str>)],
         out: &mut Vec<Item>,
     ) {
         let mut i = 0;
@@ -654,22 +691,23 @@ impl Cx<'_, '_> {
                 });
             }
             if st.link != 0
-                && let Some(url) = inline.links.get(st.link as usize - 1)
+                && let Some((url, text)) = links.get(st.link as usize - 1)
             {
                 out.push(Item::Link {
                     rect: Rect::new(start, top, (end - start).max(1.0), height),
-                    url: url.as_str().into(),
+                    url: Arc::clone(url),
+                    text: Some(Arc::clone(text)),
                 });
             }
             i = j;
         }
     }
 
-    /// 返回一段行内文字的测量结果：最长的不能断开的一段有多宽、整段不换行有多宽（逻辑像素），
-    /// 表格按它分列宽。
-    pub(crate) fn measure_raw(&mut self, inline: &Inline, para: Para) -> (f32, f32) {
+    /// 返回行内文字的最长词宽、自然行宽和不能拆分或缩小的最大排版单元宽度，单位为逻辑像素。
+    pub(crate) fn measure_raw(&mut self, inline: &Inline, para: Para) -> (f32, f32, f32) {
         let (atoms, _) = self.atoms(inline, para, f32::INFINITY);
         let (mut longest_word, mut word, mut line, mut longest_line) = (0f32, 0f32, 0f32, 0f32);
+        let mut widest_atom = 0.0_f32;
         for atom in &atoms {
             if matches!(atom.kind, AtomKind::Newline) {
                 longest_line = longest_line.max(line);
@@ -682,11 +720,14 @@ impl Cx<'_, '_> {
             }
             if !atom.space {
                 word += atom.width;
+                if !matches!(atom.kind, AtomKind::Image { .. }) {
+                    widest_atom = widest_atom.max(atom.width);
+                }
             }
             longest_word = longest_word.max(word);
             line += atom.width;
         }
-        (longest_word, longest_line.max(line))
+        (longest_word, longest_line.max(line), widest_atom)
     }
 }
 

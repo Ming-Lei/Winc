@@ -31,6 +31,8 @@ impl App {
     /// 处理光标离开窗口：清除悬停状态，并解除标签宽度的锁定。
     pub(crate) fn cursor_left(&mut self) {
         self.pointer.cursor_inside = false;
+        self.dismiss_lsp_hover();
+        self.overlays.tooltip.lsp_dismissed = false;
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }
@@ -597,39 +599,69 @@ impl App {
         l.text.w = (l.text.w - shrink).max(0.0);
     }
 
-    /// 终端面板开着时从编辑区卡片下面切出一张卡片：编辑区变矮，两张卡片之间留间距，间距里可以上下拖
-    /// 动改面板高度。
+    /// 终端面板开着时从编辑区划出空间：先从右边切出整个一栏，再从剩下的编辑区卡片下面切出
+    /// 一张卡片。两张卡片之间留间距，右侧间距可左右拖动改宽度，下方间距可上下拖动改高度。
     ///
-    /// 放在右边时（`terminal.position`）从编辑区右边切出整个一栏，间距里左右拖动改面板宽度；窗口放
-    /// 不下最小尺寸时面板不显示。动画里面板只露出一部分，这时间距不能拖。最大化时两种位置相同：面板
-    /// 铺满编辑区一栏（连同顶栏那一行），编辑区不占地方，见 [`Self::place_full_terminal`]。
+    /// 窗口放不下最小尺寸时，面板不显示。动画里面板只露出一部分，这时间距不能拖。最大化时两种
+    /// 位置相同：面板铺满编辑区一栏（连同顶栏那一行），编辑区和另一侧面板不占地方，见
+    /// [`Self::place_full_terminal`]。
     fn place_terminal(&mut self) {
-        let (shown, right) = self.terminal_shown();
-        let full = self.terminal_fill();
-        let l = &mut self.layout;
-        l.terminal = Rect::default();
-        l.terminal_divider = Rect::default();
-        l.column = Rect::default();
-        if shown <= 0.0 {
-            return;
-        }
-        // 编辑区一栏：顶栏那一行连同下面的编辑区。
+        use terminal::Dock;
+        let l = &self.layout;
         let column = Rect::new(
             l.top_bar.x,
             l.top_bar.y,
             l.top_bar.w,
             l.editor.bottom() - l.top_bar.y,
         );
-        l.column = column;
-        if full >= 1.0 {
-            self.place_full_terminal(column, shown, right);
-            return;
+        self.layout.column = Rect::default();
+        let right = if self.terminal_right() {
+            Dock::Primary
+        } else {
+            Dock::Other
+        };
+        for dock in [right, right.opposite()] {
+            let (shown, on_right) = self.dock_shown(dock);
+            let full = self.terminal.fullscreen_dock();
+            let (card, divider) = if shown > 0.0 && full.is_none_or(|full| full == dock) {
+                self.layout.column = column;
+                self.place_terminal_dock(column, shown, on_right, self.terminal.dock(dock).fill())
+            } else {
+                (Rect::default(), Rect::default())
+            };
+            match dock {
+                Dock::Primary => {
+                    self.layout.terminal = card;
+                    self.layout.terminal_divider = divider;
+                }
+                Dock::Other => {
+                    self.layout.other_terminal = card;
+                    self.layout.other_terminal_divider = divider;
+                }
+            }
         }
+    }
+
+    /// 按露出比例和最大化进度划出面板的卡片与可拖动的间距。
+    fn place_terminal_dock(
+        &mut self,
+        column: Rect,
+        shown: f32,
+        right: bool,
+        full: f32,
+    ) -> (Rect, Rect) {
+        if full >= 1.0 {
+            return (
+                self.place_full_terminal(column, shown, right),
+                Rect::default(),
+            );
+        }
+        let l = &mut self.layout;
         let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
-        if right {
+        let (card, divider) = if right {
             let room = l.editor.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
             if room < terminal::MIN_WIDTH {
-                return;
+                return (Rect::default(), Rect::default());
             }
             let w = match self.terminal.width {
                 w if w > 0.0 => w,
@@ -648,33 +680,42 @@ impl App {
             }
             let top = l.top_bar.y;
             let h = l.editor.bottom() - top;
-            l.terminal = Rect::new(l.editor.right() + ISLAND_GAP, top, w, h);
-            l.terminal_divider = Rect::new(l.editor.right(), top, gap, h);
+            (
+                Rect::new(l.editor.right() + ISLAND_GAP, top, w, h),
+                Rect::new(l.editor.right(), top, gap, h),
+            )
         } else {
             let room = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP;
             if room < terminal::MIN_HEIGHT {
-                return;
+                return (Rect::default(), Rect::default());
             }
-            let h = self.terminal.height.clamp(terminal::MIN_HEIGHT, room);
+            let h = match self.terminal.height {
+                h if h > 0.0 => h,
+                _ => terminal::DEFAULT_HEIGHT,
+            };
+            let h = h.clamp(terminal::MIN_HEIGHT, room);
             let shrink = ((h + ISLAND_GAP) * shown).round();
             for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
                 rect.h = (rect.h - shrink).max(0.0);
             }
-            l.terminal = Rect::new(l.editor.x, l.editor.bottom() + ISLAND_GAP, l.editor.w, h);
-            l.terminal_divider = Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, gap);
-        }
+            (
+                Rect::new(l.editor.x, l.editor.bottom() + ISLAND_GAP, l.editor.w, h),
+                Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, gap),
+            )
+        };
         // 最大化、还原途中：编辑区按平常的大小排好不动，面板在平常的位置和整栏之间伸缩，
         // 盖在编辑区上面；途中分隔条不能拖。
         if full > 0.0 {
-            let from = l.terminal;
             let mix = |a: f32, b: f32| (a + (b - a) * full).round();
-            l.terminal = Rect::new(
-                mix(from.x, column.x),
-                mix(from.y, column.y),
-                mix(from.w, column.w),
-                mix(from.h, column.h),
+            let card = Rect::new(
+                mix(card.x, column.x),
+                mix(card.y, column.y),
+                mix(card.w, column.w),
+                mix(card.h, column.h),
             );
-            l.terminal_divider = Rect::default();
+            (card, Rect::default())
+        } else {
+            (card, divider)
         }
     }
 
@@ -683,10 +724,10 @@ impl App {
     ///
     /// 打开、收起的动画里面板整个从窗口边上滑进滑出（下面的滑到状态栏后面，右边的滑出窗口），
     /// 这时编辑区仍然显示在它后面。
-    fn place_full_terminal(&mut self, column: Rect, shown: f32, right: bool) {
+    fn place_full_terminal(&mut self, column: Rect, shown: f32, right: bool) -> Rect {
         let l = &mut self.layout;
         let slide = 1.0 - shown;
-        l.terminal = if right {
+        let card = if right {
             let dx = ((column.w + ISLAND_GAP) * slide).round();
             Rect::new(column.x + dx, column.y, column.w, column.h)
         } else {
@@ -694,7 +735,7 @@ impl App {
             Rect::new(column.x, column.y + dy, column.w, column.h)
         };
         if shown < 1.0 {
-            return;
+            return card;
         }
         for rect in [
             &mut l.top_bar,
@@ -706,31 +747,28 @@ impl App {
             rect.w = 0.0;
         }
         l.search = Rect::default();
-    }
-
-    /// 终端面板铺满编辑区一栏的程度：0 是平常的大小，1 是铺满；最大化、还原时随时钟过渡。
-    pub(in crate::app) fn terminal_fill(&self) -> f32 {
-        match self.terminal.grow {
-            Some(clock) if self.terminal.maximized => clock.progress(),
-            Some(clock) => 1.0 - clock.progress(),
-            None if self.terminal.maximized => 1.0,
-            None => 0.0,
-        }
+        card
     }
 
     /// 右上角的提示、冲突卡片和输入条所在的区域：平常是编辑区；面板铺满编辑区一栏时是面板
     /// 标签栏以下的内容区域。最大化、还原途中按同一进度在两者之间过渡，不随面板的边移动。
     pub(crate) fn overlay_area(&self) -> Rect {
         let editor = self.layout.editor;
-        let fill = match self.terminal.grow {
-            Some(_) => self.terminal_fill(),
-            None if editor.w <= 0.0 => 1.0,
-            None => 0.0,
+        let Some(dock) = self.terminal.fullscreen_dock() else {
+            return editor;
         };
-        let card = self.terminal_content_card_in(self.layout.column);
-        if fill <= 0.0 || self.layout.terminal.w <= 0.0 || card.w <= 0.0 || card.h <= 0.0 {
+        let fill = self.terminal.dock(dock).fill();
+        let dock_card = self.terminal_dock_card(dock);
+        if fill <= 0.0 || dock_card.w <= 0.0 {
             return editor;
         }
+        let card = if self.terminal.group_dock(self.terminal.group_at) == dock
+            && !self.terminal_in_editor()
+        {
+            self.terminal_content_card_in(self.layout.column)
+        } else {
+            self.layout.column
+        };
         let top = card.y + terminal::header_height(card);
         let full = Rect::new(card.x, top, card.w, card.bottom() - top);
         if fill >= 1.0 {
@@ -750,7 +788,11 @@ impl App {
     pub(crate) fn overlay_top(&self) -> f32 {
         let area = self.overlay_area();
         if area != self.layout.editor {
-            if self.terminal.grow.is_some() {
+            if self
+                .terminal
+                .fullscreen_dock()
+                .is_some_and(|dock| self.terminal.dock(dock).grow.is_some())
+            {
                 return area.y;
             }
             return self.terminal_find_bar().map_or(area.y, |bar| bar.bottom());
@@ -778,6 +820,8 @@ impl App {
 
     /// 绘制一帧之前推进动画、滚动和预览，并重新排版。
     pub(in crate::app) fn prepare_frame(&mut self) {
+        self.check_lsp_rename();
+        self.track_lsp();
         self.vim_sync();
         self.settle_animations();
         self.advance_wheel_glide();
@@ -785,6 +829,7 @@ impl App {
         self.continue_drag_scroll();
         self.track_modules();
         self.track_about_logo();
+        self.track_lsp_settings();
         self.track_commit_bars();
         self.track_search_rows();
         self.track_words();
@@ -798,7 +843,7 @@ impl App {
 
     /// 按各区域在屏幕上的滚动位置（见 `App::begin_scroll_frame`）用 `renderer` 绘制并提交一帧，
     /// 返回是否画成。
-    pub(in crate::app) fn draw_scrolled(&mut self, renderer: &mut Renderer) -> bool {
+    pub(in crate::app) fn draw_scrolled(&mut self, renderer: &mut FrameRenderer) -> bool {
         let scrolled = self.begin_scroll_frame();
         let drawn = renderer.draw(|frame| view::draw(self, frame));
         self.end_scroll_frame(scrolled);
@@ -860,7 +905,8 @@ impl App {
         {
             let size = window.inner_size();
             let refresh = frame_interval(window);
-            let reclaimed = (self.frame.renderer.as_mut()).map_or(0, Renderer::take_reclaimed);
+            let reclaimed =
+                (self.frame.renderer.as_mut()).map_or(0, |renderer| renderer.take_reclaimed());
             let size = (size.width, size.height);
             (self.frame.frame_log).record(elapsed, refresh, size, reclaimed);
         }
@@ -1062,6 +1108,13 @@ pub struct WindowState {
     /// 窗口是否全屏，窗口大小改变时更新（见 `App::sync_fullscreen`）。全屏时应用绘制的标题栏
     /// 不显示窗口按钮，也不能拖动窗口或改变窗口大小。
     pub(in crate::app) fullscreen: bool,
+    /// 系统窗口四角的圆角半径（系统逻辑像素，不含界面缩放；顺序为左上、右上、右下、左下）。
+    ///
+    /// 由 `App::sync_window_corners` 更新；没有圆角或无法读取时为 0。
+    pub(in crate::app) corner_radii: [f32; 4],
+    /// 系统是否支持窗口圆角（见 `crate::windows::request_round_corners`），窗口创建时确定。
+    #[cfg(windows)]
+    pub(in crate::app) corners_supported: bool,
 }
 
 impl Default for WindowState {
@@ -1084,6 +1137,9 @@ impl Default for WindowState {
             #[cfg(windows)]
             cloaked: false,
             fullscreen: false,
+            corner_radii: [0.0; 4],
+            #[cfg(windows)]
+            corners_supported: false,
         }
     }
 }

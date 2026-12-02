@@ -6,15 +6,25 @@ use crate::lang::detect;
 mod astro;
 mod http;
 mod log;
+mod matlab;
 mod nix;
 mod template;
 
 fn lex(file: &str, line: &str, state: LineState) -> (Vec<(String, TokenKind)>, LineState) {
+    lex_as(detect(file), line, state)
+}
+
+/// 同 [`lex`]，直接指定语言（没有对应文件名的语言用）。
+fn lex_as(
+    language: &Language,
+    line: &str,
+    state: LineState,
+) -> (Vec<(String, TokenKind)>, LineState) {
     let chars: Vec<char> = line.chars().collect();
     let mut tokens = Vec::new();
-    let next = highlight_line(detect(file), &chars, state, &mut tokens);
+    let next = highlight_line(language, &chars, state, &mut tokens);
     assert_eq!(
-        scan_line(detect(file), line, state),
+        scan_line(language, line, state),
         next,
         "只推算状态时结果应一致"
     );

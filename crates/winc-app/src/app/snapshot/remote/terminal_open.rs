@@ -6,10 +6,10 @@ use winc_pty::protocol::{Event, FromHelper};
 
 use super::*;
 
-/// 打开请求按来源终端的主机打开文件、在读取完成后转到指定位置、打开文件树尚未列出的目录。由
-/// [`super::a_folder_on_a_connected_host_opens_as_the_workspace`] 调用，原因同
-/// [`super::folders_on_a_remote_host_are_not_taken_for_files`]。
-pub(super) fn opens_from_an_ssh_pane_follow_its_host() {
+/// 打开请求按来源终端的主机打开文件、在读取完成后转到指定位置、打开文件树尚未列出的目录。
+#[test]
+fn opens_from_an_ssh_pane_follow_its_host() {
+    let _connections = remote_test();
     let dir = sample_folder("terminal-remote-open");
     let main = dir.join("src/main.rs");
     let bytes = |p: &Path| p.as_os_str().as_bytes().to_vec();
@@ -25,7 +25,7 @@ pub(super) fn opens_from_an_ssh_pane_follow_its_host() {
     app.config.terminal_shell_integration = Some(false);
     app.config.open_folder_in_new_window = Some(false);
     app.open_folder(&root);
-    app.terminal.open = true;
+    app.terminal.primary.open = true;
     app.attach_recording_helper(&dir);
     app.new_terminal_tab_in(bytes(&root));
     let source_id = app.terminal.tab().unwrap().id;

@@ -24,7 +24,7 @@ use winc_i18n::t;
 
 use super::log::{display_at, local_text, short};
 use super::unusable;
-use crate::app::{App, NoticeKind, UserEvent};
+use crate::app::{App, Hover, NoticeKind, UserEvent};
 
 /// 逐行追溯一栏的宽度（逻辑像素）。
 ///
@@ -35,6 +35,11 @@ pub(crate) const BLAME_W: f32 = 176.0;
 ///
 /// 取自调参：连续输入期间不反复运行 `git`。在此之前按改动原地平移上一次的结果。
 const BLAME_IDLE: Duration = Duration::from_secs(1);
+
+/// 缓存的完整提交说明最多涉及的提交数（个），超过时整体清空。
+///
+/// 有约束：只为使缓存不随运行时间增长；悬停过的提交通常远少于此数，取值不影响显示。
+const MESSAGE_CACHE: usize = 128;
 
 /// 一次逐行追溯的结果及其对应的文本。
 struct Entry {
@@ -65,6 +70,22 @@ struct Computed {
     result: Result<Blame, String>,
 }
 
+/// 悬停在当前行追溯上时缓存的完整提交说明状态。
+enum BlameMessage {
+    /// 正在后台读取该提交的完整说明。
+    Loading,
+    /// 已读取到完整提交说明。
+    Ready(String),
+    /// 读取失败，不再反复请求。
+    Failed,
+}
+
+/// 后台读取完整提交说明后送回主线程的结果。
+struct BlameMessageLoaded {
+    oid: String,
+    message: Option<String>,
+}
+
 /// 逐行追溯的状态。
 pub(crate) struct BlameState {
     /// 开启了逐行追溯的文档；差异两侧的开关记在差异中（`DiffView::blamed`）。
@@ -76,6 +97,9 @@ pub(crate) struct BlameState {
     /// 已原地平移、需要在对应时刻重新运行 `git blame` 的对象；过了时刻的等到再次需要结果时计算。
     due: HashMap<BlameKey, Instant>,
     results: (Sender<Computed>, Receiver<Computed>),
+    /// 按完整提交号缓存的完整提交说明，供当前行追溯的悬停提示使用。
+    messages: HashMap<String, BlameMessage>,
+    message_results: (Sender<BlameMessageLoaded>, Receiver<BlameMessageLoaded>),
 }
 
 impl Default for BlameState {
@@ -86,6 +110,8 @@ impl Default for BlameState {
             computing: HashMap::new(),
             due: HashMap::new(),
             results: channel(),
+            messages: HashMap::new(),
+            message_results: channel(),
         }
     }
 }
@@ -124,6 +150,7 @@ impl BlameState {
         self.data.clear();
         self.computing.clear();
         self.due.clear();
+        self.messages.clear();
     }
 }
 
@@ -418,6 +445,17 @@ impl App {
                 }
             }
         }
+        while let Ok(loaded) = self.git.blame.message_results.1.try_recv() {
+            let state = match loaded.message {
+                Some(text) => BlameMessage::Ready(text),
+                None => BlameMessage::Failed,
+            };
+            self.git.blame.messages.insert(loaded.oid, state);
+        }
+        // 悬停期间追溯结果更新或缓存被清空时，补读悬停中的提交的完整说明。
+        if let Hover::InlineBlame(line) = self.pointer.hover {
+            self.request_inline_blame_message(line);
+        }
         self.request_redraw();
     }
 
@@ -467,7 +505,7 @@ impl App {
         Some((rect, blame_label(&commit)))
     }
 
-    /// 处理对逐行追溯第 `line` 行的点击：在日志标签中选中对应的提交。
+    /// 处理对逐行追溯一栏或行尾标注中第 `line` 行的点击：在日志标签中选中对应的提交。
     ///
     /// 文件在另一个仓库里时（打开的目录里有几个仓库）先切换到那个仓库：提交在它的日志里。
     pub(in crate::app) fn click_blame(&mut self, line: usize) {
@@ -478,6 +516,69 @@ impl App {
             .and_then(|doc| self.blame_path(doc.id))
             .map(|(root, _)| root);
         self.show_blamed_commit(&commit, root);
+    }
+
+    /// 悬停在当前行追溯第 `line` 行时在后台读取该提交的完整说明并缓存。
+    ///
+    /// 尚未提交的行或已有缓存时不发起请求。
+    pub(crate) fn request_inline_blame_message(&mut self, line: usize) {
+        let Some(commit) = self.blame_commit(line).filter(|c| !c.uncommitted) else {
+            return;
+        };
+        if self.git.blame.messages.contains_key(&commit.oid) {
+            return;
+        }
+        let Some((root, _)) = self.editor.active().and_then(|doc| self.blame_path(doc.id)) else {
+            return;
+        };
+        if self.git.blame.messages.len() >= MESSAGE_CACHE {
+            self.git.blame.messages.clear();
+        }
+        let oid = commit.oid;
+        self.git
+            .blame
+            .messages
+            .insert(oid.clone(), BlameMessage::Loading);
+        let sender = self.git.blame.message_results.0.clone();
+        self.spawn_git(UserEvent::GitBlame, move |tool| {
+            let cancel = Cancel::default();
+            let message = match tool {
+                Ok(git) => git.commit_message(&root, &oid, &cancel).ok(),
+                Err(_) => None,
+            };
+            let _ = sender.send(BlameMessageLoaded { oid, message });
+        });
+    }
+
+    /// 返回鼠标悬停在行尾当前行追溯第 `line` 行时的提示：锚点矩形和完整提交详情。
+    ///
+    /// 包含完整提交说明、作者、绝对和相对时间以及完整提交号。尚未提交的行返回 `None`。
+    pub(crate) fn inline_blame_tip(&self, line: usize) -> Option<(Rect, String)> {
+        let (rect, hit_line) = self.hits.inline_blame?;
+        if hit_line != line {
+            return None;
+        }
+        let commit = self.blame_commit(line).filter(|c| !c.uncommitted)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        Some((rect, self.inline_blame_tip_text(&commit, now)))
+    }
+
+    /// 构造行尾当前行追溯悬停提示的正文：完整提交说明、作者与时间（绝对和相对）以及完整提交号。
+    pub(crate) fn inline_blame_tip_text(&self, commit: &BlameCommit, now: i64) -> String {
+        let message = match self.git.blame.messages.get(&commit.oid) {
+            Some(BlameMessage::Ready(text)) if !text.trim().is_empty() => {
+                text.trim().replace("\r\n", "\n")
+            }
+            _ => commit.summary.clone(),
+        };
+        let abs = local_text(commit.time, commit.offset);
+        let rel = blame_time(commit, now);
+        format!(
+            "{message}\n{} · {abs} ({rel})\n{}",
+            commit.author, commit.oid
+        )
     }
 
     /// 在日志标签中选中逐行追溯里的提交 `commit`；尚未提交的行说明原因。

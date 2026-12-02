@@ -95,23 +95,26 @@ impl App {
         self.hits
             .markdown_links
             .iter()
-            .position(|(rect, _)| rect.contains(x, y))
+            .position(|(rect, ..)| rect.contains(x, y))
     }
 
     /// 第 `index` 个链接是否为预览自身的控件（代码块的复制按钮、图的全屏按钮、折叠块的标题、
     /// 勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
         use crate::app::preview::markdown::laid::{COPY, DETAILS, EXPAND, FOLD, TABLE, TASK};
-        self.hits.markdown_links.get(index).is_some_and(|(_, url)| {
-            [COPY, DETAILS, EXPAND, FOLD, TABLE, TASK]
-                .iter()
-                .any(|prefix| url.starts_with(prefix))
-        })
+        self.hits
+            .markdown_links
+            .get(index)
+            .is_some_and(|(_, url, _)| {
+                [COPY, DETAILS, EXPAND, FOLD, TABLE, TASK]
+                    .iter()
+                    .any(|prefix| url.starts_with(prefix))
+            })
     }
 
     /// 处理预览中链接的点击：网址交给浏览器，`#标题` 滚动到该标题，本地文件在编辑器中打开。
     pub(crate) fn open_markdown_link(&mut self, index: usize) {
-        let Some((_, url)) = self.hits.markdown_links.get(index).cloned() else {
+        let Some((_, url, _)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };
         if url == crate::app::preview::markdown::laid::EXPAND {
@@ -132,7 +135,7 @@ impl App {
         }
         if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::TASK) {
             if let Ok(at) = at.parse() {
-                self.toggle_markdown_task(at);
+                self.toggle_markdown_task(at, true);
             }
             return;
         }
@@ -242,8 +245,9 @@ impl App {
     /// 切换原文 `at` 处（字节偏移）的任务列表勾选框：`[ ]` 与 `[x]` 互换。
     ///
     /// 修改可以撤销；光标和选区不变，可编辑的预览也不因此进入编辑状态。
+    /// `keep_scroll` 为真时保留预览的滚动位置。
     /// 该处不是勾选框（解析结果落后于文字）时不修改。
-    pub(super) fn toggle_markdown_task(&mut self, at: usize) {
+    pub(super) fn toggle_markdown_task(&mut self, at: usize, keep_scroll: bool) {
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -275,6 +279,8 @@ impl App {
         }
         if !editing {
             self.preview.markdown.editing = None;
+        }
+        if keep_scroll || !editing {
             self.preview.markdown.followed = self
                 .live_caret_source()
                 .zip(self.editor.active())

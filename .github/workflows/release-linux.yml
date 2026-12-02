@@ -18,6 +18,11 @@ jobs:
   build:
     # Each architecture is built and packaged on a runner of its own kind, never cross-compiled.
     runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    # The signing keys are secrets of the release environment: a job gets them only on a v* tag
+    # and after a maintainer approves the run. No deployment is recorded.
+    environment:
+      name: release
+      deployment: false
     timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: 0

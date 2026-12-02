@@ -15,6 +15,9 @@ mod fold;
 mod open;
 mod pointer;
 mod split;
+mod sticky;
+mod transfer;
+pub(super) use transfer::Transfers;
 
 use crate::app::scroll::set_scroll_line;
 use std::path::Path;
@@ -142,6 +145,11 @@ pub(crate) struct RediffState {
     running: std::collections::HashSet<DocumentId>,
     /// 后台比较结果的通道：发送端交给工作线程，接收端由界面线程轮询。
     results: (Sender<Rediffed>, Receiver<Rediffed>),
+    /// 两个文件的比较在后台重新比较的结果，见 [`App::sync_file_pair`]。
+    pairs: (
+        Sender<transfer::PairRediffed>,
+        Receiver<transfer::PairRediffed>,
+    ),
 }
 
 impl Default for RediffState {
@@ -149,6 +157,7 @@ impl Default for RediffState {
         RediffState {
             running: Default::default(),
             results: channel(),
+            pairs: channel(),
         }
     }
 }
@@ -213,6 +222,8 @@ pub enum DiffTarget {
     Sticky(usize, usize),
     /// 用左侧替换右侧的一段改动（参数为改动序号），即把该处恢复为 `HEAD` 中的内容。
     Revert(usize),
+    /// 复制一段改动：（段号，目标侧）。
+    CopyHunk(usize, usize),
     /// 切换提交时是否包含一段改动（参数为改动序号）。
     Include(usize),
     /// 切换提交时是否包含一行：（侧，行号，从 0 起）。
@@ -401,105 +412,12 @@ impl App {
             }
             DiffTarget::CodeFold(side, line) => self.toggle_diff_code_fold(side, line),
             DiffTarget::Sticky(side, line) => self.click_diff_sticky(side, line),
+            DiffTarget::CopyHunk(hunk, side) => self.copy_file_hunk(hunk, side),
             DiffTarget::Revert(hunk) => self.revert_diff_hunk(hunk),
             DiffTarget::Include(hunk) => self.toggle_diff_hunk(hunk),
             DiffTarget::IncludeLine(side, line) => self.toggle_diff_line(side, line),
         }
         self.request_redraw();
-    }
-
-    /// 处理固定行上的点击：光标放到该行上点击处的列，并滚动使该行位于固定行之下（行为同
-    /// 编辑区的固定行）。
-    ///
-    /// 右侧是工作区文件时光标放在右侧文档中，否则在该侧选中这一位置（只读）。
-    fn click_diff_sticky(&mut self, side: usize, line: usize) {
-        let max = self.max_scroll_line();
-        let x = self.pointer.mouse.0;
-        let Some(index) = self.editor.active else {
-            return;
-        };
-        let depth = self.diff_sticky_depth(index, side, line);
-        let Some(view) = self.editor.documents[index].diff.as_deref() else {
-            return;
-        };
-        let row = view.row_of(side, line);
-        let cell = self.diff_cell_at(view, side, row, x);
-        let source = view
-            .new
-            .path
-            .clone()
-            .filter(|_| side == RIGHT)
-            .and_then(|path| self.diff_source(&path, true));
-        if let Some(source) = source {
-            let tab_width = self.editor.active_tab_width();
-            let doc = &mut self.editor.documents[source];
-            let col = doc.cell_to_col(line, cell, tab_width);
-            let pos = doc.text().line_col_to_pos(line, col);
-            doc.collapse_selections();
-            doc.selection = Selection::point(pos);
-            doc.goal_cell = None;
-        }
-        let read = source
-            .is_none()
-            .then(|| self.diff_read_pos(side, line, cell))
-            .flatten();
-        let doc = &mut self.editor.documents[index];
-        let Some(view) = doc.diff.as_deref_mut() else {
-            return;
-        };
-        view.editing = source.is_some();
-        view.read_selection = read.map(|pos| ReadSelection {
-            side,
-            range: (pos, pos),
-        });
-        let share = self.diff.split_share;
-        let parts = diff_parts(self.layout.editor, view, self.metrics.cell, share);
-        let visible = f64::from(parts.body.h / self.fonts.line_height);
-        let row = row as f64;
-        let top = if view.is_unified() {
-            view.pos_of(side, row) - depth
-        } else {
-            view.pos_of_top(side, (row - depth).max(0.0), visible)
-        };
-        let before = doc.scroll_line;
-        set_scroll_line(doc, top.clamp(0.0, max.max(0.0)));
-        self.focus = Focus::Editor;
-        self.glide_scroll(before);
-        self.reset_blink();
-    }
-
-    /// 返回第 `side` 侧第 `line` 行显示在固定行下方时，顶部固定区域的高度（显示行）。
-    ///
-    /// 光标或查找到的匹配移到该行时，滚动需要再让出这些行；折叠了未改动内容或关闭了粘滞
-    /// 滚动时为 0。高度按目标行计算，不依赖当前画面。并排时固定区域横贯两侧，高度取较深的
-    /// 一侧：另一侧取与该行显示在同一高度的行。
-    fn diff_sticky_depth(&mut self, index: usize, side: usize, line: usize) -> f64 {
-        if self.config.sticky_scroll == Some(false) {
-            return 0.0;
-        }
-        let tab_width = self.editor.tab_width;
-        let lh = self.fonts.line_height;
-        let editor = self.layout.editor;
-        let cell = self.metrics.cell;
-        let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
-            return 0.0;
-        };
-        if view.collapses() {
-            return 0.0;
-        }
-        let body = diff_parts(editor, view, cell, self.diff.split_share).body.h / lh;
-        let max = sticky_limit(body as usize);
-        let own = view.side_mut(side).scope_depth(line, tab_width).min(max);
-        if view.is_unified() {
-            return own as f64;
-        }
-        let other = if side == LEFT { RIGHT } else { LEFT };
-        let visible = f64::from(body);
-        let row = view.row_of(side, line) as f64 - own as f64;
-        let top = view.side_scroll(other, view.pos_of_top(side, row.max(0.0), visible), visible);
-        let beside = view.line_at(other, (top + own as f64).floor() as usize);
-        let deeper = beside.map_or(0, |l| view.side_mut(other).scope_depth(l, tab_width));
-        own.max(deeper.min(max)) as f64
     }
 
     /// 返回差异标签在提交视图中对应的条目；不在提交视图中（没有改动、模块关闭）时为 `None`。
@@ -649,40 +567,11 @@ impl App {
         (found.is_some() || doc.text_editable()).then_some(index)
     }
 
-    /// 文档 `index` 在后台读好：右侧跟随它的差异标签重新比较，等它读好的替换随之执行。
-    pub(in crate::app) fn diff_source_loaded(&mut self, index: usize) {
-        let Some(path) = self
-            .editor
-            .documents
-            .get(index)
-            .and_then(|d| d.path.clone())
-        else {
-            return;
-        };
-        let tabs: Vec<DocumentId> = (self.editor.documents.iter())
-            .filter(|d| d.diff.as_deref().and_then(|v| v.new.path.as_deref()) == Some(&path))
-            .map(|d| d.id)
-            .collect();
-        for id in tabs {
-            if let Some(tab) = self.editor.index_of(id) {
-                self.sync_diff_source(tab);
-            }
-        }
-        match self.diff.revert_after_load.take() {
-            Some((tab, waiting, hunk)) if waiting == path => {
-                if self.editor.active().map(|d| d.id) == Some(tab) {
-                    self.revert_diff_hunk(hunk);
-                }
-            }
-            other => self.diff.revert_after_load = other,
-        }
-        self.request_redraw();
-    }
-
     /// 使差异标签 `index` 的右侧与编辑器中的文档同步。
     ///
     /// 文档发生变化（在差异中编辑、在文件的标签中编辑、撤销）时重新比较。
     pub(crate) fn sync_diff_source(&mut self, index: usize) {
+        self.sync_file_pair(index, false);
         self.sync_diff(index, false);
     }
 
@@ -751,6 +640,7 @@ impl App {
     ///
     /// 文档在比较期间再次变化时，下一帧重新比较。
     pub(super) fn poll_rediffs(&mut self) {
+        self.poll_pair_rediffs();
         while let Ok(done) = self.diff.rediff.results.1.try_recv() {
             self.diff.rediff.running.remove(&done.id);
             // 「未提交的更改」中一段的差异只在换进标签时才挂在文档上，平时按文件找到那一段。
@@ -1140,17 +1030,17 @@ impl App {
 
     /// 跳转到第 `hunk` 段改动。
     ///
-    /// 滚动到使该段距视口顶部三行的位置，距离较远时平滑滚动；光标移到该段开头，
+    /// 滚动到 [`App::diff_hunk_scroll`] 给出的位置，距离较远时平滑滚动；光标移到该段开头，
     /// 该段显示当前标记和一次短暂的高亮。
     pub(in crate::app) fn go_to_hunk(&mut self, hunk: usize) {
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(index) = self.editor.active else {
             return;
         };
-        let Some(view) = doc.diff.as_deref() else {
+        let before = self.editor.documents[index].scroll_line;
+        let Some(top) = self.diff_hunk_scroll(index, hunk) else {
             return;
         };
-        let before = doc.scroll_line;
-        set_scroll_line(doc, (view.hunk_pos(hunk) - 3.0).max(0.0));
+        set_scroll_line(&mut self.editor.documents[index], top);
         self.clamp_scroll();
         self.glide_scroll(before);
         self.place_diff_caret(hunk);

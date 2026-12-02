@@ -112,7 +112,7 @@ fn a_folder_can_be_added_to_the_window_and_removed() {
         Some(winc_i18n::t!("workspace-add-folder-overlaps"))
     );
     assert_eq!(app.extra_folders().len(), 1);
-    shoot(&mut app, "folders-two");
+    shoot_if_asked(&mut app, "folders-two");
 
     // 有附加的目录时项目菜单里可以给这一组起名：输入框里是现在的名字，留空恢复为目录名。
     assert!(project(&mut app).contains(&MenuCommand::RenameGroup));
@@ -197,7 +197,7 @@ fn a_folder_can_be_added_to_the_window_and_removed() {
         elsewhere.on_mouse_move(row.x + 30.0, row.y + row.h / 2.0);
     }
     paint(&mut elsewhere);
-    shoot(&mut elsewhere, "folders-recent");
+    shoot_if_asked(&mut elsewhere, "folders-recent");
     elsewhere.overlays.context_menu = None;
 
     // 子菜单里点打开的目录：单独打开它，不带其他目录；这一组仍记在会话里。

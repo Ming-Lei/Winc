@@ -478,6 +478,8 @@ pub enum CommitTarget {
     Log,
     /// 标题行的「刷新」：重新读取状态和分支，读取期间图标旋转。
     Refresh,
+    /// 标题行的「全部折叠」：折叠所有展开的仓库、分组和目录。
+    CollapseAll,
     /// 标题行的「⋯」：弹出同步、储藏、远程仓库和显示方式的菜单。
     More,
     /// 与提交按钮并排的「提交并推送…」：确认后提交并推送。
@@ -655,8 +657,8 @@ impl CommitSort {
 pub(crate) struct CommitParts {
     /// 标题行（左边是项目和分支的上下文栏，右端是工具按钮）。
     pub header: Rect,
-    /// 标题行右端的「Git 日志」「刷新」「⋯」三个按钮。
-    pub tools: [(Rect, CommitTarget); 3],
+    /// 标题行右端的「Git 日志」「刷新」「全部折叠」「⋯」四个按钮。
+    pub tools: [(Rect, CommitTarget); 4],
     /// 合并、变基等操作暂停时改动列表上方的说明条及其右端的「中止」按钮。
     ///
     /// 没有进行中的操作时为 `None`。

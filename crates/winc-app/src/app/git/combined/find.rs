@@ -108,7 +108,7 @@ impl App {
         } else {
             map.aligned_pos(side, row)
         };
-        let pos = self.combined_starts()[i] + self.combined_header_rows() + local;
+        let pos = self.combined_starts()[i] + self.combined_header_rows(i) + local;
         let scroll = self.combined_scroll();
         let visible = f64::from(self.combined_parts().body.h / self.fonts.line_height);
         if pos < scroll || pos + 1.0 > scroll + visible {

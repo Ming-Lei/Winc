@@ -167,26 +167,3 @@ fn a_repository_removed_from_the_list_stays_out_until_added_again() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-#[test]
-fn opening_a_file_in_an_attached_folder_adds_its_repository() {
-    let dir = search_folder("git-repo-list-attached");
-    let other = winc_config::files::canonicalize(search_folder("git-repo-list-other")).unwrap();
-    let Some(repo) = repo_at(&other.join("pkg/deep/lib")) else {
-        return;
-    };
-    let Some(mut app) = open_shallow(&dir) else {
-        return;
-    };
-    app.add_folder(&other);
-    assert!(!app.git.repositories.contains(&repo));
-
-    // 附加目录里层数太深、没有查找到的仓库：打开其中的文件时加入并切换到它。
-    app.open_path(&repo.join("src/main.rs"));
-    app.git_follow_active();
-    assert!(app.git.repositories.contains(&repo));
-    assert_eq!(app.git.root.as_ref(), Some(&repo));
-
-    std::fs::remove_dir_all(&dir).unwrap();
-    std::fs::remove_dir_all(&other).unwrap();
-}

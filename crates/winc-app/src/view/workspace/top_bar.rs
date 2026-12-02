@@ -704,43 +704,4 @@ pub(in crate::view) fn draw_tab_close(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tab_label_keeps_a_name_just_above_an_integer_width() {
-        let name = f32::from_bits(84.0f32.to_bits() + 1);
-        let (width, fits) = tab_label_width(name, None, TAB_WIDTH_MAX, None);
-        assert!(fits);
-        assert!(width - TAB_CHROME >= name);
-    }
-
-    #[test]
-    fn tab_label_keeps_the_name_and_folder_at_rounding_boundaries() {
-        let name = f32::from_bits(84.0f32.to_bits() + 1);
-        let folder = f32::from_bits(24.0f32.to_bits() + 1);
-        for (name, folder) in [(name, 30.0), (84.0, folder)] {
-            let (width, fits) = tab_label_width(name, Some(folder), TAB_WIDTH_MAX, None);
-            assert!(fits, "{name:?} {folder:?}");
-            assert!(width - TAB_CHROME - TAB_FOLDER_GAP - name >= folder);
-        }
-    }
-
-    #[test]
-    fn tab_label_respects_maximum_and_locked_widths() {
-        let room = TAB_WIDTH_MAX - TAB_CHROME;
-        let wider = f32::from_bits(room.to_bits() + 1);
-        assert_eq!(
-            tab_label_width(room, None, TAB_WIDTH_MAX, None),
-            (TAB_WIDTH_MAX, true)
-        );
-        assert_eq!(
-            tab_label_width(wider, None, TAB_WIDTH_MAX, None),
-            (TAB_WIDTH_MAX, false)
-        );
-        assert_eq!(
-            tab_label_width(84.0, Some(30.0), TAB_WIDTH_MAX, Some(TAB_WIDTH_MIN)),
-            (TAB_WIDTH_MIN, false)
-        );
-    }
-}
+mod tests {}

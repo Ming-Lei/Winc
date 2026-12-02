@@ -389,6 +389,7 @@ impl App {
         FormPlan {
             enabled: problem.is_none() && form.changed(editing),
             problem: problem.map(str::to_owned),
+            problem_in: None,
             confirm: if form.reword {
                 t!("git-reword-button")
             } else {

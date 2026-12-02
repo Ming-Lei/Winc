@@ -82,7 +82,7 @@ pub(crate) fn wrap_area_field(
     // 当前行中最近一个可折行的边界在 `all` 中的下标，以及上一个字素的最后一个字符。
     let mut opportunity: Option<usize> = None;
     let mut previous: Option<char> = None;
-    let widths = grapheme_widths(frame, app.fonts.ui, &display);
+    let widths = grapheme_widths(frame, Font::ui(app.fonts.ui), &display);
     for ((start, grapheme), &w) in display.grapheme_indices(true).zip(&widths) {
         let end = start + grapheme.len();
         if grapheme == "\n" {
@@ -332,6 +332,10 @@ pub(super) fn draw_bar_field(
     focused: bool,
 ) -> Option<Rect> {
     let p = &*app.palette;
+    let font = Font::ui(app.fonts.ui);
+    let put = |frame: &mut Frame<'_>, x: f32, text: &str, color: Color| {
+        ui_text(frame, app, x, area, text, color, area)
+    };
     let preedit = if focused {
         app.ime.field_preedit.as_str()
     } else {
@@ -344,7 +348,7 @@ pub(super) fn draw_bar_field(
     // 记录每个字素簇（grapheme）边界相对文本起点的 x 偏移（逻辑像素）。文字和字号都没变时沿用
     // 上一帧量好的结果（`FieldView::measured`）：输入框每帧都画，文字很长时测量是主要开销。
     let mut stops = std::mem::take(&mut field.view.stops);
-    let size = app.fonts.ui;
+    let size = font.size;
     let fresh = field
         .view
         .measured
@@ -356,7 +360,7 @@ pub(super) fn draw_bar_field(
         stops.push((0, 0.0));
         let widths = match masked {
             true => Vec::new(),
-            false => grapheme_widths(frame, size, field.text()),
+            false => grapheme_widths(frame, font, field.text()),
         };
         for (k, (start, grapheme)) in field.text().grapheme_indices(true).enumerate() {
             width += widths.get(k).copied().unwrap_or(MASK_W);
@@ -371,7 +375,7 @@ pub(super) fn draw_bar_field(
     let preedit_w = if masked {
         count(preedit) as f32 * MASK_W
     } else {
-        frame.measure(Font::ui(app.fonts.ui), preedit)
+        frame.measure(font, preedit)
     };
     let room = area.w - 4.0;
     let mut scroll = field.view.scroll;
@@ -434,7 +438,7 @@ pub(super) fn draw_bar_field(
     let mut x = if masked {
         draw_mask(frame, origin, area, count(before), color)
     } else {
-        ui_text(frame, app, origin, area, before, color, area)
+        put(frame, origin, before, color)
     };
 
     // 光标：组字时位于输入法在组字文字中的光标处，输入法要求隐藏时不显示。
@@ -444,7 +448,7 @@ pub(super) fn draw_bar_field(
         x = if masked {
             draw_mask(frame, x, area, count(preedit), p.text)
         } else {
-            ui_text(frame, app, x, area, preedit, p.text, area)
+            put(frame, x, preedit, p.text)
         };
         let underline = Rect::new(start, area.y + area.h / 2.0 + 8.0, x - start, 1.0);
         frame.rect_clipped(underline, 0.0, p.accent, area);
@@ -452,7 +456,7 @@ pub(super) fn draw_bar_field(
             let head = &preedit[..at];
             match masked {
                 true => start + count(head) as f32 * MASK_W,
-                false => start + frame.measure(Font::ui(app.fonts.ui), head),
+                false => start + frame.measure(font, head),
             }
         });
     }
@@ -460,7 +464,7 @@ pub(super) fn draw_bar_field(
     if masked {
         draw_mask(frame, x, area, count(after), color);
     } else {
-        ui_text(frame, app, x, area, after, color, area);
+        put(frame, x, after, color);
     }
 
     // 有选区时不显示光标，选区本身已指示位置。
@@ -471,18 +475,18 @@ pub(super) fn draw_bar_field(
     focused.then(|| caret_rect(caret.unwrap_or(x)))
 }
 
-/// 返回 `text` 中每个字素按界面字体、字号 `size` 绘制时所占的宽度（逻辑像素），换行符为 0。
+/// 返回 `text` 中每个字素按字体 `font` 绘制时所占的宽度（逻辑像素），换行符为 0。
 ///
 /// 界面文字整行排版，有字距调整和连字：单独量每个字素再相加，会与绘制出的位置错开。每段（两个
 /// 换行符之间）各按一行排版。
-fn grapheme_widths(frame: &mut Frame<'_>, size: f32, text: &str) -> Vec<f32> {
+fn grapheme_widths(frame: &mut Frame<'_>, font: Font, text: &str) -> Vec<f32> {
     let mut widths = Vec::new();
     for (k, paragraph) in text.split('\n').enumerate() {
         if k > 0 {
             widths.push(0.0);
         }
         let chars: Vec<char> = paragraph.chars().collect();
-        let advances = frame.advances(Font::ui(size), &chars);
+        let advances = frame.advances(font, &chars);
         let mut at = 0;
         for grapheme in paragraph.graphemes(true) {
             let n = grapheme.chars().count();

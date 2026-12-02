@@ -50,7 +50,7 @@ clippy.
 
 ```bash
 cargo run --release                 # build and run
-cargo xtask test                    # test the crates changed since HEAD
+cargo xtask test                    # test the crates changed since HEAD on macOS and Linux
 ```
 
 ## Before Opening a Pull Request
@@ -62,8 +62,14 @@ must pass without warnings:
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo xtask test --all
+cargo xtask test --all              # macOS and Linux
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+```
+
+On Windows, run the workspace tests with the command used by CI.
+
+```powershell
+cargo test --workspace --locked --no-fail-fast
 ```
 
 If your change can affect startup time, memory use, or scrolling, also run `cargo xtask bench` and
@@ -74,7 +80,9 @@ include the results in the pull request.
 - Keep each pull request focused on one change. Do not mix in unrelated refactoring or formatting.
 - Run `cargo fmt` before committing. `rustfmt.toml` holds the settings, and CI rejects code that
   is not formatted.
-- Add tests for fixed bugs and new behavior. Visual changes use the snapshot tests in `winc-app`.
+- Add tests for fixed bugs and new behavior. Tests check behavior, not appearance: show visual
+  changes with before and after screenshots in the pull request rather than tests for colors,
+  animations, or layout details.
 - Follow the structure of the surrounding code: put logic in the crate that owns it (see the crate
   table in the [README](../README.md)), and keep platform-specific code behind the existing platform
   modules.

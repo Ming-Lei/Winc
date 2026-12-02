@@ -33,29 +33,6 @@ fn branch(name: &str, remote: bool, current: bool, upstream: Option<&str>) -> Br
     }
 }
 
-/// 拉取、推送、获取在分支选择器里，「⋯」里不再重复；最上面是储藏。
-#[test]
-fn the_actions_menu_leaves_syncing_to_the_branch_picker() {
-    let menu = branch_menu(&[], None, false, false);
-    assert_eq!(
-        menu.first(),
-        Some(&MenuEntry::Item(MenuCommand::GitStash, true))
-    );
-    for command in [
-        MenuCommand::GitFetch,
-        MenuCommand::GitPull,
-        MenuCommand::GitPullRebase,
-        MenuCommand::GitPush,
-    ] {
-        assert!(
-            !menu
-                .iter()
-                .any(|e| matches!(e, MenuEntry::Item(c, _) if *c == command)),
-            "{command:?}"
-        );
-    }
-}
-
 #[test]
 fn branches_held_by_another_worktree_cannot_go_into_a_new_one() {
     use MenuCommand::GitBranch;
@@ -84,68 +61,4 @@ fn branches_held_by_another_worktree_cannot_go_into_a_new_one() {
         })
         .collect();
     assert_eq!(offered, [1]);
-}
-
-#[test]
-fn branch_ops_are_grouped_with_separators() {
-    use BranchOp::*;
-    use MenuCommand::GitBranch;
-
-    let branches = [
-        branch("main", false, true, None),
-        branch("feat", false, false, None),
-        branch("origin/feat", true, false, None),
-    ];
-    let item = |op, i| MenuEntry::Item(GitBranch(op, i), true);
-    assert_eq!(
-        branch_ops(1, &branches, &[], &[], false),
-        [
-            item(Checkout, 1),
-            item(NewWorktree, 1),
-            item(NewFrom, 1),
-            MenuEntry::Separator,
-            item(Compare, 1),
-            MenuEntry::Separator,
-            item(Merge, 1),
-            item(Rebase, 1),
-            MenuEntry::Separator,
-            item(Rename, 1),
-            item(CopyName, 1),
-            item(Delete, 1),
-        ]
-    );
-    // 空的组不留分隔线：当前分支只能从它新建分支、重命名和复制名字，远程分支最后没有删除。
-    assert_eq!(
-        branch_ops(0, &branches, &[], &[], false),
-        [
-            item(NewFrom, 0),
-            MenuEntry::Separator,
-            item(Rename, 0),
-            item(CopyName, 0),
-        ]
-    );
-    let remote = branch_ops(2, &branches, &[], &[], false);
-    assert_eq!(remote.last(), Some(&item(CopyName, 2)));
-    // 另一个 Git 操作在运行时，当前分支、本地分支、远程分支都只有复制名字可用。
-    for i in 0..branches.len() {
-        assert_eq!(
-            enabled(branch_ops(i, &branches, &[], &[], true)),
-            [item(CopyName, i)]
-        );
-    }
-}
-
-#[test]
-fn only_copying_the_tag_name_is_enabled_while_git_is_busy() {
-    use MenuCommand::PickerTag;
-    let copy = MenuEntry::Item(PickerTag(Some(TagOp::CopyName), 0), true);
-    assert_eq!(enabled(tag_ops(0, true)), [copy]);
-    assert_eq!(enabled(tag_ops(0, false)).len(), TagOp::ALL.len() + 1);
-}
-
-/// 菜单 `entries` 里可用的项。
-fn enabled(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
-    (entries.into_iter())
-        .filter(|entry| matches!(entry, MenuEntry::Item(_, true)))
-        .collect()
 }

@@ -63,7 +63,7 @@ impl App {
             return Vec::new();
         };
         let card = self.terminal_whole_card();
-        let column = self.terminal_right();
+        let column = self.terminal_group_right();
         let cards = pane_cards(card, &tab.pane_shares(), column);
         let header = header_height(card);
         (cards.windows(2))
@@ -80,7 +80,7 @@ impl App {
         if !self.terminal_shown_at(x, y) {
             return None;
         }
-        let column = self.terminal_right();
+        let column = self.terminal_group_right();
         self.terminal_pane_dividers().iter().position(|line| {
             let grip = match column {
                 false => Rect::new(line.x - GRIP, line.y, line.w + 2.0 * GRIP, line.h),
@@ -108,7 +108,7 @@ impl App {
         if index + 1 >= shares.len() {
             return;
         }
-        let (card, column) = (self.terminal_whole_card(), self.terminal_right());
+        let (card, column) = (self.terminal_whole_card(), self.terminal_group_right());
         let cards = pane_cards(card, &shares, column);
         let (start, end, at) = match column {
             false => (cards[index].x, cards[index + 1].right(), x),
@@ -165,7 +165,7 @@ impl App {
         }
         let tab = self.terminal.tab().filter(|t| t.pane_count() > 1)?;
         let card = self.terminal_whole_card();
-        let cards = pane_cards(card, &tab.pane_shares(), self.terminal_right());
+        let cards = pane_cards(card, &tab.pane_shares(), self.terminal_group_right());
         let inside = |c: &Rect| {
             let header = header_height(*c);
             let body = Rect::new(c.x, c.y + header, c.w, c.h - header);

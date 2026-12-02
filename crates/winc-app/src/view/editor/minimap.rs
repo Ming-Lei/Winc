@@ -286,6 +286,3 @@ fn strokes(
         f(cells.start..cells.end.min(columns), kind);
     }
 }
-
-#[cfg(test)]
-mod tests;

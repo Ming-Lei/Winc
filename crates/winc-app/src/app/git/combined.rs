@@ -35,8 +35,7 @@ use find::FindText;
 /// 同时在后台比较的段数（取自调参）：看得见的段很快出来，又不让许多文件同时读进内存。
 const RUNNING: usize = 2;
 
-/// 段头那一行的高度（逻辑像素），与提交视图的文件行相近。段头上面还有与上一段之间的间隔，
-/// 高一行（见 [`App::combined_gap`]）。
+/// 段头那一行的高度（逻辑像素），与提交视图的文件行相近。上方的间隔见 [`App::combined_gap`]。
 pub(crate) const SECTION_ROW: f32 = 32.0;
 
 /// 跳到一处更改后，它的第一行离视口顶边几行：与差异标签打开时的位置相同。
@@ -195,14 +194,6 @@ impl SectionFold {
     }
 }
 
-impl App {
-    /// 测试中直接改「未提交的更改」的状态（例如换掉过渡的时钟）；Git 的测试只在 Unix 上编译。
-    #[cfg(all(test, unix))]
-    pub(crate) fn combined_tab_mut_for_test(&mut self) -> &mut CombinedTab {
-        self.git.combined.as_mut().expect("开着「未提交的更改」")
-    }
-}
-
 impl CombinedTab {
     /// 是否有一段正在折叠、展开：过渡期间逐帧绘制。
     pub(crate) fn folding(&self) -> bool {
@@ -221,6 +212,8 @@ pub(crate) enum CombinedHit {
     OpenDiff(usize),
     /// 工具栏上的「上一处更改」。
     Previous,
+    /// 工具栏上的「折叠所有文件」或「展开所有文件」。
+    FoldFiles,
     /// 工具栏上的「下一处更改」。
     Next,
     /// 工具栏上的「折叠未更改的行」开关，同差异标签。
@@ -299,19 +292,23 @@ impl App {
         CombinedParts { toolbar, body }
     }
 
-    /// 段头上面与上一段之间的间隔（逻辑像素）：一行高，画成一条斜线纹，分开两个文件。
-    pub(crate) fn combined_gap(&self) -> f32 {
-        self.fonts.line_height
+    /// 第 `i` 段的段头上方到上一段的间隔（逻辑像素）：上一段展开时一行高，画成斜线纹；折叠时只留
+    /// 1 逻辑像素的分隔线；过渡中按上一段露出的比例取两者之间。
+    pub(crate) fn combined_gap(&self, i: usize) -> f32 {
+        let open = i
+            .checked_sub(1)
+            .map_or(1.0, |previous| self.combined_section_open(previous));
+        1.0 + (self.fonts.line_height - 1.0) * open
     }
 
     /// 段头的高度（逻辑像素）：上面的间隔和下面的一行。
-    pub(crate) fn combined_header(&self) -> f32 {
-        self.combined_gap() + SECTION_ROW
+    pub(crate) fn combined_header(&self, i: usize) -> f32 {
+        self.combined_gap(i) + SECTION_ROW
     }
 
     /// 段头占几个显示行（可以是小数）。
-    pub(crate) fn combined_header_rows(&self) -> f64 {
-        f64::from(self.combined_header() / self.fonts.line_height)
+    pub(crate) fn combined_header_rows(&self, i: usize) -> f64 {
+        f64::from(self.combined_header(i) / self.fonts.line_height)
     }
 
     /// 各段的起始位置（显示行，含段头上面的间隔），最后一项是总长。第一段没有间隔：它的起始
@@ -319,7 +316,6 @@ impl App {
     ///
     /// 一段正在展开、折叠未更改的内容时，按过渡中还没露出的高度算短，后面的段跟着移动。
     pub(crate) fn combined_starts(&self) -> Vec<f64> {
-        let header = self.combined_header_rows();
         let lh = self.fonts.line_height;
         let moving = self
             .motion
@@ -328,9 +324,10 @@ impl App {
             .and_then(|m| Some((m.section?, m)));
         // 段与段之间才有间隔：第一段的间隔放在滚动范围的顶边之上，看不见。
         let tab_fold = self.combined_tab().and_then(|t| t.fold.as_ref());
-        let mut at = -f64::from(self.combined_gap() / lh);
+        let mut at = -f64::from(self.combined_gap(0) / lh);
         let mut starts = vec![at];
-        for section in self.combined_tab().map_or(&[][..], |t| &t.sections) {
+        let sections = self.combined_tab().map_or(&[][..], |t| &t.sections);
+        for (i, section) in sections.iter().enumerate() {
             let hidden = match (moving, &section.body) {
                 (Some((id, m)), Body::Ready(view)) if id == section.id && view.is_open(m.gap) => {
                     f64::from(m.hidden(lh) / lh)
@@ -341,7 +338,7 @@ impl App {
                 Some(fold) if fold.id == section.id => f64::from(fold.open()),
                 _ => 1.0,
             };
-            at += header + (section.body_rows() - hidden).max(0.0) * open;
+            at += self.combined_header_rows(i) + (section.body_rows() - hidden).max(0.0) * open;
             starts.push(at);
         }
         starts
@@ -349,10 +346,13 @@ impl App {
 
     /// 各段段头那一行的位置（显示行，间隔之下）：跳到某个文件时停在这里，顶边不留间隔。
     pub(crate) fn combined_heads(&self) -> Vec<f64> {
-        let gap = f64::from(self.combined_gap() / self.fonts.line_height);
         let starts = self.combined_starts();
         let count = starts.len().saturating_sub(1);
-        starts[..count].iter().map(|s| s + gap).collect()
+        starts[..count]
+            .iter()
+            .enumerate()
+            .map(|(i, start)| start + f64::from(self.combined_gap(i) / self.fonts.line_height))
+            .collect()
     }
 
     /// 正换进标签的段的编号（见 [`Section::id`]）；没有时为 `None`。
@@ -391,7 +391,7 @@ impl App {
     /// 视口顶边所在那一段（重新排版之前）的段头那一行回到视口顶边。
     fn combined_restore_head(&mut self, anchor: Option<(usize, f64)>) {
         if let Some((i, _)) = anchor {
-            let gap = f64::from(self.combined_gap() / self.fonts.line_height);
+            let gap = f64::from(self.combined_gap(i) / self.fonts.line_height);
             self.combined_restore((i, gap));
         }
     }
@@ -982,7 +982,18 @@ impl App {
         }
     }
 
-    /// 全部折叠（`fold`）或全部展开（按住 ⌥ 点段头）；停在视口顶边所在那一段的段头上。
+    /// 所有段是否都已折叠；有一段正在过渡时按它将变成的样子算。
+    pub(crate) fn combined_files_folded(&self) -> bool {
+        self.combined_tab().is_some_and(|tab| {
+            tab.sections.iter().all(|section| {
+                (tab.fold.as_ref())
+                    .filter(|fold| fold.id == section.id)
+                    .map_or(section.folded, |fold| fold.folding)
+            })
+        })
+    }
+
+    /// 全部折叠（`fold`）或全部展开；停在视口顶边所在那一段的段头上。
     pub(in crate::app) fn fold_all_combined(&mut self, fold: bool) {
         self.finish_combined_fold(true);
         let anchor = self.combined_anchor();
@@ -1091,7 +1102,7 @@ impl App {
         let Some((i, offset)) = self.combined_anchor() else {
             return;
         };
-        let header = self.combined_header_rows();
+        let header = self.combined_header_rows(i);
         let Some(mut tab) = self.git.combined.take() else {
             return;
         };
@@ -1124,11 +1135,10 @@ impl App {
             return Vec::new();
         };
         let starts = self.combined_starts();
-        let header = self.combined_header_rows();
         let mut out = Vec::new();
         for (i, section) in tab.sections.iter().enumerate() {
             if let (false, Body::Ready(view)) = (section.folded, &section.body) {
-                let base = starts[i] + header;
+                let base = starts[i] + self.combined_header_rows(i);
                 out.extend((0..view.hunks.len()).map(|h| (base + view.hunk_pos(h), i, h)));
             }
         }
@@ -1238,7 +1248,7 @@ impl App {
         };
         let body = self.combined_parts().body;
         let lh = self.fonts.line_height;
-        let start = starts[i] + self.combined_header_rows();
+        let start = starts[i] + self.combined_header_rows(i);
         // 这一段的高度按各段的位置算：展开、折叠的过渡中比差异的总行数短。
         let end = starts[i + 1];
         let scroll = self.combined_scroll();
@@ -1464,6 +1474,7 @@ impl App {
             CombinedHit::OpenDiff(i) => self.open_combined_diff(i),
             CombinedHit::Previous => self.step_combined_change(false),
             CombinedHit::Next => self.step_combined_change(true),
+            CombinedHit::FoldFiles => self.fold_all_combined(!self.combined_files_folded()),
             CombinedHit::Collapse => self.settings_toggle(crate::layout::Setting::DiffCollapse),
             CombinedHit::Layout => self.settings_toggle(crate::layout::Setting::DiffInline),
             CombinedHit::View => self.toggle_combined_diff(),

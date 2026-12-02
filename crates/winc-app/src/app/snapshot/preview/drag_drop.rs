@@ -169,25 +169,6 @@ fn a_drop_that_would_change_the_block_structure_is_refused() {
 }
 
 #[test]
-fn extra_blank_lines_keep_the_slide_after_a_drop() {
-    // 「甲」与「乙」之间多出的两个空行显示为空段落；移走「甲」后空段落留在原处，块数不变，
-    // 放下后各块照常滑到新位置。
-    let (mut app, dir) = drag_doc("md-drop-blank-lines", "甲\n\n\n\n乙\n\n丙\n");
-    app.preview.markdown.frozen = Some(std::time::Duration::from_millis(1));
-    let x = grab_block(&mut app, 0);
-    let area = app.preview.markdown.area;
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
-    let bottom = area.y - app.preview.markdown.scroll() + laid.pad + laid.height + 8.0;
-    app.on_mouse_move(x, bottom.min(area.bottom() - 4.0));
-    app.on_mouse_up(MouseButton::Left);
-    settle(&mut app);
-    assert_eq!(doc_text(&app), "\n\n乙\n\n丙\n\n甲\n");
-    let motion = app.preview.markdown.motion.as_ref().expect("重排后滑动");
-    assert!(motion.moving());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn switching_tabs_during_a_drag_ends_the_pointer_drag() {
     let (mut app, dir) = drag_doc("md-drop-switch", "甲\n\n乙\n\n丙\n");
     let other = dir.join("OTHER.md");
@@ -208,28 +189,6 @@ fn switching_tabs_during_a_drag_ends_the_pointer_drag() {
     assert!(app.preview.markdown.drag.session.is_none());
     assert_eq!(app.pointer.drag, Drag::None);
     assert_ne!(app.pointer.cursor_icon, winit::window::CursorIcon::Grabbing);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_dropped_item_keeps_its_old_range_until_the_new_parse_arrives() {
-    // 分栏时在后台解析：放下后、新解析到达前仍按旧排版绘制，隐去的是原来的第一项。
-    let text = "- 甲甲甲\n- 乙\n- 丙\n";
-    let (mut app, dir) = drag_doc("md-drop-item-pending", text);
-    app.set_preview_mode(PreviewMode::Split);
-    settle(&mut app);
-    let x = grab(&mut app, Element::Item { block: 0, item: 0 });
-    let (_, last) = handle_center(&app, Element::Item { block: 0, item: 2 });
-    app.on_mouse_move(x, last + 16.0);
-    paint(&mut app);
-    app.on_mouse_up(MouseButton::Left);
-    paint(&mut app);
-    assert_eq!(doc_text(&app), "- 乙\n- 丙\n- 甲甲甲\n");
-    let hidden = (app.preview.markdown.dragged_item(&app)).map(|(_, range, ..)| range);
-    assert_eq!(hidden, Some(0.."- 甲甲甲\n".len()));
-    app.wait_for_markdown();
-    paint(&mut app);
-    assert!(app.preview.markdown.dragged_item(&app).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

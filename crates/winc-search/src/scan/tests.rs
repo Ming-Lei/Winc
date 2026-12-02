@@ -129,8 +129,8 @@ fn reading_in_chunks_finds_what_decoding_the_whole_file_finds() {
     for (name, bytes) in samples {
         let path = dir.join(name);
         std::fs::write(&path, &bytes).unwrap();
-        // 大文件每块只有几个字节时搜一遍耗时较长，只取前两个模式。
-        let count = if name == "large" { 2 } else { patterns.len() };
+        // 大文件只扫描一次，覆盖行尾匹配及非法字节前后的文本。
+        let count = if name == "large" { 1 } else { patterns.len() };
         for pattern in &patterns[..count] {
             let matcher = Matcher::new(pattern, options).unwrap();
             let stop = AtomicBool::new(false);

@@ -180,6 +180,12 @@ impl App {
         }
     }
 
+    /// 当前日志未指定具体分支时的筛选范围（全部分支、仅本地分支或仅远程分支）。
+    pub(crate) fn log_branch_scope(&self) -> Option<BranchScope> {
+        let query = &self.log_doc()?.log.as_deref()?.query;
+        query.branches.is_empty().then_some(query.branch_scope)
+    }
+
     /// 打开文件 `path` 的历史：一个只看改过这个文件的提交的日志标签（跟着改名往前找）；已经
     /// 开着就切过去。
     pub(in crate::app) fn git_file_history(&mut self, path: &Path) {
@@ -291,6 +297,7 @@ impl App {
         if view.query != before {
             // 选着的提交留着：新的结果里还有它就继续选它，详情一栏不在每次输入时先清空。
             view.reset();
+            self.cancel_log_seek();
             if let Some(doc) = self.log_doc_mut() {
                 set_scroll_line(doc, 0.0);
             }

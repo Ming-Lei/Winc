@@ -61,6 +61,42 @@ pub(crate) struct InputBars {
     pub prompt_kind: PromptKind,
 }
 
+/// 编辑区顶部输入条的当前用途。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptKind {
+    /// 跳转到行（`⌃G`）。
+    GoTo,
+    /// 十六进制视图里转到偏移（`⌃G`）。
+    GoToOffset,
+    /// 储藏改动的说明（可为空）。
+    Stash,
+    /// 储藏这些文件的更改时输入说明。
+    StashFiles(Vec<PathBuf>),
+    /// 新 Git 标签的名称；`at` 为标签指向的提交（完整的提交号）。
+    NewTag { at: String },
+    /// 分支的新名称；`old` 为当前名称。
+    RenameBranch { old: String },
+    /// Vim 模式下查找的模式；`forward` 为真时向后文查找。
+    VimSearch { forward: bool },
+    /// Vim 模式的命令行。
+    VimCommand,
+}
+
+impl PromptKind {
+    /// 是否为 Vim 模式的命令行或查找：输入条显示在状态栏所在的一行。
+    pub fn is_vim(&self) -> bool {
+        matches!(self, Self::VimSearch { .. } | Self::VimCommand)
+    }
+
+    /// 是否输入一段文字（储藏说明、标签名、分支名）：输入条更宽。
+    pub fn takes_text(&self) -> bool {
+        matches!(
+            self,
+            Self::Stash | Self::StashFiles(_) | Self::NewTag { .. } | Self::RenameBranch { .. }
+        )
+    }
+}
+
 /// 跳转：位置历史、后台的定义查找和名字旁的提示。
 pub(crate) struct Jumps {
     /// 光标所在名字旁边的提示气泡（例如没有找到定义）；没有时为 `None`。

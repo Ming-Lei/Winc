@@ -317,6 +317,59 @@ fn add_open_urls(class: &AnyClass, imp: OpenUrls) -> bool {
     }
 }
 
+/// 在应用菜单之后加入包含系统字符面板命令的编辑菜单。
+fn add_edit_menu() {
+    let (Some(edit), Some(item), Some(empty)) = (
+        ns_string(winc_i18n::t!("menu-edit")),
+        character_palette_item(),
+        ns_string(""),
+    ) else {
+        return;
+    };
+    // SAFETY: 调用方在主线程调用。菜单栏由应用持有，初始化的菜单和菜单项由 Retained 持有，
+    // 加入菜单层级后由上一级持有。系统字符面板的动作由 NSApplication 实现。
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let Some(app) = app.as_ref() else {
+            return;
+        };
+        let menu: *mut AnyObject = msg_send![app, mainMenu];
+        let Some(menu) = menu.as_ref() else {
+            return;
+        };
+        let submenu: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMenu), alloc];
+        let submenu: Retained<AnyObject> = msg_send![submenu, initWithTitle: &*edit];
+        let heading: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
+        let heading: Retained<AnyObject> =
+            msg_send![heading, initWithTitle: &*edit, action: None::<Sel>, keyEquivalent: &*empty];
+        let () = msg_send![&*item, setTarget: app];
+        let () = msg_send![&*submenu, addItem: &*item];
+        let () = msg_send![&*heading, setSubmenu: &*submenu];
+        let count: isize = msg_send![menu, numberOfItems];
+        let () = msg_send![menu, insertItem: &*heading, atIndex: count.min(1)];
+    }
+}
+
+/// 创建绑定到系统字符面板动作的菜单项。
+fn character_palette_item() -> Option<Retained<AnyObject>> {
+    let title = ns_string(winc_i18n::t!("menu-emoji-symbols"))?;
+    let key = ns_string(" ")?;
+    // SAFETY: 在独立的 NSMenuItem 上调用公开的初始化和修饰键设置方法，字符串在调用期间有效。
+    unsafe {
+        let item: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
+        let item: Option<Retained<AnyObject>> = msg_send![
+            item,
+            initWithTitle: &*title,
+            action: sel!(orderFrontCharacterPalette:),
+            keyEquivalent: &*key
+        ];
+        let item = item?;
+        let mask = super::dialogs::MOD_COMMAND | super::dialogs::MOD_CONTROL;
+        let () = msg_send![&*item, setKeyEquivalentModifierMask: mask];
+        Some(item)
+    }
+}
+
 /// 菜单栏「设置…」被选中时调用的回调；只在主线程上设置和调用。
 type SettingsHandler = Box<dyn Fn() + Send + Sync>;
 
@@ -331,6 +384,7 @@ pub fn add_settings_menu(open: impl Fn() + Send + Sync + 'static) {
     if SETTINGS_HANDLER.set(Box::new(open)).is_err() {
         return;
     }
+    add_edit_menu();
 
     /// 实现 `- (void)wincOpenSettings:(id)sender`：菜单项「设置…」的动作。
     extern "C-unwind" fn open_settings(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {

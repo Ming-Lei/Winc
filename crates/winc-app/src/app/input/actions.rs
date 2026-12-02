@@ -24,6 +24,10 @@ impl App {
         if !self.action_available(action) {
             return false;
         }
+        // 就地重命名期间，编辑名称的命令由 `run` 限制在名称之内，其余命令先确认重命名。
+        if self.lsp_renaming() && !renames_inline(action) {
+            self.commit_lsp_rename();
+        }
         // 「未提交的更改」中编辑的命令（复制、粘贴、撤销等）交给当前段，按差异标签处理。
         if action.group() == crate::keymap::Group::Edit
             && let Some(done) = self.in_combined_current(|app| app.run_action(action))
@@ -44,14 +48,18 @@ impl App {
             }
         };
         let panel = self.key_context() == Context::Panel;
-        // 焦点在终端的输入框里：编辑用的快捷键作用于输入框。
+        // 焦点在终端的输入框里：编辑用的快捷键作用于输入框。输入框沿用终端的键位，复制、粘贴键
+        // 对应终端的复制、粘贴命令，同样作用于输入框。
         if matches!(self.focus, Focus::TerminalFind | Focus::TerminalRename)
-            && matches!(action, Copy | Cut | Paste | SelectAll | Undo | Redo)
+            && matches!(
+                action,
+                Copy | Cut | Paste | TerminalCopy | TerminalPaste | SelectAll | Undo | Redo
+            )
         {
             match action {
-                Copy => self.copy_field(false),
+                Copy | TerminalCopy => self.copy_field(false),
                 Cut => self.copy_field(true),
-                Paste => self.paste(),
+                Paste | TerminalPaste => self.paste(),
                 SelectAll => self.edit_field(|field| {
                     field.select_all();
                     false
@@ -77,7 +85,8 @@ impl App {
         }
 
         // Vim 的普通与可视模式下，撤销、重做、复制、剪切、粘贴由 Vim 层按对应的命令执行。
-        let vim_keys = if self.vim.is_some() && self.focus == Focus::Editor {
+        let vim_keys = if self.vim.is_some() && self.focus == Focus::Editor && !self.lsp_renaming()
+        {
             self.vim_equivalent(action)
         } else {
             None
@@ -173,6 +182,7 @@ impl App {
             PreviousPane => self.cycle_pane(false),
             SplitTerminal => self.split_terminal(),
             MoveTerminalToGroup => self.move_terminal_to_new_group(),
+            MoveTerminalToOtherDock => self.move_terminal_to_other_dock(),
             MoveTerminalToEditor => self.move_terminal_to_editor(),
             MoveTerminalToPanel => self.move_terminal_to_panel(),
             NextTerminalPane => self.cycle_terminal_pane(true),
@@ -226,6 +236,8 @@ impl App {
             Undo | Redo | Cut | Copy | Paste if vim_keys.is_some() => {
                 self.vim_feed(vim_keys.unwrap_or_default());
             }
+            // 两个文件的比较只读：撤销、重做作用于从这里复制过去的改动。
+            Undo | Redo if self.file_pair_active() => self.step_file_copy(action == Redo),
             Undo => editing(self, Command::Undo),
             Redo => editing(self, Command::Redo),
             // 文件树中剪切选中的文件或目录：粘贴到文件树时移过去。
@@ -505,6 +517,9 @@ impl App {
             ToggleStickyScroll => self.settings_toggle(crate::layout::Setting::StickyScroll),
             ToggleVimMode => self.settings_toggle(crate::layout::Setting::VimMode),
             TogglePreview => self.toggle_preview(),
+            ShowPreviewSource => self.choose_preview_mode(winc_editor::PreviewMode::Source),
+            ShowPreviewSplit => self.choose_preview_mode(winc_editor::PreviewMode::Split),
+            ShowPreviewOnly => self.choose_preview_mode(winc_editor::PreviewMode::Preview),
             ToggleReadOnly => self.toggle_read_only(),
             ToggleReadOnlyAll => self.set_read_only_all(!self.editor.all_locked()),
             ToggleWordWrap => self.settings_toggle(crate::layout::Setting::WordWrap),
@@ -518,6 +533,22 @@ impl App {
             }
             ToggleMinimap => self.settings_toggle(crate::layout::Setting::Minimap),
             // 差异标签里在两侧的改动之间跳；普通文件里在行号栏标出的改动之间跳。
+            LspHover => self.show_lsp_hover(),
+            LspComplete => self.show_lsp_completion(),
+            LspCodeActions => self.show_lsp_actions(),
+            LspRename => self.show_lsp_rename(),
+            LspNextProblem | LspPreviousProblem => self.step_lsp_problem(action == LspNextProblem),
+            LspStart | LspStop | LspRestart => {
+                let Some(id) = self.editor.active().map(|doc| doc.id) else {
+                    return false;
+                };
+                let command = match action {
+                    LspStart => crate::app::MenuCommand::LspStart,
+                    LspStop => crate::app::MenuCommand::LspStop,
+                    _ => crate::app::MenuCommand::LspRestart,
+                };
+                self.run_lsp_command(command, id);
+            }
             NextDifference | PreviousDifference => {
                 let forward = action == NextDifference;
                 if self.combined_active() {
@@ -538,6 +569,15 @@ impl App {
                     return false;
                 }
                 self.step_diff_file(action == NextDiffFile);
+            }
+            DiffCopyToLeft | DiffCopyToRight => {
+                use winc_editor::diff_view::{LEFT, RIGHT};
+                let side = if action == DiffCopyToLeft {
+                    LEFT
+                } else {
+                    RIGHT
+                };
+                self.copy_file_hunk_here(side);
             }
             ToggleDiffLayout => {
                 if !self.diff_active() {
@@ -604,6 +644,7 @@ impl App {
                 self.run_branch_command(command);
             }
             GitFileHistory => self.git_current_file_history(),
+            GitCompareWithBranch => self.git_compare_active_with_branch(),
             GitSelectionHistory => self.git_selection_history(),
             GitBlame => self.toggle_blame(),
             GitRevertChange if self.editor.active().is_some_and(|d| d.diff.is_some()) => {
@@ -614,6 +655,7 @@ impl App {
             ShowOutline => self.show_outline(),
             ToggleTerminal => self.toggle_terminal(),
             ToggleTerminalPanel => self.click_terminal_button(),
+            ToggleOtherTerminalPanel => self.toggle_other_terminal_dock(),
             EnableTerminal => self.settings_toggle(crate::layout::Setting::TerminalModule),
             RunConfiguration => self.run_current_config(),
             RunCurrentFile => self.run_active_file(),
@@ -623,7 +665,7 @@ impl App {
             ClearTerminal => self.clear_terminal(),
             TerminalCopy => self.terminal_copy(false),
             TerminalPaste => self.terminal_paste(),
-            NewTerminal => self.new_terminal_tab(),
+            NewTerminal => self.new_default_terminal_tab(),
             NewEditorTerminal => self.new_editor_terminal(None),
             CloseTerminal => self.close_terminal_pane(),
             NextTerminal => self.cycle_terminal_tab(true),
@@ -665,6 +707,9 @@ impl App {
             {
                 return false;
             }
+            Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
+                return false;
+            }
             Action::RunConfiguration if self.editor.root().is_none() => return false,
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopyAsPrompt => {
@@ -676,7 +721,19 @@ impl App {
                         .is_some_and(|ws| ws.current_path().is_some());
             }
             Action::RunCurrentFile if !self.may_run_active_file() => return false,
-            Action::MoveTerminalToEditor
+            Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
+                return self.editor.active().is_some_and(|doc| doc.can_preview());
+            }
+            Action::ToggleOtherTerminalPanel
+                if !self
+                    .terminal
+                    .dock_has_tabs(crate::app::terminal::Dock::Other) =>
+            {
+                return false;
+            }
+            // 两侧面板都在用时，各终端分别移到另一侧，不再整体换位置。
+            Action::ToggleTerminalPosition if self.terminal.other_dock_in_use() => return false,
+            Action::MoveTerminalToEditor | Action::MoveTerminalToOtherDock
                 if self.terminal.editor_at(self.terminal.group_at).is_some()
                     || self.terminal.tab().is_none() =>
             {
@@ -690,6 +747,21 @@ impl App {
             }
             // 编辑提交说明只在日志里可用；其余位置同一个键执行其他命令。
             Action::GitRewordCommit if !self.log_focused() => return false,
+            // 日志中的 F2 只编辑提交说明，不重命名符号。
+            Action::LspRename if self.log_focused() => return false,
+            // 语言服务器作用于编辑区文档的命令在 Git 面板中不可用，同一个键交给面板处理。
+            Action::LspNextProblem
+            | Action::LspPreviousProblem
+            | Action::LspHover
+            | Action::LspComplete
+            | Action::LspCodeActions
+            | Action::LspRename
+                if self.focus == Focus::GitPanel =>
+            {
+                return false;
+            }
+            // 没有支持代码操作的服务器时不可用：IDEA 方案中同一个键 `⌥↩` 选中全部匹配。
+            Action::LspCodeActions if !self.lsp_code_actions_available() => return false,
             // Git 面板中的日志获得焦点时，编辑、查找文字的命令不作用于编辑区的文档；复制和查找
             // 按日志处理（复制提交号、筛选），日志自己的命令照常执行。
             _ if self.focus == Focus::GitPanel
@@ -767,6 +839,7 @@ impl App {
             Some(crate::keymap::Module::Git) => self.git_enabled(),
             Some(crate::keymap::Module::Terminal) => self.terminal_enabled(),
             Some(crate::keymap::Module::Remote) => self.remote_enabled(),
+            Some(crate::keymap::Module::Lsp) => self.lsp_enabled(),
             None => true,
         }
     }
@@ -811,4 +884,28 @@ impl App {
             SidebarView::Commit => self.commit_view_focus(),
         };
     }
+}
+
+/// 命令 `action` 在就地重命名期间是否只编辑名称或在名称内移动光标，不必先确认重命名。
+fn renames_inline(action: Action) -> bool {
+    use Action::*;
+    matches!(
+        action,
+        LspRename
+            | Copy
+            | Cut
+            | Paste
+            | MarkdownPastePlain
+            | Undo
+            | Redo
+            | SelectAll
+            | CursorLeft
+            | CursorRight
+            | CursorHome
+            | CursorEnd
+            | DeleteLeft
+            | DeleteRight
+            | DeleteAllLeft
+            | DeleteAllRight
+    )
 }

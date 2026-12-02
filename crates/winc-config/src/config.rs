@@ -2,6 +2,7 @@
 //!
 //! 每一项设置的键名和读写规则由 `fields` 模块给出。
 
+mod auto_pairs;
 mod fields;
 mod transfer;
 
@@ -13,6 +14,7 @@ use crate::json::{self, Json};
 use fields::*;
 use winc_i18n::{LocaleChoice, t};
 
+pub use auto_pairs::{AutoPair, AutoPairs};
 pub use transfer::{Imported, export_config, import_config};
 
 /// 用户配置。
@@ -26,6 +28,10 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::EDITOR_SIZE_RANGE`]。
     pub editor_size: Option<f32>,
+    /// 编辑区行高与字号之比；未设置时为 20/13，即 13 号字配 20 像素的行高。
+    ///
+    /// 行高为字号乘该值后取整到整像素，随字号一同缩放。可用范围见 [`Config::LINE_HEIGHT_RANGE`]。
+    pub editor_line_height: Option<f32>,
     /// 编辑区等宽文字的字重，默认为 400，与界面字重无关；终端未设置 `terminal.fontWeight` 时
     /// 同样使用该字重。
     ///
@@ -85,10 +91,15 @@ pub struct Config {
     pub new_file_on_startup: Option<bool>,
     /// 新建的未命名文件的语言（语言的标识，如 `markdown`）；未设置时为纯文本。
     pub default_language: Option<String>,
+    /// 内置规则认不出的扩展名所用的语言（`editor.extensionLanguages`）：扩展名（小写，不带点）
+    /// → 语言的标识。内置规则认得的扩展名不受影响。
+    pub extension_languages: BTreeMap<String, String>,
     /// 向空的未命名纯文本文档粘贴时是否按内容识别语言，默认为是。
     pub detect_language_on_paste: Option<bool>,
     /// 是否可以拖动选中的文字来移动或复制（`editor.dragAndDrop`），默认为是。
     pub drag_and_drop: Option<bool>,
+    /// 按字符组控制括号和引号的自动配对。
+    pub auto_pairs: AutoPairs,
     /// 把目录拖进已打开目录的窗口时怎样处理，默认每次询问。
     pub drop_folder: Option<FolderDrop>,
     /// 「在文件中查找」打开在哪里；没写时按键位方案：`idea` 为对话框，否则为侧栏。
@@ -129,6 +140,15 @@ pub struct Config {
     ///
     /// 各项的可用范围见 [`Config::RULER_RANGE`]。
     pub editor_rulers: Vec<usize>,
+    /// 竖向括号对引导线：`false` 不显示，`"active"` 只显示光标所在的括号对，`true` 显示所有
+    /// 括号对；默认为不显示。
+    pub bracket_pair_guides: Option<BracketGuides>,
+    /// 横向括号对引导线：取值同 [`Config::bracket_pair_guides`]，默认为 `"active"`。
+    ///
+    /// 只在竖向引导线显示时生效：竖向为 `false` 时不绘制任何括号对引导线。
+    pub bracket_pair_guides_horizontal: Option<BracketGuides>,
+    /// 是否用更深的激活色高亮光标所在的括号对，默认为是。
+    pub highlight_active_bracket_pair: Option<bool>,
     /// 差异单栏显示：新旧内容上下排列，默认为否（左右并排）。
     pub diff_inline: Option<bool>,
     /// 差异中较长的未更改内容折叠为一行，默认为是；关闭后差异打开时就是全部展开的。
@@ -274,8 +294,8 @@ pub struct Config {
     pub terminal_right_click: Option<TerminalRightClick>,
     /// 终端里把粗体的前 8 种颜色画成对应的亮色，供依赖粗体表示亮色的程序使用，默认为否。
     pub terminal_bold_is_bright: Option<bool>,
-    /// 终端面板是否放在编辑区右边（配置里的 `"position": "right"`）；否则（`"bottom"` 或
-    /// 没写）放在下面。
+    /// 默认终端面板是否放在编辑区右边（配置里的 `"position": "right"`）；否则（`"bottom"` 或
+    /// 没写）放在下面。新终端和终端按钮使用默认面板，另一侧面板中的终端位置不变。
     pub terminal_right: Option<bool>,
     /// 是否在面板右侧使用竖向列表管理终端，默认为否。
     pub terminal_vertical_tabs: Option<bool>,
@@ -370,6 +390,13 @@ pub struct Config {
     ///
     /// 没写的语言自动选择工具。
     pub fix_commands: BTreeMap<String, String>,
+    /// 是否启用语言服务器模块（为打开的文件提供语言服务器），默认为否。
+    pub lsp_enabled: Option<bool>,
+    /// 是否为所有项目直接启动找到的语言服务器，不再询问，默认为否；为否时只直接启动用户为该
+    /// 项目启用过的服务器。
+    pub lsp_auto_start: Option<bool>,
+    /// 按语言标识指定的语言服务器命令。
+    pub lsp_commands: BTreeMap<String, String>,
 }
 
 /// 终端里哪一边的 ⌥ 当 Meta 用；另一边仍然输入 `å`、`∑` 这类字符。
@@ -639,6 +666,8 @@ pub enum RenderWhitespace {
     /// 只显示选中文字里的。
     #[default]
     Selection,
+    /// 只显示行首的。
+    Leading,
     /// 只显示行尾的。
     Trailing,
     /// 全部显示。
@@ -647,12 +676,30 @@ pub enum RenderWhitespace {
 
 impl RenderWhitespace {
     /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [RenderWhitespace; 4] = [
+    pub const ALL: [RenderWhitespace; 5] = [
         RenderWhitespace::None,
         RenderWhitespace::Selection,
+        RenderWhitespace::Leading,
         RenderWhitespace::Trailing,
         RenderWhitespace::All,
     ];
+}
+
+/// 括号对引导线显示哪些括号对。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BracketGuides {
+    /// 不显示。
+    #[default]
+    Off,
+    /// 只显示光标所在的括号对。
+    Active,
+    /// 显示所有括号对。
+    All,
+}
+
+impl BracketGuides {
+    /// 全部取值，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 3] = [Self::Off, Self::Active, Self::All];
 }
 
 /// 编辑区光标的形状；开启 Vim 模式时只用于插入模式。
@@ -769,6 +816,12 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上下限取自调参。
     pub const EDITOR_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=32.0;
+    /// 编辑区行高与字号之比的合法范围。
+    ///
+    /// 下限 1.2：汉字字形接近占满字身，1 倍时上下两行的汉字相接（macOS 上 12 号字实测），1.2 倍时
+    /// 留出约 0.2 个字号的间隙。上限 2 即双倍行距，取自调参：一屏的行数已降到默认的约 77%。
+    /// 超出范围的值在读入时忽略并报告。
+    pub const LINE_HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 1.2..=2.0;
     /// 界面字号的合法范围（点）。
     ///
     /// 超出范围的值在读入时忽略并报告；上下限取自调参。

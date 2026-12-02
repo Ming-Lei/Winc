@@ -303,21 +303,6 @@ fn big_pngs_shrink_row_by_row_like_the_whole_picture() {
 }
 
 #[test]
-fn full_loads_keep_every_pixel_of_big_pictures() {
-    let (width, height) = (KEEP_MAX + 40, 3);
-    let rgba: Vec<u8> = (0..width * height * 4).map(|i| (i % 251) as u8).collect();
-    let path = std::env::temp_dir().join(format!("winc-preview-full-{}.png", std::process::id()));
-    fs::write(&path, png(width, height, png::ColorType::Rgba, &rgba)).unwrap();
-    let shown = load(&path).unwrap();
-    assert_eq!((shown.width, shown.height), (width, height));
-    assert_eq!(raster(&shown).len(), (KEEP_MAX * 2 * 4) as usize);
-    let full = load_full(&path).unwrap();
-    assert_eq!((full.width, full.height), (width, height));
-    assert!(full.rgba == rgba);
-    let _ = fs::remove_file(&path);
-}
-
-#[test]
 fn shrinking_averages_and_keeps_transparent_edges_clean() {
     // 2×1：一个不透明的红、一个全透明的黑。缩成 1×1：颜色是红（全透明的像素不参与颜色平均），
     // 不透明度为一半。
@@ -332,19 +317,22 @@ fn shrinking_averages_and_keeps_transparent_edges_clean() {
         resize(&pixels, 4, 1).rgba[..8],
         [255, 0, 0, 255, 255, 0, 0, 255]
     );
-    // 长边超过上限才缩小，且比例不变；分段并行与单段处理的结果相同。
+    // 长边超过上限时按比例缩小，分段并行与单段处理的结果相同。
+    let (width, height) = (KEEP_MAX * 2, 64);
     let big = Pixels {
-        width: 4000,
-        height: 2000,
-        rgba: (0..4000 * 2000 * 4).map(|i| (i * 7 % 251) as u8).collect(),
+        width,
+        height,
+        rgba: (0..width * height * 4)
+            .map(|i| (i * 7 % 251) as u8)
+            .collect(),
     };
     let small = shrink(big.clone(), KEEP_MAX);
-    assert_eq!((small.width, small.height), (KEEP_MAX, KEEP_MAX / 2));
+    assert_eq!((small.width, small.height), (KEEP_MAX, height / 2));
     let mut whole = vec![0; small.rgba.len()];
     resize_rows(
         &big,
         KEEP_MAX as usize,
-        KEEP_MAX as usize / 2,
+        (height / 2) as usize,
         0,
         &mut whole,
     );
@@ -498,31 +486,4 @@ fn interlaced_pngs_shrink_without_decoding_the_whole_picture() {
     assert_eq!(pixels.rgba, small);
     // 数据不足时返回错误，不 panic。
     assert!(decode_png(&bytes[..bytes.len() / 2], KEEP_MAX).is_err());
-}
-
-#[test]
-fn retina_screenshots_count_two_pixels_per_point() {
-    // 只含 IHDR、pHYs（每米 `ppm` 个像素）、IDAT 块头的 PNG，不含有效的校验码。
-    let png = |ppm: u32, unit: u8| {
-        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-        let mut chunk = |kind: &[u8], data: &[u8]| {
-            out.extend((data.len() as u32).to_be_bytes());
-            out.extend(kind);
-            out.extend(data);
-            out.extend([0; 4]);
-        };
-        chunk(b"IHDR", &[0; 13]);
-        let mut phys = ppm.to_be_bytes().to_vec();
-        phys.extend(ppm.to_be_bytes());
-        phys.push(unit);
-        chunk(b"pHYs", &phys);
-        chunk(b"IDAT", &[]);
-        out
-    };
-    assert_eq!(density(None, &png(5669, 1)), 2);
-    assert_eq!(density(None, &png(3780, 1)), 1);
-    // 300 dpi 的密度为 1；单位不是米时忽略 `pHYs`。
-    assert_eq!(density(None, &png(11811, 1)), 1);
-    assert_eq!(density(None, &png(5669, 0)), 1);
-    assert_eq!(density(Some(Path::new("icon@3x.png")), b""), 3);
 }

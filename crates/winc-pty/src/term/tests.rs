@@ -365,6 +365,20 @@ fn reflow_follows_soft_wraps_and_the_cursor() {
 }
 
 #[test]
+fn a_resize_keeps_content_above_a_hidden_cursor_on_screen() {
+    for cols in [20, 8] {
+        let mut t = term(20, 12);
+        feed(&mut t, "previous\r\nstatus\x1b7\x1b[?25l\x1b[999B\r");
+        t.resize(size(cols, 4));
+        assert_eq!(t.screen_text(), "previous\nstatus");
+        assert_eq!(t.cursor(), (3, 0));
+        assert!(history_text(&t).is_empty());
+        feed(&mut t, "\x1b8");
+        assert_eq!(t.cursor(), (1, 6));
+    }
+}
+
+#[test]
 fn a_cursor_waiting_to_wrap_keeps_waiting_through_a_resize() {
     // 写满一行、光标等着折行时改尺寸：下一个字接在后面，不盖掉最后一个字。
     for (cols, rows, want) in [

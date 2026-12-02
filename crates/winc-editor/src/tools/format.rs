@@ -4,7 +4,7 @@
 //! 项目里的迹象自动选择），[`Formatter`] 在后台线程里运行该命令，[`Job`] 携带一次运行所需的
 //! 全部输入。工具不支持时返回 [`FormatError`]，不会修改文档。
 
-mod command;
+pub(super) mod command;
 mod fragment;
 mod install;
 mod tools;

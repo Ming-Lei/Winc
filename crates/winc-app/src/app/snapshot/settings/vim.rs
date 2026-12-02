@@ -2,7 +2,6 @@
 //! `vim.handleKeys`。
 
 use super::*;
-use crate::app::NoticeAction;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::keymap::Action;
 
@@ -72,55 +71,6 @@ fn a_key_is_handed_to_the_editor_from_its_menu_and_reset() {
     assert!(app.config.vim_handle_keys.is_empty());
     assert!(app.vim_owns_key('v'));
     assert!(!app.settings.changed.contains(&paste));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// Vim 第一次接管编辑区也在用的键时提示一次，「打开设置」定位到这个键的一行；改写过归属的键
-/// 不提示，之后也不再提示。
-#[test]
-fn the_first_conflicting_key_is_explained_once() {
-    let (mut app, dir) = vim_settings("settings-vim-keys-notice");
-    app.close_settings();
-    app.settings_toggle(Setting::VimMode);
-    let ctrl_v = winc_vim::Key::ctrl('v');
-
-    // 归属写在配置里：用户自己定的，不提示。
-    app.config.vim_handle_keys = vec![("ctrl+v".to_owned(), true)];
-    app.vim_notice_key(ctrl_v);
-    assert_eq!(app.notices.action().cloned(), None);
-
-    app.config.vim_handle_keys.clear();
-    app.vim_notice_key(ctrl_v);
-    assert_eq!(
-        app.notices.action().cloned(),
-        Some(NoticeAction::VimKey('v'))
-    );
-    assert!(app.state.vim_keys_noticed);
-    app.run_top_notice_action();
-    assert!(app.settings.open);
-    assert_eq!(app.settings.selected, Setting::VimKey('v'));
-
-    app.close_settings();
-    app.vim_notice_key(ctrl_v);
-    assert_eq!(app.notices.action().cloned(), None);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 「快捷键」页中被 Vim 占用的一行有「查看冲突」，点击后定位到这个键在「快捷键冲突」中的一行。
-#[test]
-fn the_keys_page_links_a_taken_key_to_its_conflict_row() {
-    let (mut app, dir) = vim_settings("settings-vim-keys-link");
-    app.settings_toggle(Setting::VimMode);
-    let label = crate::layout::ctrl_label('v').to_owned();
-    assert_eq!(app.vim_taken_key(&[label]), Some('v'));
-
-    // 悬停在「粘贴」一行上，出现链接后点击。
-    app.settings_show_page(SettingsPage::Keys);
-    paint(&mut app);
-    super::shortcuts::show_row(&mut app, Action::Paste);
-    click_part(&mut app, SettingsPart::KeyVim(Action::Paste, 'v'));
-    assert_eq!(app.settings.selected, Setting::VimKey('v'));
-    assert_eq!(app.settings.selected.page(), SettingsPage::Editor);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

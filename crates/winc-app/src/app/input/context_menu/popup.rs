@@ -22,14 +22,15 @@ use crate::app::status::breadcrumb::{FolderEntry, folder_entries};
 pub(crate) enum PopupRow {
     /// 分隔线。
     Separator,
-    /// 一条命令：文字、左边的图标、快捷键的显示文字、是否可用、是否打勾、编号（同系统菜单的
-    /// tag）。
+    /// 一条命令：文字、左边的图标、快捷键的显示文字、是否可用、是否打勾、是否为可以打勾的选项
+    /// 或开关、编号（同系统菜单的 tag）。
     Item {
         label: MenuLabel,
         icon: Option<MenuIcon>,
         key: String,
         enabled: bool,
         checked: bool,
+        checkable: bool,
         tag: isize,
     },
     /// 子菜单：标题、图标、是否打勾、子项。
@@ -105,6 +106,12 @@ pub(crate) struct PopupMenu {
     pub at_checked: bool,
     /// 第一级菜单的最小宽度（逻辑像素）；没有要求时为 0。
     pub min_width: f32,
+    /// 第一级菜单项文字的起点横坐标（逻辑像素）：设置时菜单按文字的缩进左移，文字对准此处，
+    /// `at` 只决定纵向的位置；见 [`App::align_popup`]。
+    pub text_x: Option<f32>,
+    /// 菜单所附的一行的上下边界（逻辑像素）：设置时菜单的细边框外沿落在该行的下边界，下方放不下
+    /// 时落在上边界，不遮挡该行，也不切过相邻一行字形的中部；见 [`App::align_popup`]。
+    pub line: Option<(f32, f32)>,
     /// 目录菜单：当前文件的路径，展开目录时据此给它的各级上层目录打勾；其他菜单为 `None`。
     pub current: Option<PathBuf>,
     /// 键入的筛选文字；没有筛选时为空。
@@ -130,9 +137,21 @@ impl PopupMenu {
             at_checked: flags.0,
             right_aligned: flags.1,
             min_width: 0.0,
+            text_x: None,
+            line: None,
             current: None,
             query: String::new(),
             all: None,
+        }
+    }
+
+    /// 第 `level` 级菜单筛选前的全部行；没有筛选时即该级的各行。
+    ///
+    /// 菜单的版式（是否留出打勾的一列）按全部行决定，筛选时各行不左右移动。
+    pub(crate) fn unfiltered(&self, level: usize) -> &[PopupRow] {
+        match (level, &self.all) {
+            (0, Some(all)) => all,
+            _ => self.levels.get(level).map_or(&[], |level| &level.rows),
         }
     }
 
@@ -154,6 +173,7 @@ impl PopupMenu {
             if rect.w > 0.0 {
                 (self.at, self.min_width) = ((rect.x, rect.y), rect.w);
                 (self.right_aligned, self.at_checked) = (false, false);
+                (self.text_x, self.line) = (None, None);
             }
             self.all = Some(self.levels[0].rows.clone());
         }
@@ -197,6 +217,7 @@ fn filtered(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
             key: String::new(),
             enabled: false,
             checked: false,
+            checkable: false,
             tag: 0,
         });
     }
@@ -328,6 +349,7 @@ fn entry_rows(entries: Vec<FolderEntry>) -> Vec<PopupRow> {
                 key: String::new(),
                 enabled: false,
                 checked: false,
+                checkable: false,
                 tag: 0,
             },
         })
@@ -398,12 +420,14 @@ impl App {
                         .shortcut(context)
                         .map(|s| s.label(keymap::Os::CURRENT))
                         .unwrap_or_default();
+                    let check = self.menu_check(*command);
                     rows.push(PopupRow::Item {
                         label: self.menu_label(*command),
                         icon: self.menu_icon_kind(*command),
                         key,
                         enabled: *enabled,
-                        checked: self.menu_checked(*command),
+                        checked: check == Some(true),
+                        checkable: check.is_some(),
                         tag: *numbered,
                     });
                 }
@@ -440,6 +464,17 @@ impl App {
 
     fn popup_mut(&mut self) -> Option<&mut PopupMenu> {
         self.overlays.context_menu.as_mut()?.popup.as_mut()
+    }
+
+    /// 让窗口内菜单的菜单项文字从横坐标 `text_x`（逻辑像素）开始；`line` 为菜单所附的一行的上下
+    /// 边界（见 [`PopupMenu::line`]）。没有打开窗口内的菜单时不做什么。
+    ///
+    /// 系统菜单的文字缩进固定，弹出位置按 `MENU_TITLE_INSET` 换算；窗口内的菜单只在含有选项或
+    /// 开关时留出打勾的一列，文字的缩进随菜单不同，在绘制时换算。
+    pub(in crate::app) fn align_popup(&mut self, text_x: f32, line: Option<(f32, f32)>) {
+        if let Some(popup) = self.popup_mut() {
+            (popup.text_x, popup.line) = (Some(text_x), line);
+        }
     }
 
     /// 关掉窗口内的菜单，不执行任何命令。

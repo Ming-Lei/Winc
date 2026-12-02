@@ -3,6 +3,46 @@
 use super::*;
 
 #[test]
+fn replacement_expands_backslash_and_dollar_groups() {
+    for pattern in [r"(?<word>Test)\s(\d)", r"(?=Test)(?<word>Test)\s(\d)"] {
+        let regex = Pattern::new(pattern, false, false).unwrap();
+        for (template, expected) in [
+            (r"\1 5", "Test 5"),
+            (r"\2 \1", "2 Test"),
+            (r"\0 \10 \1x", "Test 2 Test0 Testx"),
+            (r"\\1 \\\1 \9 \90", r"\1 \Test \9 \90"),
+            (r"$2 ${word} <$9> $$\1 $\1", "2 Test <> $Test $Test"),
+            (r"甲\n\1\t\q\", "甲\r\nTest\t\\q\\"),
+        ] {
+            let template = Replacement::new(template, "\r\n");
+            assert_eq!(
+                regex.expand_first("Test 2", &template).as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    let regex = Pattern::new("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", false, false).unwrap();
+    let template = Replacement::new(r"\10 \9 $10", "\n");
+    assert_eq!(
+        regex.expand_first("abcdefghij", &template).as_deref(),
+        Some("a0 i j")
+    );
+}
+
+#[test]
+fn replacement_distinguishes_missing_and_unmatched_groups() {
+    for pattern in [r"(a)?b", r"(?=b)(a)?b"] {
+        let regex = Pattern::new(pattern, false, false).unwrap();
+        let template = Replacement::new(r"<\1><\2><$2>", "\n");
+        assert_eq!(
+            regex.expand_first("b", &template).as_deref(),
+            Some(r"<><\2><>")
+        );
+    }
+}
+
+#[test]
 fn newlines_and_non_word_classes_make_a_regex_multiline() {
     assert!(is_multiline("a\\nb", true) && is_multiline("a\\Wb", true));
     assert!(!is_multiline("a\\nb", false) && !is_multiline("a\\sb", true));

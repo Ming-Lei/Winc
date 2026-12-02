@@ -411,12 +411,6 @@ impl ItemSlide {
         offset.unwrap_or(0.0)
     }
 
-    /// 各列表项这一帧的纵向偏移（测试用）。
-    #[cfg(test)]
-    pub(crate) fn offsets(&self, md: &MarkdownPreview) -> Vec<f32> {
-        (0..self.shapes.len()).map(|i| self.at(md, i)).collect()
-    }
-
     /// 返回内容坐标 `y` 所在列表项这一帧的纵向偏移（逻辑像素）。
     pub(crate) fn offset(&self, md: &MarkdownPreview, y: f32) -> f32 {
         let i = self.shapes.partition_point(|shape| shape.top <= y);

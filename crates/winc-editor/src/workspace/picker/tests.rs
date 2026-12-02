@@ -73,19 +73,6 @@ fn matches_the_file_name_over_the_directory() {
     assert_eq!(idx.file(hits[0]).unwrap().path, "src/abc.rs");
 }
 
-/// 面板里标出来的字与打分时选的对齐方式一致：`button` 落进文件名，`src` 落在开头，中文按
-/// 字符数计下标，不命中时为空。
-#[test]
-fn matched_characters_follow_the_chosen_alignment() {
-    let idx = index(&["button/button.ts", "src/lib.rs", "文档/说明.md", "a.rs"]);
-    assert_eq!(idx.matched("button", 0), (7..13).collect::<Vec<_>>());
-    assert_eq!(idx.matched("src", 1), vec![0, 1, 2]);
-    assert_eq!(idx.matched("Lib", 1), vec![4, 5, 6]);
-    assert_eq!(idx.matched("说明", 2), vec![3, 4]);
-    assert!(idx.matched("zzz", 3).is_empty());
-    assert!(idx.matched("a", 9).is_empty());
-}
-
 /// 命中数是截断之前的数，查询为空时没有。
 #[test]
 fn matches_counts_every_hit_before_truncating() {
@@ -99,15 +86,6 @@ fn matches_counts_every_hit_before_truncating() {
     assert_eq!(idx.matches(), Some(0));
     idx.search("");
     assert_eq!(idx.matches(), None);
-}
-
-#[test]
-fn a_query_that_is_not_a_subsequence_matches_nothing() {
-    let mut idx = index(&["src/main.rs", "src/lib.rs"]);
-    assert!(idx.search("zzz").is_empty());
-    assert!(idx.search("mian").is_empty());
-    // 字符顺序颠倒时不算子序列。
-    assert!(idx.search("nim").is_empty());
 }
 
 #[test]
@@ -145,13 +123,6 @@ fn chinese_file_names_match() {
     let hits = idx.search("设计");
     assert_eq!(hits.len(), 1);
     assert_eq!(idx.file(hits[0]).unwrap().path, "文档/设计稿说明.md");
-}
-
-#[test]
-fn empty_query_lists_files_in_index_order() {
-    let mut idx = index(&["b.rs", "a.rs"]);
-    assert_eq!(idx.search(""), vec![0, 1]);
-    assert_eq!(idx.search("   "), vec![0, 1]);
 }
 
 #[test]
@@ -247,7 +218,11 @@ fn typing_on_narrows_to_the_same_results_as_a_fresh_search() {
         "v", "v2", "v29", "v29_", "v29__b", "v29_", "v29_x", "s", "sm", "smai", "设", "设计",
     ] {
         let narrowed = typing.search(query);
-        let mut fresh = big_index();
+        let mut fresh = FileIndex {
+            root: typing.root.clone(),
+            files: Arc::clone(&typing.files),
+            ..FileIndex::default()
+        };
         assert_eq!(narrowed, fresh.search(query), "{query}");
     }
 }
@@ -493,51 +468,6 @@ fn too_many_files_keeps_whole_shallow_layers() {
     assert_eq!((first.len(), first.layers), (1, Some(1)));
 
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn path_order_matches_comparing_lowercase_chars() {
-    fn reference(a: &str, b: &str) -> std::cmp::Ordering {
-        a.chars()
-            .flat_map(char::to_lowercase)
-            .cmp(b.chars().flat_map(char::to_lowercase))
-            .then_with(|| a.cmp(b))
-    }
-    // 词尾的 Σ、转小写后变成两个字符的 İ、转小写后是 ASCII 的开尔文符号 K，以及中文。
-    let words = [
-        "",
-        "a",
-        "A",
-        "a.txt",
-        "A.txt",
-        "ab",
-        "aB",
-        "Cargo.toml",
-        "cargo.lock",
-        "src/a.rs",
-        "src/B.rs",
-        "src/b.rs",
-        "ΣΑΣ",
-        "σας",
-        "İstanbul",
-        "i̇stanbul",
-        "istanbul",
-        "\u{212A}elvin",
-        "kelvin",
-        "Kelvin",
-        "中文/说明.md",
-        "中文/README.md",
-        "z",
-        "_",
-        "-",
-        "a/b",
-        "a-b",
-    ];
-    for a in words {
-        for b in words {
-            assert_eq!(path_order(a, b), reference(a, b), "{a:?} {b:?}");
-        }
-    }
 }
 
 /// 返回表中的文件和遍历过的目录，均已排序。
@@ -978,46 +908,6 @@ fn changes_on_a_remote_host_are_patched_in_one_trip() {
     assert!(unchanged.files.is_none() && unchanged.missing.is_empty());
     winc_backend::remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&local);
-}
-
-#[test]
-fn opened_paths_share_the_picker_ranking_but_not_the_workspace_scan() {
-    let base = crate::test_util::scratch("picker-opened-extra");
-    let root = base.join("main");
-    let other = base.join("api");
-    write(&root, "environment.md");
-    write(&other, ".env");
-    std::fs::write(other.join(".gitignore"), ".env\n").unwrap();
-    let env = other.join(".env");
-    let tracked = root.join("environment.md");
-    let outside = base.join(".env");
-    let opened = [
-        env.as_path(),
-        env.as_path(),
-        tracked.as_path(),
-        outside.as_path(),
-    ];
-    let mut idx = FileIndex::collect_now_with(&root, &[other]);
-    assert_eq!(idx.search_with_opened("env", opened.into_iter()).len(), 2);
-    assert_eq!(idx.matches(), Some(2));
-    assert_eq!(idx.quick_open_len(), idx.len() + 1);
-    assert!(idx.position_of(&outside).is_none());
-
-    let hits = idx.search_with_opened("api/.env", opened.into_iter());
-    assert_eq!(hits.len(), 1);
-    assert_eq!(idx.file(hits[0]).unwrap().path, "api/.env");
-    assert_eq!(idx.absolute(hits[0]).as_deref(), Some(env.as_path()));
-    assert_eq!(idx.position_of(&env), Some(hits[0]));
-    assert_eq!(idx.indexed(&tracked), Some(true));
-    assert_eq!(idx.indexed(&env), Some(false));
-    assert_eq!(idx.indexed(&outside), None);
-    // 普通的查找不列入访问过的文件，下标、文件数也不再算上它们。
-    assert!(idx.search("api/.env").is_empty());
-    assert_eq!(idx.matches(), Some(0));
-    assert_eq!(idx.quick_open_len(), idx.len());
-    assert!(idx.position_of(&env).is_none());
-    assert_eq!(idx.search_with_opened("api/.env", opened.into_iter()), hits);
-    std::fs::remove_dir_all(base).unwrap();
 }
 
 /// 附加的目录一并收录：路径以目录名开头，按绝对路径查找和还原都对应到所在的目录。

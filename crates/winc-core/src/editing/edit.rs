@@ -5,6 +5,7 @@
 //! 恢复删除的文本。
 
 mod history;
+mod rebase;
 
 pub use history::*;
 

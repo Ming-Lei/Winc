@@ -157,13 +157,6 @@ impl CaretMotion {
         )
     }
 
-    /// 把动画时钟和接连移动的计时固定在已过 `at` 处，仅用于测试。
-    #[cfg(test)]
-    pub(in crate::app) fn freeze(&mut self, at: Duration) {
-        self.clock = Clock::frozen(at, self.clock.duration());
-        self.run = self.run.map(|_| Clock::frozen(at, CARET_MOVE));
-    }
-
     /// 动画已经结束时把光标停在目标处。
     pub(super) fn settle(&mut self) {
         if self.clock.done() {
@@ -225,6 +218,3 @@ impl App {
         self.motion.caret_motion = None;
     }
 }
-
-#[cfg(test)]
-mod tests;

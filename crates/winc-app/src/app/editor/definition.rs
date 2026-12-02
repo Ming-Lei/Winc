@@ -1,9 +1,10 @@
 //! 转到定义（`F12`、`⌘` 单击、右键菜单）和查找引用（`⇧F12`）。
 //!
-//! 不使用语言服务：定义按常见的声明写法在文本中查找（见 `winc_editor::definition`），先查当前文件，
-//! 没有再在后台搜索整个项目；查找引用是全字匹配、区分大小写的全局搜索。光标原本就在定义上时，
-//! 转到定义改为列出该名字的用法：局部变量只在当前文件中找，其余在项目中全字搜索后，再在后台
-//! 按词法分析剔除注释、字符串、无关语言和其他同名定义中的命中（见 `winc_editor::usages`）。
+//! 文本查找作为语言服务器的回退：定义按常见的声明写法在文本中查找（见 `winc_editor::definition`），
+//! 先查当前文件，没有再在后台搜索整个项目；查找引用是全字匹配、区分大小写的全局搜索。
+//! 光标原本就在定义上时，转到定义改为列出该名字的用法：局部变量只在当前文件中找，
+//! 其余在项目中全字搜索后，再在后台按词法分析剔除注释、字符串、
+//! 无关语言和其他同名定义中的命中（见 `winc_editor::usages`）。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -31,6 +32,8 @@ pub struct Place {
     pub line: usize,
     /// 名字在该行的列（字符偏移，从 0 起）；为 `None` 时打开后按定义的写法在该行里找。
     pub col: Option<usize>,
+    /// 语言服务器返回的范围及其编码，打开目标文档后换算为字符偏移。
+    pub protocol_range: Option<(winc_lsp::PositionEncoding, winc_lsp::Range)>,
     /// 该行的内容（去掉行首空白）。
     pub preview: String,
     /// 名字在 `preview` 中出现的各个范围（字符偏移），浮窗中铺上底色；书签没有。
@@ -229,6 +232,13 @@ impl App {
     /// 定义上时改为列出用法：局部变量只在当前文件中找（见 [`Self::show_local_usages`]），其余在项目
     /// 中找（见 [`Self::show_usages`]）；重新赋值（之前已有同名的定义）时不算在定义上。
     pub(in crate::app) fn go_to_definition(&mut self) {
+        if !self.lsp_navigate(false) {
+            self.text_definition();
+        }
+    }
+
+    /// 按语言的声明写法查找定义。
+    pub(in crate::app) fn text_definition(&mut self) {
         let Some(name) = self.name_at_caret() else {
             return;
         };
@@ -522,6 +532,7 @@ impl App {
                         relative: file.relative.clone(),
                         line: m.line,
                         col: usages.map(|_| m.cols.start),
+                        protocol_range: None,
                         preview: m.preview.clone(),
                         marks: name_in_preview(&m.preview, m.highlight.clone(), &name)
                             .into_iter()
@@ -628,8 +639,27 @@ impl App {
         });
     }
 
-    /// 打开 `place` 所在的文件，并选中其中的名字 `name`。
-    pub(super) fn open_place(&mut self, place: &Place, name: &str) {
+    /// 打开 `place` 所在的文件，并选中其中的名字 `name`；服务器给出的范围跨行时只放光标。
+    pub(in crate::app) fn open_place(&mut self, place: &Place, name: &str) {
+        if let Some((encoding, range)) = place.protocol_range {
+            self.open_path_then(&place.path, move |app| {
+                let Some(rope) = app.editor.active().and_then(|doc| doc.text().rope()) else {
+                    return;
+                };
+                if let Some(chars) = encoding.char_range(rope, range) {
+                    let line = range.start.line;
+                    let col = chars.start - rope.line_to_char(line);
+                    // 跨行的范围是整个文件或整段声明，不是名字：只把光标放到开头。
+                    let len = if range.end.line == line {
+                        chars.len()
+                    } else {
+                        0
+                    };
+                    app.jump_to(line, col, len);
+                }
+            });
+            return;
+        }
         let (line, col, name) = (place.line, place.col, name.to_owned());
         self.open_path_then(&place.path, move |app| {
             let col = col.or_else(|| {
@@ -656,7 +686,12 @@ impl App {
     }
 
     /// 在挂在光标所在名字下方的浮窗中列出 `items`，直接打字可以筛选。
-    pub(super) fn show_places(&mut self, kind: PlacesKind, name: String, items: Vec<Place>) {
+    pub(in crate::app) fn show_places(
+        &mut self,
+        kind: PlacesKind,
+        name: String,
+        items: Vec<Place>,
+    ) {
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -738,6 +773,13 @@ impl App {
     ///
     /// 结果显示在侧栏的搜索面板中。没有打开目录时在状态栏提示。
     pub(in crate::app) fn find_references(&mut self) {
+        if !self.lsp_navigate(true) {
+            self.text_references();
+        }
+    }
+
+    /// 在侧栏中查找全字匹配。
+    pub(in crate::app) fn text_references(&mut self) {
         if self.editor.workspace.is_none() {
             self.flash(t!("editor-open-folder-first"));
             return;
@@ -829,7 +871,7 @@ fn filter_file(
 }
 
 /// 把同一文件同一行的几处用法合并成一项，名字的范围合在一起；`items` 已按文件和行号排序。
-fn merge_lines(items: &mut Vec<Place>) {
+pub(in crate::app) fn merge_lines(items: &mut Vec<Place>) {
     items.dedup_by(|next, kept| {
         let same = next.path == kept.path && next.line == kept.line;
         if same {
@@ -841,7 +883,7 @@ fn merge_lines(items: &mut Vec<Place>) {
 
 /// 返回当前文件中第 `line` 行第 `col` 列（均从 0 起）起、长 `len` 个字符的名字所在的位置，
 /// 预览是去掉行首空白的那一行。
-fn local_place(
+pub(in crate::app) fn local_place(
     path: &Path,
     relative: &str,
     text: &Rope,
@@ -863,6 +905,7 @@ fn local_place(
         relative: relative.to_owned(),
         line,
         col: Some(col),
+        protocol_range: None,
         preview,
         marks: vec![mark],
     }

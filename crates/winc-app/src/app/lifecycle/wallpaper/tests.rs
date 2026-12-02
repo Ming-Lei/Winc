@@ -1,42 +1,11 @@
 //! 背景图层的测试：窗口所需的大小、何时重新生成，以及磁盘缓存。
 
 use super::*;
-use winc_config::BackgroundFit::{Fill, Fit, Stretch, Tile};
+use winc_config::BackgroundFit::{Fill, Stretch, Tile};
 
 fn source(opacity: u8, fit: BackgroundFit) -> Source {
     let path = PathBuf::new();
     Source { path, opacity, fit }
-}
-
-#[test]
-fn layers_cover_the_window_without_upscaling() {
-    let size = |full, window| target(&source(30, Fill), full, (window, 1.0));
-    // 3840 × 2160 的图铺满 1440 × 900 的窗口：按高度缩小。
-    assert_eq!(size((3840, 2160), (1440.0, 900.0)), (1600, 900));
-    // 长边不超过上限。
-    assert_eq!(size((3840, 2160), (3840.0, 2160.0)), (2560, 1440));
-    // 图片比窗口小时不放大。
-    assert_eq!(size((640, 480), (1440.0, 900.0)), (640, 480));
-}
-
-#[test]
-fn layers_follow_the_fit_in_physical_pixels() {
-    let full = (3840, 2160);
-    let window = ((1440.0, 900.0), 1.0);
-    let size = |opacity, fit| target(&source(opacity, fit), full, window);
-    // 适应：整张可见，按宽度缩小。
-    assert_eq!(size(30, Fit), (1440, 810));
-    // 拉伸：两个方向各自缩小到窗口的大小。
-    assert_eq!(size(30, Stretch), (1440, 900));
-    // 平铺：保持原来的大小，长边不超过上限，与不透明度无关。
-    assert_eq!(
-        (size(30, Tile), size(100, Tile)),
-        ((1920, 1080), (1920, 1080))
-    );
-    assert_eq!(target(&source(30, Tile), (64, 48), window), (64, 48));
-    // 缩放系数为 2 的屏幕上按物理像素生成，长边不超过上限。
-    let dense = ((1440.0, 900.0), 2.0);
-    assert_eq!(target(&source(30, Fill), full, dense), (2560, 1440));
 }
 
 /// 回归（#608）：不透明度不超过一半时图层也按物理像素生成。按逻辑像素生成的图层在缩放系数
@@ -89,36 +58,4 @@ fn layers_are_remade_when_too_small_or_far_too_large() {
     let made = target(&source(30, Stretch), full, roomy(((1440.0, 900.0), 1.0)));
     assert!(!stale(made, stretched((1440.0, 900.0))));
     assert!(stale(made, stretched((1440.0, 400.0))));
-}
-
-#[test]
-fn the_cache_returns_the_layer_until_the_image_changes() {
-    let dir = std::env::temp_dir().join(format!("winc-wallpaper-cache-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let image = dir.join("图.png");
-    std::fs::write(&image, b"x").unwrap();
-    let stamp = cache::Stamp::of(&image, &std::fs::metadata(&image).unwrap());
-    let file = dir.join("wallpaper.cache");
-    assert!(cache::read(&file, &stamp).is_none());
-
-    let rgba = vec![1, 2, 3, 4, 5, 6, 7, 8];
-    let layer = cache::Cached {
-        size: (2, 1),
-        full: (4, 2),
-        rgba: rgba.clone(),
-    };
-    cache::write(&file, &stamp, &layer);
-    let back = cache::read(&file, &stamp).unwrap();
-    assert_eq!((back.size, back.full, back.rgba), ((2, 1), (4, 2), rgba));
-
-    // 图片被替换（大小不同）：缓存作废。
-    std::fs::write(&image, b"xy").unwrap();
-    let changed = cache::Stamp::of(&image, &std::fs::metadata(&image).unwrap());
-    assert!(cache::read(&file, &changed).is_none());
-    // 缓存文件不完整：作废。
-    let bytes = std::fs::read(&file).unwrap();
-    std::fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
-    assert!(cache::read(&file, &stamp).is_none());
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

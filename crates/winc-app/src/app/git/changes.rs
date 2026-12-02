@@ -213,6 +213,14 @@ pub(crate) struct LineChanges {
     saved_results: (Sender<SavedFetched>, Receiver<SavedFetched>),
 }
 
+#[cfg(test)]
+impl LineChanges {
+    /// 返回完成读取的 Git 基准数。
+    pub(in crate::app) fn loaded_head_bases(&self) -> usize {
+        self.bases.len()
+    }
+}
+
 impl Default for LineChanges {
     fn default() -> Self {
         LineChanges {

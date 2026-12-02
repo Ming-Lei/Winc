@@ -698,7 +698,7 @@ impl Folds {
     }
 }
 
-/// 修改文本时一并移动折叠块、书签和显示整行的行的位置。
+/// 修改文本时一并移动折叠块、书签和显示整行的行的位置，并跟踪语言服务器所需的改动。
 pub(crate) struct Tracked<'a> {
     /// 被修改的文本。
     pub text: &'a mut Content,
@@ -712,10 +712,16 @@ pub(crate) struct Tracked<'a> {
     pub marks: &'a mut Marks,
     /// 需要随修改移动的、其他窗格里的视图状态。
     pub parked: &'a mut crate::document::Parked,
+    /// 随修改记录同步范围并移动诊断的状态。文档未接入语言服务器时为 `None`。
+    pub lsp: &'a mut Option<Box<crate::document::lsp::Attached>>,
 }
 
 impl EditBuffer for Tracked<'_> {
+    /// 替换文本并更新跟踪的位置。接入语言服务器时，先按修改前的文本记录同步范围。
     fn replace(&mut self, start: usize, removed: usize, inserted: &str) {
+        if let Some(lsp) = self.lsp {
+            lsp.edit(self.text.rope(), start, removed, inserted);
+        }
         let before = self.text.line_count();
         // 书签和显示整行的行需要修改所在的行范围，该范围必须在修改之前计算。
         let marked = !self.bookmarks.is_empty() || self.whole.tracks();
@@ -773,12 +779,17 @@ impl EditBuffer for Tracked<'_> {
         }
     }
 
-    /// 没有需要随之移动的折叠、自动换行和书签时，整批修改交给文本一次完成（大文件的片段表一次
-    /// 处理）；否则逐处修改，每处先计算其所在的行范围。
+    /// 没有折叠、自动换行、行标记、其他窗格状态或语言服务器时，整批修改交给文本处理
+    /// （大文件的片段表可一次完成）。其余情况逐处计算范围再修改。
     fn replace_each(&mut self, changes: &[(usize, usize, &str)]) {
         let marked = !self.bookmarks.is_empty() || !self.whole.lines.is_empty();
         let parked = !self.parked.is_empty();
-        if self.folds.is_empty() && self.folds.wrap.is_none() && !marked && !parked {
+        if self.lsp.is_none()
+            && self.folds.is_empty()
+            && self.folds.wrap.is_none()
+            && !marked
+            && !parked
+        {
             // 整批修改不逐处调整列索引，全部丢弃。
             self.whole.forget();
             self.text.replace_each(changes);

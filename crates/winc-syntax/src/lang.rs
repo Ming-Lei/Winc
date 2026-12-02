@@ -3,6 +3,9 @@
 //! 每种语言的数据由 `languages/` 中的定义生成（`generated.rs`），词法规则在编译后的规则数据中；
 //! 本模块只提供查找与识别。
 
+use std::collections::BTreeMap;
+use std::sync::{PoisonError, RwLock};
+
 mod generated;
 
 /// 一种语言的元数据，全部是静态数据。
@@ -270,6 +273,7 @@ const FENCE_ALIASES: &[(&str, &str)] = &[
     ("pwsh", "powershell"),
     ("terraform", "hcl"),
     ("console", "shell"),
+    ("octave", "matlab"),
 ];
 
 /// 返回 Markdown 代码块信息字符串（```` ```rust ````、```` ```js {1,3} ````）指明的语言在
@@ -303,22 +307,66 @@ pub(crate) fn language_at(index: u8) -> Option<&'static Language> {
     languages().get(usize::from(index)).copied()
 }
 
-/// 按文件名识别语言，依次匹配完整文件名、文件名开头和扩展名（不区分大小写）。
+/// 用户为内置规则认不出的扩展名指定的语言：扩展名（小写）→ 语言。
+static EXTENSION_LANGUAGES: RwLock<BTreeMap<String, &'static Language>> =
+    RwLock::new(BTreeMap::new());
+
+/// 设置用户为扩展名指定的语言，替换之前的设置；`pairs` 中每项为（扩展名，语言 id）。
+///
+/// 设置对整个进程生效，只用于内置规则认不出的扩展名（见 [`unrecognized_extension`]）。扩展名
+/// 不区分大小写，认不出的语言 id 忽略。
+pub fn set_extension_languages<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    let table = (pairs.into_iter())
+        .filter_map(|(extension, id)| Some((extension.to_ascii_lowercase(), find(id)?)))
+        .collect();
+    *EXTENSION_LANGUAGES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = table;
+}
+
+/// 返回可以由用户指定语言的扩展名（小写）：内置规则认不出文件名 `file_name`，且它有扩展名。
+///
+/// 以点开头、此外没有点的名字（如 `.env`）没有扩展名。
+pub fn unrecognized_extension(file_name: &str) -> Option<String> {
+    builtin(file_name).is_none().then(|| extension(file_name))?
+}
+
+/// 文件名 `file_name` 的扩展名（小写）；没有扩展名时返回 `None`，见 [`unrecognized_extension`]。
+fn extension(file_name: &str) -> Option<String> {
+    let (stem, extension) = file_name.rsplit_once('.')?;
+    (!stem.is_empty() && !extension.is_empty()).then(|| extension.to_ascii_lowercase())
+}
+
+/// 按文件名识别语言：先按内置规则依次匹配完整文件名、文件名开头和扩展名（不区分大小写），
+/// 认不出时按用户为扩展名指定的语言（见 [`set_extension_languages`]）。
 ///
 /// 都认不出时返回纯文本的规则。
 pub fn detect(file_name: &str) -> &'static Language {
+    builtin(file_name)
+        .or_else(|| {
+            let extension = extension(file_name)?;
+            let table = EXTENSION_LANGUAGES
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            table.get(&extension).copied()
+        })
+        .unwrap_or(&PLAIN)
+}
+
+/// 按内置规则识别文件名 `file_name`；认不出时返回 `None`。
+fn builtin(file_name: &str) -> Option<&'static Language> {
     if let Some(language) = languages()
         .iter()
         .find(|l| l.file_names.contains(&file_name))
     {
-        return language;
+        return Some(language);
     }
 
     if let Some(language) = languages()
         .iter()
         .find(|l| l.name_prefixes.iter().any(|p| file_name.starts_with(p)))
     {
-        return language;
+        return Some(language);
     }
 
     let extension = file_name
@@ -330,7 +378,7 @@ pub fn detect(file_name: &str) -> &'static Language {
             .iter()
             .find(|l| l.extensions.contains(&extension.as_str()))
         {
-            return language;
+            return Some(language);
         }
         // 轮转的日志在扩展名之后带序号或日期（`app.log.1`、`app.log.2026-11-16`）。
         let rotated =
@@ -338,12 +386,12 @@ pub fn detect(file_name: &str) -> &'static Language {
         if rotated && let Some((stem, _)) = file_name.rsplit_once('.') {
             let stem = stem.to_ascii_lowercase();
             if stem.rsplit_once('.').is_some_and(|(_, ext)| ext == "log") {
-                return &generated::LOG;
+                return Some(&generated::LOG);
             }
         }
     }
 
-    &PLAIN
+    None
 }
 
 /// 按文件名识别语言，认不出时再按首行 `first_line` 的 `#!` 行识别解释器（见

@@ -8,7 +8,6 @@ editor-reading-progress = Reading “{ $name }”… { $percent }%
 editor-reading-failed = Couldn’t load “{ $name }”
 editor-open-in-browser = View in Browser
 editor-open-anyway = Open as Text
-editor-open-with-default-app = Open with Default App
 editor-retry = Retry
 editor-welcome-open = Open File or Folder
 editor-welcome-open-file = Open File
@@ -49,6 +48,7 @@ editor-word-wrap-on-table = Column-aligned tables can’t be wrapped; turn off �
 editor-word-wrap-on = Word wrap on
 editor-word-wrap-off = Word wrap off
 editor-fold-large = The file is too large to fold
+editor-bracket-guides-large = The file is too large to show bracket pair guides
 editor-large-whole-file = The file is too large for this operation on the whole file
 
 ## Bookmarks, symbols, definitions, and usages.
@@ -140,6 +140,8 @@ editor-moved-while-saving = The file was moved while it was being saved
 editor-large-cannot-compare = The file is too large to compare
 editor-compare-no-text = This tab has no text to compare
 editor-compare-clipboard-empty = The clipboard has no text
+editor-compare-changed = The files changed after they were compared. The comparison was refreshed.
+editor-compare-copy-edited = The file was edited after the copy. Undo it in the file’s tab.
 editor-compare-clipboard-too-large = The clipboard text is too large to compare
 editor-compare-clipboard-identical = “{ $name }” matches the clipboard
 editor-compare-clipboard-identical-selection = The selection matches the clipboard

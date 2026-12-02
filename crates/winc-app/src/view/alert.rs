@@ -11,8 +11,6 @@ use crate::app::{AlertPart, AlertParts, InAppAlert};
 const PAD: f32 = SETTINGS_PAD;
 /// 按钮的高度（逻辑像素）。
 const BUTTON_H: f32 = SETTINGS_CONTROL_H;
-/// 按钮文字两边的留白（逻辑像素）；按钮至少与对话框的按钮一样宽（`DIALOG_BUTTON_W`）。
-const BUTTON_PAD: f32 = 14.0;
 /// 相邻两个按钮的间距（逻辑像素）。
 const BUTTON_GAP: f32 = 8.0;
 /// 主句、说明一行的高度（逻辑像素）。
@@ -108,8 +106,7 @@ fn draw_contents(
     let mut right = card.right() - PAD;
     let mut buttons = Vec::with_capacity(alert.buttons.len());
     for (i, button) in alert.buttons.iter().enumerate() {
-        let w =
-            (frame.measure(Font::ui(size), &button.title) + 2.0 * BUTTON_PAD).max(DIALOG_BUTTON_W);
+        let w = fitted_button_w(frame, size, &button.title);
         let rect = Rect::new(right - w, row_y, w, BUTTON_H);
         right = rect.x - BUTTON_GAP;
         let hovered = alert.hover == Some(AlertPart::Button(i));
@@ -151,7 +148,7 @@ fn natural_width(frame: &mut Frame<'_>, (size, small): (f32, f32), alert: &InApp
     };
     let text = widest(size, &alert.message).max(widest(small, &alert.detail));
     let buttons: f32 = (alert.buttons.iter())
-        .map(|b| (frame.measure(Font::ui(size), &b.title) + 2.0 * BUTTON_PAD).max(DIALOG_BUTTON_W))
+        .map(|b| fitted_button_w(frame, size, &b.title))
         .sum::<f32>()
         + BUTTON_GAP * alert.buttons.len().saturating_sub(1) as f32;
     let checkbox = (alert.suppression.as_deref()).map_or(0.0, |text| {

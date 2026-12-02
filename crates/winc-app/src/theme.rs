@@ -595,7 +595,8 @@ pub const CODE_FONT: f32 = 12.0;
 
 /// 行高与字号的比值：13 号字配 20 的行高。
 ///
-/// 编辑区的行高按字号等比缩放，使字号变化后行距的比例不变；默认 12 号字的行高是 18。
+/// 编辑区的行高按字号等比缩放，使字号变化后行距的比例不变；默认 12 号字的行高是 18。配置项
+/// `editor.lineHeight` 为编辑区另设比值。
 pub const LINE_HEIGHT_RATIO: f32 = 20.0 / 13.0;
 
 /// 终端文字的字体种类：`App::font_set` 注册的第一组字体。
@@ -634,27 +635,35 @@ impl ViewFonts {
     /// 不按比例缩放：界面字号为 14 时按比例算出 12.92，字形落不到整像素上，笔画发虚，
     /// 看起来和其他文字粗细不一。
     pub fn new(code: f32, ui: f32, terminal: f32) -> ViewFonts {
-        let line_height = |size: f32| (size * LINE_HEIGHT_RATIO).round().max(8.0);
         ViewFonts {
             ui,
             ui_small: (ui - (UI_FONT - UI_FONT_SMALL)).max(8.0),
             initials: (ui - (UI_FONT - INITIALS_FONT)).max(7.0),
             code,
-            line_height: line_height(code),
+            line_height: line_height(code, LINE_HEIGHT_RATIO),
             terminal,
-            terminal_line_height: line_height(terminal),
+            terminal_line_height: line_height(terminal, LINE_HEIGHT_RATIO),
         }
     }
 
-    /// 按 `config` 中的字号算出整套度量，未设置的用默认字号。
+    /// 按 `config` 中的字号和行高算出整套度量，未设置的用默认值。
     ///
     /// 终端字号与编辑区字号互不影响：终端未设置时用编辑区的默认字号 [`CODE_FONT`]，不随编辑区
-    /// 字号变化。
+    /// 字号变化。`editor.lineHeight` 只改变编辑区行高与字号的比值，终端仍按 [`LINE_HEIGHT_RATIO`]。
     pub fn of(config: &winc_config::Config) -> ViewFonts {
         let code = config.editor_size.unwrap_or(CODE_FONT);
         let ui = config.ui_size.unwrap_or(UI_FONT);
-        ViewFonts::new(code, ui, config.terminal_size.unwrap_or(CODE_FONT))
+        let mut fonts = ViewFonts::new(code, ui, config.terminal_size.unwrap_or(CODE_FONT));
+        if let Some(ratio) = config.editor_line_height {
+            fonts.line_height = line_height(code, ratio);
+        }
+        fonts
     }
+}
+
+/// 返回字号为 `size`、行高与字号之比为 `ratio` 时的行高（逻辑像素），取整到整像素，下限 8 像素。
+fn line_height(size: f32, ratio: f32) -> f32 {
+    (size * ratio).round().max(8.0)
 }
 
 impl Default for ViewFonts {
@@ -876,6 +885,9 @@ pub const DIALOG_FIELD_INSET: f32 = 10.0;
 pub const DIALOG_GAP: f32 = 10.0;
 /// 底部按钮（「取消」「创建」）的宽度。
 pub const DIALOG_BUTTON_W: f32 = 72.0;
+/// 按文字定宽的按钮（提示框的按钮、连接对话框的主按钮）文字两边的留白；按钮不窄于
+/// [`DIALOG_BUTTON_W`]。
+pub const DIALOG_BUTTON_PAD: f32 = 14.0;
 /// 「位置」右端选目录按钮（一个目录图标）的宽度。
 pub const DIALOG_CHANGE_W: f32 = 28.0;
 

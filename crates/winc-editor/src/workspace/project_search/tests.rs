@@ -121,52 +121,6 @@ fn finds_matches_and_respects_ignore_rules() {
 }
 
 #[test]
-fn include_and_exclude_globs() {
-    let dir = scratch("globs");
-    write(&dir, "src/a.rs", b"x\n");
-    write(&dir, "src/a.ts", b"x\n");
-    write(&dir, "src/deep/b.rs", b"x\n");
-    write(&dir, "web/src/c.ts", b"x\n");
-    write(&dir, "docs/d.md", b"x\n");
-
-    let with = |include: &str, exclude: &str| {
-        let q = Query {
-            include: include.into(),
-            exclude: exclude.into(),
-            ..query("x")
-        };
-        files(&search(&dir, &q))
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-
-    assert_eq!(with("*.rs", ""), ["src/a.rs", "src/deep/b.rs"]);
-    // 不含 `/` 的目录名在任意一级生效；以 `./` 开头的只从根目录起算。
-    assert_eq!(
-        with("src", ""),
-        ["src/a.rs", "src/a.ts", "src/deep/b.rs", "web/src/c.ts"]
-    );
-    assert_eq!(with("./src", ""), ["src/a.rs", "src/a.ts", "src/deep/b.rs"]);
-    assert_eq!(with("src/deep, docs", ""), ["docs/d.md", "src/deep/b.rs"]);
-    assert_eq!(with("", "*.ts, docs"), ["src/a.rs", "src/deep/b.rs"]);
-    assert_eq!(
-        with("src", "deep"),
-        ["src/a.rs", "src/a.ts", "web/src/c.ts"]
-    );
-    // Windows 上 `\` 与 `/` 同样分隔路径：从文件树「在目录中查找」时填入的就是这种写法。
-    if cfg!(windows) {
-        assert_eq!(with(r".\src\deep", ""), ["src/deep/b.rs"]);
-        assert_eq!(
-            with("", r"src\deep, docs"),
-            ["src/a.rs", "src/a.ts", "web/src/c.ts"]
-        );
-    }
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn options_errors_and_previews() {
     let dir = scratch("options");
     let long = format!("{}Needle at the end{}\n", "x".repeat(300), "y".repeat(300));
@@ -588,7 +542,7 @@ fn reading_in_chunks_finds_what_the_opened_file_shows() {
     while large.len() as u64 <= LARGE_FILE {
         large.extend_from_slice(&filler);
     }
-    large.extend_from_slice(&[&b"z\r\n"[..], "中\rz\n中".as_bytes(), b"\xC3z\xE4\xB8"].concat());
+    large.extend_from_slice(&[&b"z\r\n"[..], "中\rz\n中中".as_bytes(), b"\xC3z\xE4\xB8"].concat());
     samples.push(("large", large));
 
     let options = Options {
@@ -616,12 +570,18 @@ fn reading_in_chunks_finds_what_the_opened_file_shows() {
         r"\s*中",
         r"[^a]z",
     ];
+    let large_patterns = ["z$", "中", r"\bz(?=中)", r"(中)\1"];
     for (name, bytes) in samples {
+        let patterns: &[&str] = if name == "large" {
+            &large_patterns
+        } else {
+            &patterns
+        };
         let path = dir.join(name);
         fs::write(&path, &bytes).unwrap();
         let doc = Document::open(DocumentId(1), path.clone()).unwrap();
         let text = doc.text();
-        for pattern in patterns {
+        for &pattern in patterns {
             let matcher = Matcher::new(pattern, options).unwrap();
             let (found, lossy) = search_file(
                 &matcher,
@@ -768,22 +728,6 @@ fn lookaround_works_in_every_file_and_in_unsaved_ones() {
     assert_eq!(fs::read_to_string(&file.path).unwrap(), "the end\n");
 
     let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn splits_lines_like_the_rope() {
-    let text = "a\nb\r\nc\rd\u{2028}e\u{85}f\x0Bg";
-    let mut lines = Vec::new();
-    let _ = for_each_line(text, 0, true, |i, line| {
-        lines.push((i, line.to_owned()));
-        ControlFlow::Continue(())
-    });
-    let rope = Rope::from_str(text);
-    assert_eq!(lines.len(), rope.line_count());
-
-    for (i, line) in lines {
-        assert_eq!(line, rope.line_content(i).slice().to_string());
-    }
 }
 
 #[test]

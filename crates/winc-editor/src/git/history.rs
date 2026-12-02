@@ -91,14 +91,20 @@ impl Git {
         }
         // 选项都在前面，最后是从哪些提交往回走、看哪个文件。分支名前面加 `--end-of-options`：
         // 叫 `-x` 的分支也不会被当成选项。
-        match (query.branches.as_slice(), &query.path) {
-            ([], Some(_)) => {
+        match (query.branches.as_slice(), query.branch_scope, &query.path) {
+            ([], BranchScope::All, Some(_)) => {
                 command.arg("HEAD");
             }
-            ([], None) => {
+            ([], BranchScope::All, None) => {
                 command.args(["--exclude=refs/stash", "--all"]);
             }
-            (branches, _) => {
+            ([], BranchScope::Local, _) => {
+                command.arg("--branches");
+            }
+            ([], BranchScope::Remote, _) => {
+                command.arg("--remotes");
+            }
+            (branches, _, _) => {
                 command.arg("--end-of-options").args(branches);
             }
         }

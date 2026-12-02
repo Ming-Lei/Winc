@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cpui_render::Rect;
-use winc_editor::git::{Branch, Status};
+use winc_editor::git::{Branch, BranchScope, Status};
 use winc_i18n::t;
 
 use super::{TagOp, local_name};
@@ -35,6 +35,8 @@ pub enum GitAnchor {
     Status,
     /// Git 日志的分支筛选按钮下方。
     Log,
+    /// 与分支比较时居于窗口上方中央的分支或标签选择器。
+    Compare,
 }
 
 /// 选择面板里除了各行以外可以点的地方。
@@ -95,6 +97,10 @@ const STATUS_PICKER_W: f32 = crate::theme::DEFAULT_PANEL_WIDTH - 16.0;
 pub enum BranchRow {
     /// 清除日志的分支筛选。
     All,
+    /// 日志仅筛选本地分支。
+    LocalAll,
+    /// 日志仅筛选远程分支。
+    RemoteAll,
     /// 可以收起的「最近」或「本地」一组，默认展开。
     Locals {
         /// 是否是「最近」一组。
@@ -154,7 +160,9 @@ impl BranchRow {
     /// 分支的下标按各自所在的列表解释：`self` 是 `old` 的，`other` 是 `new` 的。
     fn same(&self, other: &BranchRow, old: &[Branch], new: &[Branch]) -> bool {
         match (self, other) {
-            (BranchRow::All, BranchRow::All) => true,
+            (BranchRow::All, BranchRow::All)
+            | (BranchRow::LocalAll, BranchRow::LocalAll)
+            | (BranchRow::RemoteAll, BranchRow::RemoteAll) => true,
             (BranchRow::Remotes { .. }, BranchRow::Remotes { .. }) => true,
             (BranchRow::Locals { recent: a, .. }, BranchRow::Locals { recent: b, .. }) => a == b,
             (BranchRow::Tags { .. }, BranchRow::Tags { .. }) => true,
@@ -602,6 +610,15 @@ impl App {
             (self.overlays.picker.fold.as_ref())
                 .map_or(h, |fold| fold.clock.between(fold.before.height, h))
         };
+        if self.overlays.picker.anchor == GitAnchor::Compare {
+            let y = crate::theme::TOP_BAR_END + 16.0;
+            let room = (window.bottom() - 16.0 - y).max(chrome + PICKER_ROW);
+            let w = GIT_PICKER_WIDTH.1.min(most);
+            let h = height(chrome + list(room));
+            let x = (window.x + (window.w - w) / 2.0).max(8.0);
+            self.layout.picker = Rect::new(x, y, w, h);
+            return;
+        }
         if self.overlays.picker.anchor == GitAnchor::Status {
             // 从状态栏往上展开：底边贴着分支名的上沿，右边和它对齐，放不下时往左挪。
             let Some(&(item, _)) =
@@ -722,6 +739,11 @@ impl App {
         self.branch_picker_from(GitAnchor::Log)
     }
 
+    /// 是否为文件与分支比较的选择器：选中的分支或标签用于与当前文件比较，不切换分支。
+    pub(crate) fn picker_compares_branch(&self) -> bool {
+        self.branch_picker_from(GitAnchor::Compare)
+    }
+
     /// 返回选择面板底栏的高度（逻辑像素）：只有列出工作树时有底栏。
     pub(crate) fn git_picker_footer(&self) -> f32 {
         if self.picker_lists_worktrees() {
@@ -733,7 +755,7 @@ impl App {
 
     /// 搜索框下面有没有操作一段（拉取、推送、获取、新建分支、新建工作树）：列出分支时有。
     pub(crate) fn picker_has_actions(&self) -> bool {
-        self.picker_lists_branches() && !self.picker_filters_log()
+        self.picker_lists_branches() && !self.picker_filters_log() && !self.picker_compares_branch()
     }
 
     /// 拉取、推送、获取（`part`）对应的 Git 操作：按住 ⌥ 时拉取换成另一种方式（平时合并时是
@@ -812,6 +834,9 @@ impl App {
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
+        if anchor != GitAnchor::Compare {
+            self.overlays.picker.compare_file = None;
+        }
         self.overlays.picker.anchor = anchor;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
@@ -847,7 +872,7 @@ impl App {
         self.overlays.picker.selected = current
             .or_else(|| {
                 rows.iter()
-                    .position(|row| matches!(row, BranchRow::Branch { .. }))
+                    .position(|row| matches!(row, BranchRow::Branch { .. } | BranchRow::Tag(_)))
             })
             .or_else(|| (!rows.is_empty()).then_some(0))
             .unwrap_or(0);
@@ -859,6 +884,16 @@ impl App {
     /// 返回日志分支筛选中已应用的筛选所在的行；筛选的分支已不在列表中（如已删除）时返回
     /// 「全部」一行，回车即清除该筛选。
     fn applied_log_filter_row(&self, rows: &[BranchRow]) -> Option<usize> {
+        if let Some(scope) = self.log_branch_scope() {
+            let target = match scope {
+                BranchScope::All => BranchRow::All,
+                BranchScope::Local => BranchRow::LocalAll,
+                BranchScope::Remote => BranchRow::RemoteAll,
+            };
+            if let Some(pos) = rows.iter().position(|row| *row == target) {
+                return Some(pos);
+            }
+        }
         let filter = self.log_branch_filter();
         let applied = rows.iter().position(|row| match row {
             BranchRow::Branch { index, .. } => {
@@ -915,16 +950,27 @@ impl App {
             toggled: &self.git.branch_folders,
             tags: &self.git.tags,
         });
+        if self.picker_compares_branch() {
+            return without_recent(rows)
+                .into_iter()
+                .filter(|r| !matches!(r, BranchRow::Create(_)))
+                .collect();
+        }
         if !self.picker_filters_log() {
             return rows;
         }
-        // 日志的分支筛选：与平时同样的分组、目录（日志左侧的分支面板也是这样），最上面是「全部
-        // 分支」；没有「最近」一组（见 `without_recent`），筛选不新建分支。
-        let all = query.is_empty().then_some(BranchRow::All);
+        // 日志的分支筛选：与平时同样的分组、目录（日志左侧的分支面板也是这样），最上面是
+        // 「全部分支」「本地分支」「远程分支」，没有「最近」一组（见 `without_recent`），
+        // 筛选不新建分支。
+        let scopes: &[BranchRow] = if query.is_empty() {
+            &[BranchRow::All, BranchRow::LocalAll, BranchRow::RemoteAll]
+        } else {
+            &[]
+        };
         let rows = rows
             .into_iter()
             .filter(|r| !matches!(r, BranchRow::Create(_)));
-        all.into_iter().chain(rows).collect()
+        scopes.iter().cloned().chain(rows).collect()
     }
 
     fn set_branch_rows(&mut self, rows: Vec<BranchRow>) {
@@ -954,19 +1000,71 @@ impl App {
         let row = (self.overlays.picker.branch_rows.as_ref())
             .and_then(|rows| rows.get(self.overlays.picker.selected))
             .cloned();
-        // 日志的分支筛选：选分支、标签只看它的提交，「全部分支」看全部；组、目录仍然展开、收起。
-        if self.picker_filters_log() {
+        // 文件与分支比较：选分支或标签后与目标文件比较，分组和目录仍然展开或收起。读取时写出
+        // 完整的引用名：短名称在标签、本地分支、远程分支同名时按 Git 的顺序解析，可能指向别处。
+        if self.picker_compares_branch() {
             let chosen = match &row {
-                Some(BranchRow::All) => Some(None),
-                Some(BranchRow::Branch { index, .. }) => {
-                    self.git.branches.get(*index).map(|b| Some(b.name.clone()))
+                Some(BranchRow::Branch { index, .. }) => self.git.branches.get(*index).map(|b| {
+                    let kind = if b.remote { "remotes" } else { "heads" };
+                    (format!("refs/{kind}/{}", b.name), b.name.clone())
+                }),
+                Some(BranchRow::Tag(index)) => self
+                    .git
+                    .tags
+                    .get(*index)
+                    .map(|tag| (format!("refs/tags/{tag}"), tag.clone())),
+                _ => None,
+            };
+            if let Some((rev, label)) = chosen {
+                let target = self.overlays.picker.compare_file.take();
+                self.close_picker();
+                if let Some((root, path)) = target {
+                    self.compare_file_with_branch(root, path, rev, label);
                 }
-                Some(BranchRow::Tag(index)) => self.git.tags.get(*index).map(|t| Some(t.clone())),
+                return;
+            }
+            if matches!(
+                row,
+                Some(
+                    BranchRow::Create(_)
+                        | BranchRow::All
+                        | BranchRow::LocalAll
+                        | BranchRow::RemoteAll
+                )
+            ) {
+                return;
+            }
+        }
+        // 日志的分支筛选：选分支、标签只看它的提交，选范围行按全部、仅本地或仅远程筛选，
+        // 组、目录仍然展开或收起。
+        if self.picker_filters_log() {
+            let scope = match &row {
+                Some(BranchRow::All) => Some(BranchScope::All),
+                Some(BranchRow::LocalAll) => Some(BranchScope::Local),
+                Some(BranchRow::RemoteAll) => Some(BranchScope::Remote),
+                _ => None,
+            };
+            if let Some(scope) = scope {
+                self.close_picker();
+                self.change_log_query(|q| {
+                    q.branches.clear();
+                    q.branch_scope = scope;
+                });
+                return;
+            }
+            let chosen = match &row {
+                Some(BranchRow::Branch { index, .. }) => {
+                    self.git.branches.get(*index).map(|b| b.name.clone())
+                }
+                Some(BranchRow::Tag(index)) => self.git.tags.get(*index).cloned(),
                 _ => None,
             };
             if let Some(branch) = chosen {
                 self.close_picker();
-                self.change_log_query(|q| q.branches = branch.into_iter().collect());
+                self.change_log_query(|q| {
+                    q.branch_scope = BranchScope::All;
+                    q.branches = vec![branch];
+                });
                 return;
             }
             if matches!(row, Some(BranchRow::Create(_))) {
@@ -984,7 +1082,7 @@ impl App {
             Some(BranchRow::Folder { remote, path, .. }) => self.toggle_branch_folder(remote, path),
             Some(BranchRow::Branch { index, .. }) => self.pick_branch(index),
             Some(BranchRow::Create(name)) => self.create_branch_from_picker(name, None),
-            Some(BranchRow::All) | None => {}
+            Some(BranchRow::All | BranchRow::LocalAll | BranchRow::RemoteAll) | None => {}
         }
     }
 
@@ -1073,7 +1171,7 @@ impl App {
             (BranchRow::Tags { open, .. }, _) if open != right => {
                 self.toggle_branch_folder(false, String::new());
             }
-            (BranchRow::Tag(index), true) => {
+            (BranchRow::Tag(index), true) if !self.picker_compares_branch() => {
                 self.open_branch_row_menu(MenuTarget::TagOps(index));
             }
             (
@@ -1082,7 +1180,7 @@ impl App {
                 },
                 _,
             ) if open != right => self.toggle_branch_folder(remote, path),
-            (BranchRow::Branch { index, .. }, true) => {
+            (BranchRow::Branch { index, .. }, true) if !self.picker_compares_branch() => {
                 self.open_branch_row_menu(MenuTarget::BranchOps(index));
             }
             (

@@ -16,6 +16,20 @@ use crate::layout::{DialogLayout, DialogPart, QUESTION_LINE_H, REBASE_PILL_W, RE
 
 /// 绘制对话框：遮罩，再绘制卡片（淡入途中按 [`draw_moving_card`] 整张叠上去）。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
+    // 连接、克隆对话框的主按钮随进度换字，按字定宽：宽度变了在这里开始过渡。克隆中按进度最长
+    // 的字定宽，百分比变化时按钮不跟着伸缩。
+    let confirm = (app.overlays.form_dialog.as_ref()).and_then(|dialog| match dialog.kind {
+        FormKind::Connect => Some(app.form_plan(dialog).confirm.to_owned()),
+        FormKind::Clone(_) if dialog.running.is_some() => {
+            Some(t!("git-clone-progress", percent = 100))
+        }
+        FormKind::Clone(_) => Some(t!("git-clone-button").to_owned()),
+        _ => None,
+    });
+    if let Some(text) = confirm {
+        let w = fitted_button_w(frame, app.fonts.ui, &text);
+        app.track_confirm_width(w.ceil());
+    }
     let layout = app.dialog_layout();
     let p = &*app.palette;
     match app.motion.dialog_card.motion {
@@ -113,7 +127,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::AddRepository => {
             return draw_question(app, frame, layout);
         }
-        FormKind::Clone => return draw_clone(app, frame, layout),
+        FormKind::Clone(_) => return draw_clone(app, frame, layout),
         FormKind::Rebase(ref form) if form.reword => return draw_reword(app, frame, layout),
         FormKind::Rebase(_) => return draw_rebase(app, frame, layout),
     };
@@ -768,7 +782,11 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let closing = hover == Some(DialogPart::Close);
     draw_button(frame, p, close, card, closing, false);
     icons::close(frame, center(close), 7.0, p.text_muted, close);
-    let labels = [t!("git-clone-url"), t!("common-dialog-location")];
+    let labels = [
+        t!("git-clone-url"),
+        t!("common-dialog-name"),
+        t!("common-dialog-location"),
+    ];
     for (rect, text) in layout.labels.iter().zip(labels) {
         let w = frame.measure(Font::ui(app.fonts.ui), text);
         ui_text(
@@ -790,6 +808,8 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         &plan,
         placeholder,
     );
+    let hint = app.clone_name_hint();
+    draw_field(app, frame, layout.second, DialogPart::Second, &plan, &hint);
     if let Some((rect, change)) = layout.location {
         draw_location(app, frame, layout, rect, change, &plan, false);
     }
@@ -802,13 +822,23 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         true,
         hover,
     );
-    let confirm = if running {
-        t!("git-clone-running")
-    } else {
-        plan.confirm
-    };
-    let enabled = plan.enabled && !running;
-    draw_action(app, frame, layout.confirm, confirm, true, enabled, hover);
+    // 克隆中主按钮显示总进度：按比例铺强调色；进度还没开始（远端计数、压缩）时写「正在克隆…」。
+    match app.clone_progress().filter(|_| running) {
+        Some(percent) => {
+            let text = t!("git-clone-progress", percent = percent);
+            let fraction = f32::from(percent) / 100.0;
+            draw_progress_button(app, frame, layout.confirm, &text, fraction);
+        }
+        None => {
+            let confirm = if running {
+                t!("git-clone-running")
+            } else {
+                plan.confirm
+            };
+            let enabled = plan.enabled && !running;
+            draw_action(app, frame, layout.confirm, confirm, true, enabled, hover);
+        }
+    }
     if let Some(error) = error {
         draw_error(app, frame, layout, &error);
     }
@@ -859,8 +889,16 @@ fn draw_error(app: &App, frame: &mut Frame<'_>, layout: &DialogLayout, error: &s
     for c in text.chars() {
         let w = frame.measure(Font::ui(size), c.encode_utf8(&mut [0; 4]));
         if width + w > room && lines.len() < 2 {
-            lines.push(String::new());
-            width = 0.0;
+            // 拉丁文字在空格处换行，不拆开单词；没有空格（例如中文）时在放不下的字处换行。
+            let line = lines.last_mut().map(std::mem::take).unwrap_or_default();
+            let (head, tail) = match line.rfind(' ') {
+                Some(at) if c != ' ' && at > 0 => (&line[..at], &line[at + 1..]),
+                _ => (line.as_str(), ""),
+            };
+            let last = lines.len() - 1;
+            lines[last] = head.to_owned();
+            lines.push(tail.to_owned());
+            width = frame.measure(Font::ui(size), tail);
         }
         width += w;
         if let Some(line) = lines.last_mut() {
@@ -889,6 +927,7 @@ fn draw_field(
     placeholder: &str,
 ) {
     let p = &*app.palette;
+    let problem_in = plan.problem_in.unwrap_or(DialogPart::Branch);
     let focused = app.focus == crate::app::Focus::Dialog
         && app
             .overlays
@@ -901,7 +940,7 @@ fn draw_field(
         rect,
         p.editor_bg,
         focused,
-        focused && part == DialogPart::Branch && plan.problem.is_some(),
+        focused && part == problem_in && plan.problem.is_some(),
     );
     // 右端有选择按钮的输入框，文字让出按钮的位置。
     let button = (app.dialog_layout().choose).filter(|_| part == DialogPart::Third);
@@ -912,8 +951,8 @@ fn draw_field(
     if let Some(button) = button {
         area.w = (button.x - 8.0 - area.x).max(0.0);
     }
-    // 原因只写在第一个输入框里，第二个输入框留给输入的内容。
-    if let Some(problem) = plan.problem.as_ref().filter(|_| part == DialogPart::Branch) {
+    // 原因只写在一个输入框里（默认第一个），其余输入框留给输入的内容。
+    if let Some(problem) = plan.problem.as_ref().filter(|_| part == problem_in) {
         let size = app.fonts.ui_small;
         let text = ellipsize(frame, problem, size, (area.w * 0.6).round());
         let w = frame.measure(Font::ui(size), &text);

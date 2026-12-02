@@ -25,7 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cpui_render::{Font, Stroke};
 use winc_core::graph::GraphRow;
 use winc_editor::git::log::LogView;
-use winc_editor::git::{Change, Commit, Ref};
+use winc_editor::git::{BranchScope, Change, Commit, Ref};
 use winc_i18n::t;
 
 use crate::app::Focus;
@@ -117,7 +117,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     let pills = match app.log_document(id).and_then(|d| d.log.as_deref()) {
         Some(view) => {
             // 放不下时各下拉只写名字（见 `draw_header`）。
-            let room = header_limit(&parts) - (search.right() + LOG_FILTER_GAP);
+            let room = parts.header_limit() - (search.right() + LOG_FILTER_GAP);
             let chip = file_chip(app, frame, &view.query).map_or(0.0, |(_, w)| w + 4.0);
             let full = log_pills(app, frame, &view.query, false);
             let need = full.iter().map(|e| e.width + 4.0).sum::<f32>() + chip;
@@ -269,7 +269,7 @@ fn draw_header(
     let pill_h = search.h;
     let y = search.y;
     // 刷新和「⋯」总在右端；左边的各项画到它们之前为止，放不下的不画。
-    let limit = header_limit(parts);
+    let limit = parts.header_limit();
 
     // 各个下拉框，宽度和文字随筛选条件过渡（`log_pills`）。
     for row in pills {
@@ -342,20 +342,26 @@ fn draw_header(
         x = rect.right() + 4.0;
     }
 
-    // 右端为刷新按钮（边长 24 逻辑像素），左边依次是「⋯」和提交数。
-    let size = 24.0;
-    let refresh = Rect::new(
-        header.right() - 10.0 - size,
-        header.y + (header.h - size) / 2.0,
-        size,
-        size,
-    );
+    // 右端依次为详情栏开关、刷新按钮、「⋯」和提交数。
+    let details_toggle = parts.header_tool(0);
+    let hovered = app.pointer.hover == Hover::Log(LogTarget::DetailsToggle);
+    let details_on =
+        app.state.log_details.unwrap_or(true) && parts.details.w > 0.0 && parts.details.h > 0.0;
+    draw_button(frame, p, details_toggle, header, hovered, details_on);
+    let ink = if hovered || details_on {
+        p.text
+    } else {
+        p.text_muted
+    };
+    icons::panel(frame, center(details_toggle), !parts.stacked, ink, header);
+    hits.push((details_toggle, LogTarget::DetailsToggle));
+    let refresh = parts.header_tool(1);
     let hovered = app.pointer.hover == Hover::Log(LogTarget::Refresh);
     draw_button(frame, p, refresh, header, hovered, false);
     icons::refresh(frame, center(refresh), p.text_muted, refresh);
     hits.push((refresh, LogTarget::Refresh));
     // 刷新按钮左边是「⋯」：选择列表显示哪几列。
-    let options = Rect::new(refresh.x - 4.0 - size, refresh.y, size, size);
+    let options = parts.header_tool(2);
     let hovered = app.pointer.hover == Hover::Log(LogTarget::Columns);
     draw_button(frame, p, options, header, hovered, false);
     icons::more(frame, center(options), p.text_muted, options);
@@ -365,7 +371,9 @@ fn draw_header(
     // 重新读取时列表仍为旧数据（`stale`），超过 `LOADING_DELAY`（300 ms）仍未返回才显示正在刷新；
     // 多数读取在此之前完成，立即显示提示再恢复提交数会产生一次闪烁。
     let quiet = app.log_list_quiet();
-    let note = if view.stale && !quiet {
+    let note = if app.log_seeking() {
+        t!("git-log-loading-target", count = count)
+    } else if view.stale && !quiet {
         t!("git-log-refreshing").to_owned()
     } else if app.log_loading(view) && count == 0 {
         if quiet {
@@ -400,11 +408,6 @@ fn draw_header(
             hits.push((rect, LogTarget::ClearFilters));
         }
     }
-}
-
-/// 标题栏左边各项最远画到的位置：「⋯」按钮左边留 8 逻辑像素（按钮的位置见 `draw_header`）。
-fn header_limit(parts: &LogParts) -> f32 {
-    parts.header.right() - 10.0 - 24.0 - 4.0 - 24.0 - 8.0
 }
 
 /// 文件历史标题栏中显示所查看文件的标签：文字和宽度；不是文件历史时为 `None`。
@@ -443,7 +446,10 @@ fn draw_divider(app: &App, frame: &mut Frame<'_>, list: Rect, hits: &mut Vec<(Re
 /// 筛选下拉 `pill` 的目标、名字，以及是否在按它筛选。
 fn pill_info(pill: LogPill, query: &LogQuery) -> (LogTarget, &'static str, bool) {
     let (name, on) = match pill {
-        LogPill::Branch => (t!("git-log-filter-branch"), !query.branches.is_empty()),
+        LogPill::Branch => (
+            t!("git-log-filter-branch"),
+            !query.branches.is_empty() || query.branch_scope != BranchScope::All,
+        ),
         LogPill::Author => (t!("git-log-filter-author"), !query.authors.is_empty()),
         LogPill::Date => (t!("git-log-filter-date"), query.since_days.is_some()),
         LogPill::Path => (t!("git-log-filter-path"), !query.paths.is_empty()),
@@ -463,10 +469,12 @@ fn log_pills(
     let all = t!("git-log-filter-all");
     let size = app.fonts.ui_small;
     let value = |pill| match pill {
-        LogPill::Branch => match query.branches.as_slice() {
-            [] => all.to_owned(),
-            [one] => one.clone(),
-            many => t!("git-log-filter-branches", count = many.len()),
+        LogPill::Branch => match (query.branches.as_slice(), query.branch_scope) {
+            ([], BranchScope::All) => all.to_owned(),
+            ([], BranchScope::Local) => t!("git-log-filter-local").to_owned(),
+            ([], BranchScope::Remote) => t!("git-log-filter-remote").to_owned(),
+            ([one], _) => one.clone(),
+            (many, _) => t!("git-log-filter-branches", count = many.len()),
         },
         // 按自己的邮箱筛选时写「我」。
         LogPill::Author => match query.authors.as_slice() {
@@ -766,12 +774,19 @@ fn draw_list(
         hits.push((band.intersect(list), LogTarget::Row(i)));
     }
 
-    // 详情在列表下方时，两者之间是一道横线，不能拖动。
-    if parts.stacked {
-        let line = Rect::new(list.x, list.bottom() - 1.0, list.w, 1.0);
-        frame.rect(line, p.separator);
-    } else {
-        draw_divider(app, frame, list, hits);
+    // 详情栏收起时不画分隔线，在列表下方时画一道横线且不可拖动。
+    if parts.details.w > 0.0 && parts.details.h > 0.0 {
+        if parts.stacked {
+            let line = Rect::new(list.x, list.bottom() - 1.0, list.w, 1.0);
+            frame.rect(line, p.separator);
+        } else if app.log_details_shown() >= 1.0 {
+            draw_divider(app, frame, list, hits);
+        } else {
+            frame.rect(
+                Rect::new(list.right() - 1.0, list.y, 1.0, list.h),
+                p.separator,
+            );
+        }
     }
     // 作者一列的左边缘：左右拖动改宽度，悬停、拖动时画一道强调色的竖线。
     if columns.author.is_some() {

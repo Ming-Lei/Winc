@@ -309,6 +309,7 @@ impl Cx<'_, '_> {
             out.push(Item::Link {
                 rect: pill,
                 url: format!("{}{id:x}", super::DETAILS).into(),
+                text: None,
             });
             h + TOGGLE_ROW
         } else {
@@ -419,7 +420,7 @@ impl Cx<'_, '_> {
                 h: 0.0,
             };
         }
-        let (word, line) = self.measure(&inline, para);
+        let (word, line, _) = self.measure(&inline, para);
         let w = line.min(max).max(word.min(max)).ceil();
         let piece = self.isolated(|cx, out| cx.flow_at(&inline, 0.0, 0.0, w, para, out));
         let h = piece.height;

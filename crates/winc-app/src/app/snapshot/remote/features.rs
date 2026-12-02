@@ -5,10 +5,10 @@ use std::os::unix::ffi::OsStrExt;
 use super::*;
 
 /// 远端工作区中的各项功能：快速打开、全局搜索、跳转定义、查找引用、复制路径、比较文件、
-/// 外部修改后的重读和打开不存在的文件。由
-/// [`super::a_folder_on_a_connected_host_opens_as_the_workspace`] 调用，原因同
-/// [`super::folders_on_a_remote_host_are_not_taken_for_files`]。
-pub(super) fn features_work_in_a_remote_workspace() {
+/// 外部修改后的重读和打开不存在的文件。
+#[test]
+fn features_work_in_a_remote_workspace() {
+    let _connections = remote_test();
     let dir = search_folder("remote-features").canonicalize().unwrap();
     for file in ["nest/b/c/file.rs", "nest/d/e/other.rs"] {
         std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
@@ -33,13 +33,15 @@ pub(super) fn features_work_in_a_remote_workspace() {
     assert!(text.starts_with("File: src/generated.o\n"));
 
     // 快速打开：文件表在后台线程上经连接列出。测试中没有事件循环，这里显式在后台建立。
-    app.overlays.picker.index = winc_editor::FileIndex::spawn(&root, || {});
+    let (indexed, ready) = std::sync::mpsc::channel();
+    app.overlays.picker.index = winc_editor::FileIndex::spawn(&root, move || {
+        let _ = indexed.send(());
+    });
     app.open_picker();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while app.overlays.picker.index.is_empty() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        app.picker_indexed();
-    }
+    let timeout = std::time::Duration::from_secs(10);
+    ready.recv_timeout(timeout).expect("等待文件表建立超时");
+    app.picker_indexed();
+    assert!(!app.overlays.picker.index.is_empty());
     app.overlays.picker.input.set_text("cfg");
     app.picker_refresh();
     let picker = &app.overlays.picker;
@@ -52,10 +54,13 @@ pub(super) fn features_work_in_a_remote_workspace() {
     let (fresh, stale) = (root.join("src/fresh.rs"), root.join("src/stale.rs"));
     app.history.files.insert(0, stale.clone());
     app.picker_touched(vec![fresh, stale.clone()]);
-    while !app.overlays.picker.index.is_ready() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
+    loop {
+        ready.recv_timeout(timeout).expect("等待文件表更新超时");
+        app.picker_indexed();
+        if app.overlays.picker.index.is_ready() {
+            break;
+        }
     }
-    app.picker_indexed();
     assert!(!app.history.files.contains(&stale));
     app.open_picker();
     app.overlays.picker.input.set_text("fresh");
@@ -80,6 +85,10 @@ pub(super) fn features_work_in_a_remote_workspace() {
     assert!(!names(&app).iter().any(|name| name == "file.rs"));
 
     // 全局搜索在那台主机上的文件中进行。
+    let finish_search = |app: &mut App| {
+        app.panels.global.engine.wait();
+        app.poll_global();
+    };
     app.set_sidebar_view(SidebarView::Search);
     app.panels.global.query.insert("load_config");
     app.run_global_search();

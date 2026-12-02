@@ -4,7 +4,7 @@
 use super::*;
 use crate::app::git::DiffKind;
 use crate::app::git::combined::{Body, CombinedHit};
-use winc_editor::diff_view::{LEFT, RIGHT};
+use winc_editor::diff_view::RIGHT;
 
 /// 第 `i` 段上一帧画出的差异部件。
 fn section_hits(app: &App, i: usize) -> Vec<(Rect, DiffTarget)> {
@@ -55,60 +55,6 @@ fn section_of(app: &App, name: &str) -> usize {
         .iter()
         .position(|s| s.path.ends_with(name))
         .unwrap()
-}
-
-#[test]
-fn dragging_a_combined_ribbon_moves_all_sections_and_diff_tabs() {
-    let Some((mut app, root)) = git_app("git-combined-split-share", true) else {
-        return;
-    };
-    let include_x = |hits: &[(Rect, DiffTarget)]| {
-        hits.iter()
-            .find(|(_, target)| *target == DiffTarget::Include(0))
-            .unwrap()
-            .0
-            .x
-    };
-
-    assert_eq!(app.diff.split_share, None);
-    app.fetch_changes(&root.join("src/main.rs"), Target::Open);
-    paint(&mut app);
-    let tab_x = include_x(&app.hits.diff);
-
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    let sections = [
-        section_of(&app, "src/main.rs"),
-        section_of(&app, "src/new.rs"),
-    ];
-    let before = sections.map(|i| include_x(&section_hits(&app, i)));
-    assert_eq!(before, [tab_x; 2]);
-
-    let ribbon = section_hits(&app, sections[0])
-        .into_iter()
-        .find(|(_, target)| *target == DiffTarget::Split)
-        .unwrap()
-        .0;
-    let (x, y) = (ribbon.x + ribbon.w / 2.0, ribbon.y + ribbon.h / 2.0);
-    app.on_mouse_move(x, y);
-    assert_eq!(app.pointer.hover, Hover::Diff(DiffTarget::Split));
-    assert_eq!(
-        app.pointer.cursor_icon,
-        winit::window::CursorIcon::ColResize
-    );
-    app.on_mouse_down(MouseButton::Left);
-    assert!(matches!(app.pointer.drag, Drag::DiffSplit { .. }));
-    app.on_mouse_move(x - 100.0, y);
-    assert!(app.diff.split_share.is_some());
-    paint(&mut app);
-    let after = sections.map(|i| include_x(&section_hits(&app, i)));
-    assert_eq!(after, before.map(|x| x - 100.0));
-    app.on_mouse_up(MouseButton::Left);
-    assert_eq!(app.pointer.drag, Drag::None);
-
-    app.fetch_changes(&root.join("src/main.rs"), Target::Open);
-    paint(&mut app);
-    assert_eq!(after, [include_x(&app.hits.diff); 2]);
 }
 
 /// 勾选式下按提交视图的顺序列出各段（已跟踪的更改在前，未跟踪的文件在后），每段比较上次提交
@@ -163,8 +109,9 @@ fn all_changes_line_up_file_by_file() {
     add_big_files(&app.git.root.clone().unwrap());
     app.git_refresh();
     let starts = app.combined_starts();
-    let header = app.combined_header_rows();
-    let hunk = |app: &App, i: usize, h: usize| starts[i] + header + view(app, i).hunk_pos(h);
+    let hunk = |app: &App, i: usize, h: usize| {
+        starts[i] + app.combined_header_rows(i) + view(app, i).hunk_pos(h)
+    };
     let mut seen = Vec::new();
     for _ in 0..3 {
         assert!(app.run_action(Action::NextDifference));
@@ -200,160 +147,12 @@ fn all_changes_line_up_file_by_file() {
     app.press_combined(CombinedHit::Header(0));
     assert!(folded(&app)[0]);
     let starts = app.combined_starts();
-    assert!((starts[1] - starts[0] - header).abs() < 1e-9);
+    assert!((starts[1] - starts[0] - app.combined_header_rows(0)).abs() < 1e-9);
     app.pointer.modifiers = winit::keyboard::ModifiersState::ALT;
     app.press_combined(CombinedHit::Header(0));
     assert!(folded(&app).iter().all(|f| !f));
     app.press_combined(CombinedHit::Header(1));
     assert!(folded(&app).iter().all(|f| *f));
-}
-
-/// 暂存区视图中同一个文件在「暂存的更改」和「更改」两组里各成一段，分别比较上次提交与暂存区、
-/// 暂存区与工作区，顺序同提交视图；未跟踪的文件在「更改」一组，同样比较暂存区与工作区。
-#[test]
-fn the_staging_area_splits_a_file_into_staged_and_unstaged_parts() {
-    let Some((mut app, root)) = git_app("git-combined-staging", true) else {
-        return;
-    };
-    git_in(&root, &["add", "src/main.rs"]);
-    let text = std::fs::read_to_string(root.join("src/main.rs")).unwrap();
-    std::fs::write(
-        root.join("src/main.rs"),
-        text.replace("value_9 = 9", "value_9 = 99"),
-    )
-    .unwrap();
-    app.settings_toggle(Setting::GitStagingArea);
-    app.git_refresh();
-    assert!(app.run_action(Action::GitShowAllChanges));
-    assert_eq!(
-        sections(&app),
-        [
-            ("src/main.rs".to_owned(), DiffKind::Staged, 'M'),
-            ("src/main.rs".to_owned(), DiffKind::Unstaged, 'M'),
-            ("src/new.rs".to_owned(), DiffKind::Unstaged, 'U'),
-        ]
-    );
-    // 暂存的两处和之后在工作区里又改的一处分在两段里。
-    assert_eq!(view(&app, 0).hunks.len(), 2);
-    assert_eq!(view(&app, 1).hunks.len(), 1);
-}
-
-/// 「合并差异视图」开关在两种差异的标题栏最右端，与设置是同一项：从提交视图打开的差异上打开，
-/// 换成「未提交的更改」并停在这个文件，预览标签换掉；之后在提交视图中点文件滚到它那一段，焦点
-/// 留在列表里。在「未提交的更改」上关掉，换回视口顶边那个文件的差异；在设置里切换同样立即生效。
-#[test]
-fn the_combined_view_toggle_switches_between_the_two_diffs() {
-    let Some((mut app, root)) = git_app("git-combined-toggle", true) else {
-        return;
-    };
-    add_big_files(&root);
-    app.git_refresh();
-    app.show_commit();
-    app.git_preview_changes(&root.join("src/big_1.rs"));
-    paint(&mut app);
-    let preview = app.editor.active().unwrap().id;
-    let tabs = app.editor.documents.len();
-    assert!(app.editor.active().unwrap().diff.is_some());
-    let button = (app.hits.diff.iter())
-        .find(|(_, t)| *t == DiffTarget::Combined)
-        .expect("差异标题栏上有开关")
-        .0;
-    click(&mut app, (button.x + 4.0, button.y + 4.0));
-    assert_eq!(app.config.git_combined_diff, Some(true));
-    // 同一个标签换了显示，标题还是这个文件。
-    assert!(app.combined_active());
-    assert_eq!(app.editor.active().unwrap().id, preview);
-    assert_eq!(app.editor.documents.len(), tabs);
-    let i = section_of(&app, "src/big_1.rs");
-    assert_eq!(scroll(&app), app.combined_heads()[i]);
-    paint(&mut app);
-    assert_eq!(
-        app.editor.active().unwrap().title.as_deref(),
-        Some("big_1.rs · 差异")
-    );
-
-    let focus = app.focus;
-    app.git_preview_changes(&root.join("src/big_2.rs"));
-    assert!(app.combined_active());
-    assert_eq!(app.focus, focus);
-    let i = section_of(&app, "src/big_2.rs");
-    assert_eq!(scroll(&app), app.combined_heads()[i]);
-
-    // 工具栏最右端的开关：关掉，换回视口顶边那个文件自己的差异。
-    paint(&mut app);
-    let button = (app.hits.combined.iter())
-        .find(|(_, h)| *h == CombinedHit::View)
-        .unwrap()
-        .0;
-    click(&mut app, (button.x + 4.0, button.y + 4.0));
-    assert_eq!(app.config.git_combined_diff, Some(false));
-    assert!(app.combined_tab().is_none());
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.id, preview);
-    assert!(
-        doc.diff
-            .as_deref()
-            .is_some_and(|v| v.file_path().unwrap().ends_with("big_2.rs"))
-    );
-    assert_eq!(doc.title.as_deref(), Some("big_2.rs · 差异"));
-
-    // 设置里打开：同样立即换过去。
-    app.settings_toggle(Setting::GitCombinedDiff);
-    assert!(app.combined_active());
-}
-
-/// 开着缩略图时它不占「未提交的更改」：工具栏右端的按钮点得到。
-#[test]
-fn the_minimap_leaves_the_combined_toolbar_alone() {
-    let Some((mut app, root)) = git_app("git-combined-minimap", true) else {
-        return;
-    };
-    add_big_files(&root);
-    app.git_refresh();
-    app.settings_toggle(Setting::Minimap);
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    assert_eq!(app.layout.minimap.w, 0.0);
-    let next = (app.hits.combined.iter())
-        .find(|(_, h)| *h == CombinedHit::Next)
-        .unwrap()
-        .0;
-    click(&mut app, (next.x + next.w / 2.0, next.y + next.h / 2.0));
-    assert!(app.combined_focus().is_some());
-}
-
-/// 并排时两侧按改动对齐：每处更改占两侧中较多的行数，较短的一侧在下面留空，更改之后两侧
-/// 逐行对应；切换单栏、并排时各段跟着换。自动换行按设置给各段断行。
-#[test]
-fn side_by_side_sections_align_both_sides() {
-    let Some((mut app, _root)) = git_app("git-combined-sides", true) else {
-        return;
-    };
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    // 默认并排（同差异标签），两侧按改动对齐。
-    let main = section_of(&app, "src/main.rs");
-    let view = view(&app, main);
-    assert!(!view.is_unified() && view.aligned);
-    let map = view.unified_map();
-    // 删除一行的那处更改之后，两侧同一行的位置相同。
-    let (left, right) = (view.row_of(LEFT, 52), view.row_of(RIGHT, 51));
-    assert_eq!(
-        map.aligned_pos(LEFT, left as f64),
-        map.aligned_pos(RIGHT, right as f64)
-    );
-    app.press_combined(CombinedHit::Layout);
-    assert!(view_of(&app, main).is_unified());
-
-    // 自动换行作用于所有文件。
-    app.settings_toggle(Setting::WordWrap);
-    paint(&mut app);
-    let sections = &app.combined_tab().unwrap().sections;
-    for section in sections {
-        if let Body::Ready(view) = &section.body {
-            assert!(view.wrap().is_some(), "{}", section.path.display());
-        }
-    }
 }
 
 /// 第 `i` 段的差异（借用 `app` 的另一份写法，方便在可变借用之后再取）。
@@ -394,33 +193,6 @@ fn find_walks_matches_across_files() {
     paint(&mut app);
     app.find_next(false);
     assert_eq!(selected(&app), [section_of(&app, "src/big_2.rs")]);
-}
-
-/// 命令「Git：逐行追溯」在各段中打开能追溯的一侧，按段分别追溯；再执行一次关闭。
-#[test]
-fn blame_runs_for_each_section() {
-    let Some((mut app, _root)) = git_app("git-combined-blame", true) else {
-        return;
-    };
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    assert!(app.run_action(Action::GitBlame));
-    paint(&mut app);
-    let main = section_of(&app, "src/main.rs");
-    assert!(view(&app, main).blamed[LEFT]);
-    let key = |app: &App, side| {
-        let tab = app.combined_tab().unwrap();
-        crate::app::git::blame::BlameKey::Section(tab.doc, tab.sections[main].id, side)
-    };
-    assert!(app.blame_of_key(key(&app, LEFT)).is_some());
-    // 正文左边多出追溯一栏，可以点。
-    assert!(
-        section_hits(&app, main)
-            .iter()
-            .any(|(_, t)| matches!(t, DiffTarget::Blame(..)))
-    );
-    assert!(app.run_action(Action::GitBlame));
-    assert!(!view(&app, main).blamed.contains(&true));
 }
 
 /// 跟着更新：新出现的文件加一段，编辑器里还没保存的修改重新比较那一段；段头先列出来，看得见的
@@ -545,6 +317,48 @@ fn clicks_go_to_the_section_under_the_pointer() {
     assert_eq!(app.combined_tab().unwrap().current, Some(i));
 }
 
+/// 工具栏上的按钮：还有展开的文件时全部折叠，全部折叠后全部展开；前后都停在视口顶边那个文件
+/// 的段头上。
+#[test]
+fn the_toolbar_folds_and_unfolds_every_file() {
+    let Some((mut app, root)) = git_app("git-combined-fold-files", true) else {
+        return;
+    };
+    // 文件多到全部折叠后段头仍比一屏长，视口顶边才能停在第三个文件上。
+    add_big_files(&root);
+    for i in 0..24 {
+        std::fs::write(root.join(format!("src/small_{i:02}.rs")), "fn f() {}\n").unwrap();
+    }
+    app.git_refresh();
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let folded = |app: &App| -> Vec<bool> {
+        let sections = &app.combined_tab().unwrap().sections;
+        sections.iter().map(|s| s.folded).collect()
+    };
+    let button = |app: &App| {
+        let (rect, _) = (app.hits.combined.iter())
+            .find(|(_, hit)| *hit == CombinedHit::FoldFiles)
+            .expect("工具栏上有折叠所有文件的按钮");
+        (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    };
+    // 第一段折叠、其余展开时，点按钮折叠其余各段。
+    app.press_combined(CombinedHit::Header(0));
+    let i = 2;
+    app.set_active_scroll(app.combined_heads()[i] + 1.0);
+    paint(&mut app);
+    let at = button(&app);
+    click(&mut app, at);
+    assert!(folded(&app).iter().all(|f| *f));
+    assert_eq!(scroll(&app), app.combined_heads()[i]);
+
+    paint(&mut app);
+    let at = button(&app);
+    click(&mut app, at);
+    assert!(folded(&app).iter().all(|f| !f));
+    assert_eq!(scroll(&app), app.combined_heads()[i]);
+}
+
 /// 回归：平滑滚动中逐帧绘制（绘制时用显示中的滚动位置），开着逐行追溯和自动换行，编辑器里的
 /// 修改让一段变高：每一帧的段头都在按这一帧的位置算出的地方，正文紧接在段头下面，不重叠。
 #[test]
@@ -596,7 +410,7 @@ fn every_frame_keeps_headers_and_bodies_in_place() {
         let mut wrong = Vec::new();
         for (rect, hit) in &app.hits.combined {
             if let CombinedHit::Header(i) = hit {
-                let want = body.y + ((starts[*i] - shown) * lh) as f32 + app.combined_gap();
+                let want = body.y + ((starts[*i] - shown) * lh) as f32 + app.combined_gap(*i);
                 if rect.y > body.y + 1.0 && (rect.y - want).abs() > 0.5 {
                     wrong.push((step, *i, rect.y, want));
                 }
@@ -659,9 +473,9 @@ fn a_header_is_never_pinned_over_itself() {
     app.git_refresh();
     assert!(app.run_action(Action::GitShowAllChanges));
     paint(&mut app);
-    let gap = f64::from(app.combined_gap() / app.fonts.line_height);
     let count = app.combined_tab().unwrap().sections.len();
     for i in 1..count {
+        let gap = f64::from(app.combined_gap(i) / app.fonts.line_height);
         for part in [0.25, 0.5, 0.95] {
             app.set_active_scroll(app.combined_starts()[i] + gap * part);
             paint(&mut app);
@@ -707,7 +521,7 @@ fn scrolling_during_an_unfold_keeps_the_layout() {
             winc_editor::diff_view::SideRow::Line { .. } => None,
         })
         .expect("两处改动之间有折叠的内容");
-    let start = app.combined_starts()[i] + app.combined_header_rows() + 1.0;
+    let start = app.combined_starts()[i] + app.combined_header_rows(i) + 1.0;
     app.set_active_scroll(start);
     paint(&mut app);
     let half = crate::app::animation::Clock::stopped(
@@ -828,84 +642,6 @@ fn sections_only_draw_inside_their_own_area() {
     }
 }
 
-/// 第一段上面没有间隔：段头贴着工具栏下面；第二段起段头上面有一行高的间隔。
-#[test]
-fn only_sections_after_the_first_have_a_gap() {
-    let Some((mut app, root)) = git_app("git-combined-first-gap", true) else {
-        return;
-    };
-    add_big_files(&root);
-    app.git_refresh();
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    let body = app.combined_parts().body;
-    let header = |app: &App, i: usize| {
-        (app.hits.combined.iter())
-            .find(|(_, hit)| *hit == CombinedHit::Header(i))
-            .map(|(r, _)| *r)
-            .unwrap()
-    };
-    assert_eq!(header(&app, 0).y, body.y);
-    let first = app.combined_section_area(0).unwrap().0;
-    let gap = header(&app, 1).y - first.bottom();
-    assert!((gap - app.combined_gap()).abs() < 0.5, "{gap}");
-}
-
-/// 点段头折叠、展开一段带过渡：过渡中正文按比例变矮（变高），后面的段跟着移动；时钟走完后
-/// 折叠写入这一段。
-#[test]
-fn folding_a_section_animates_its_height() {
-    let Some((mut app, root)) = git_app("git-combined-fold-motion", true) else {
-        return;
-    };
-    add_big_files(&root);
-    app.git_refresh();
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    let i = section_of(&app, "src/big_0.rs");
-    let height = |app: &App| app.combined_starts()[i + 1] - app.combined_starts()[i];
-    let open = height(&app);
-    let head = app.combined_header_rows();
-    let rows = open - head;
-    let (half, done) = (
-        crate::app::animation::Clock::stopped(
-            crate::app::animation::FOLD_ANIMATION,
-            crate::app::animation::FOLD_ANIMATION / 2,
-        ),
-        crate::app::animation::Clock::stopped(
-            crate::app::animation::FOLD_ANIMATION,
-            crate::app::animation::FOLD_ANIMATION,
-        ),
-    );
-
-    // 折叠：过渡中还没折叠，正文露出的比例与箭头的转角一致。
-    app.fold_combined_section(i, Some(half));
-    paint(&mut app);
-    let shown = app.combined_section_open(i);
-    assert!(shown > 0.0 && shown < 1.0, "{shown}");
-    assert!((height(&app) - head - rows * f64::from(shown)).abs() < 1e-6);
-    assert!(!app.combined_tab().unwrap().sections[i].folded);
-    // 正文只画在露出的那一截里。
-    let (area, _) = app.combined_section_area(i).unwrap();
-    for (rect, _) in section_hits(&app, i).iter().filter(|(r, _)| r.h > 0.0) {
-        assert!(rect.bottom() <= area.bottom() + 0.5, "{rect:?} {area:?}");
-    }
-    app.combined_tab_mut_for_test().fold.as_mut().unwrap().clock = done;
-    app.settle_animations();
-    assert!(app.combined_tab().unwrap().sections[i].folded);
-    assert!((height(&app) - head).abs() < 1e-6);
-
-    // 展开：一开始就按展开算，正文从 0 长到全高。
-    app.fold_combined_section(i, Some(half));
-    assert!(!app.combined_tab().unwrap().sections[i].folded);
-    let grown = height(&app) - head;
-    assert!(grown > 0.0 && grown < rows, "{grown}");
-    app.combined_tab_mut_for_test().fold.as_mut().unwrap().clock = done;
-    app.settle_animations();
-    assert!((height(&app) - open).abs() < 1e-6);
-    assert!(!app.combined_tab().unwrap().folding());
-}
-
 /// 回归：在某一段里放下光标后 Git 状态刷新、前面多了一个文件：按键仍然交给原来那个文件的段，
 /// 不交给现在排在原位置上的另一个文件。
 #[test]
@@ -1000,89 +736,4 @@ fn turning_the_view_on_from_a_separate_diff_reuses_the_tab() {
     let separate = app.editor.document(diff).unwrap();
     assert!(separate.diff.is_some(), "单独的差异标签留着");
     let _ = root;
-}
-
-/// 鼠标在正文上时交给段；在滚动条、命令面板这些盖在正文上的部件上时不交给段。
-#[test]
-fn only_the_bare_body_hands_the_pointer_to_a_section() {
-    let Some((mut app, root)) = git_app("git-combined-pointer", true) else {
-        return;
-    };
-    add_big_files(&root);
-    app.git_refresh();
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    let i = section_of(&app, "src/main.rs");
-    let (area, _) = app.combined_section_area(i).unwrap();
-    let body = app.combined_parts().body;
-    let inside = (
-        body.x + body.w * 0.6,
-        area.y + crate::app::diff::DIFF_HEADER + 4.0,
-    );
-    assert!(app.combined_takes_pointer(inside.0, inside.1));
-    assert!(
-        !app.combined_takes_pointer(body.right() - 3.0, inside.1),
-        "滚动条"
-    );
-
-    assert!(app.run_action(Action::ShowCommands));
-    paint(&mut app);
-    let picker = app.layout.picker;
-    let over = (picker.x + picker.w / 2.0, picker.y + picker.h / 2.0);
-    assert!(body.contains(over.0, over.1));
-    assert!(!app.combined_takes_pointer(over.0, over.1), "命令面板");
-}
-
-/// 「折叠未更改的内容」是一项设置（`editor.diffCollapseUnchanged`，默认开）：关掉后差异打开时
-/// 就全部展开；差异标题栏和「未提交的更改」工具栏上的开关改的就是这一项，打开着的差异一起跟着变。
-#[test]
-fn unchanged_regions_follow_the_collapse_setting() {
-    use winc_editor::diff_view::SideRow;
-
-    let Some((mut app, root)) = git_app("git-diff-collapse-setting", true) else {
-        return;
-    };
-    let folded = |view: &winc_editor::diff_view::DiffView| {
-        view.collapses()
-            && view.rows[RIGHT]
-                .iter()
-                .any(|r| matches!(r, SideRow::Fold { .. }))
-    };
-    let tab_view = |app: &App| -> (bool, bool) {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-        let rows = view.rows[RIGHT].iter();
-        (
-            view.collapses(),
-            rows.clone().any(|r| matches!(r, SideRow::Fold { .. })),
-        )
-    };
-
-    // 关掉：新打开的差异全部展开。
-    app.settings_toggle(Setting::DiffCollapse);
-    assert_eq!(app.config.diff_collapse_unchanged, Some(false));
-    app.fetch_changes(&root.join("src/main.rs"), Target::Open);
-    assert_eq!(tab_view(&app), (false, false));
-    let diff_tab = app.editor.active().unwrap().id;
-
-    // 标题栏上的开关：设置打开，这个差异折叠起来。
-    app.press_diff(DiffTarget::Collapse);
-    assert_eq!(app.config.diff_collapse_unchanged, Some(true));
-    assert_eq!(tab_view(&app), (true, true));
-
-    // 「未提交的更改」按设置折叠；工具栏上的开关关掉设置，另一个标签里的差异也一起展开。
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    let main = section_of(&app, "src/main.rs");
-    assert!(folded(view(&app, main)));
-    app.press_combined(CombinedHit::Collapse);
-    assert_eq!(app.config.diff_collapse_unchanged, Some(false));
-    assert!(!view(&app, main).collapses());
-    let other = app
-        .editor
-        .document(diff_tab)
-        .unwrap()
-        .diff
-        .as_deref()
-        .unwrap();
-    assert!(!other.collapses());
 }

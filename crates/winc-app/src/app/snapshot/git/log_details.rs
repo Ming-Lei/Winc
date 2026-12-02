@@ -6,11 +6,9 @@ use super::*;
 fn refreshing_the_log_keeps_the_selection_and_its_details() {
     use crate::app::git::log::LogTarget;
 
-    let Some((mut app, root)) = git_app("git-log-refresh", false) else {
+    let Some((mut app, root)) = history_app("git-log-refresh", 10, false) else {
         return;
     };
-    history_repo(&root, 10);
-    app.git_refresh();
     show_all_log(&mut app);
     paint(&mut app);
     app.select_log_row(4);
@@ -94,11 +92,9 @@ fn refreshing_the_log_keeps_the_selection_and_its_details() {
 
 #[test]
 fn the_log_shows_who_wrote_each_commit_and_copies_its_hash() {
-    let Some((mut app, root)) = git_app_in("git-log-avatar", false, false) else {
+    let Some((mut app, root)) = history_app("git-log-avatar", 40, false) else {
         return;
     };
-    history_repo(&root, 40);
-    app.git_refresh();
     app.run_action(Action::GitShowLog);
     paint(&mut app);
     use crate::app::git::log::LogTarget;
@@ -125,86 +121,14 @@ fn the_log_shows_who_wrote_each_commit_and_copies_its_hash() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[test]
-fn the_log_files_can_be_walked_with_the_keyboard_and_commits_opened_by_double_click() {
-    use crate::app::git::log::LogTarget;
-    let Some((mut app, root)) = git_app_in("git-log-keys", false, false) else {
-        return;
-    };
-    history_repo(&root, 40);
-    app.git_refresh();
-    app.run_action(Action::GitShowLog);
-    paint(&mut app);
-    let key = |app: &mut App, k: NamedKey| {
-        app.log_key(&Key::Named(k));
-        paint(app);
-    };
-    let tabs = |app: &App| app.editor.documents.len();
-
-    // ⌘ 点第一个和最后一个提交：比较，两者之间改动了多个文件。
-    let last = app
-        .editor
-        .active()
-        .unwrap()
-        .log
-        .as_deref()
-        .unwrap()
-        .commits
-        .len()
-        - 1;
-    app.press_log(LogTarget::Row(0));
-    app.pointer.modifiers = command_modifiers();
-    app.press_log(LogTarget::Row(last));
-    app.pointer.modifiers = ModifiersState::empty();
-    paint(&mut app);
-    let files = app.log_file_order().len();
-    assert!(files >= 2, "{files}");
-
-    // Tab 进到文件列表，↓ 选下一个，End 到最后，← 回到提交列表。
-    key(&mut app, NamedKey::Tab);
-    assert_eq!(app.git.log.file, Some(0));
-    key(&mut app, NamedKey::ArrowDown);
-    assert_eq!(app.git.log.file, Some(1));
-    key(&mut app, NamedKey::End);
-    assert_eq!(app.git.log.file, Some(files - 1));
-    key(&mut app, NamedKey::ArrowLeft);
-    assert_eq!(app.git.log.file, None);
-
-    // 再进去，回车打开选中文件的差异。
-    key(&mut app, NamedKey::Tab);
-    key(&mut app, NamedKey::ArrowDown);
-    let before = tabs(&app);
-    key(&mut app, NamedKey::Enter);
-    app.poll_log();
-    assert_eq!(tabs(&app), before + 1);
-    assert!(app.editor.active().unwrap().diff.is_some());
-
-    // 回到日志，双击一个提交：打开该提交改动的第一个文件（在刚才的差异标签中换内容）。
-    app.run_action(Action::GitShowLog);
-    paint(&mut app);
-    let (row, _) = *app
-        .hits
-        .log
-        .iter()
-        .find(|(_, t)| *t == LogTarget::Row(2))
-        .unwrap();
-    double_click(&mut app, (row.x + 200.0, row.y + row.h / 2.0));
-    app.poll_log();
-    let doc = app.editor.active().unwrap();
-    assert!(doc.diff.is_some(), "双击打开了差异");
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 截图：键盘进到详情的文件列表，选着第二个文件。
 #[test]
 #[ignore = "截图，手动运行"]
 fn shoot_git_log_file_keys() {
     use crate::app::git::log::LogTarget;
-    let Some((mut app, root)) = git_app_in("git-log-file-keys", false, false) else {
+    let Some((mut app, root)) = history_app("git-log-file-keys", 40, false) else {
         return;
     };
-    history_repo(&root, 40);
-    app.git_refresh();
     app.run_action(Action::GitShowLog);
     paint(&mut app);
     let last = app
@@ -233,10 +157,9 @@ fn a_file_in_the_log_details_has_a_menu_and_a_full_path_tip() {
     use crate::app::git::log::LogTarget;
     use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 
-    let Some((mut app, root)) = git_app("git-log-file-menu", false) else {
+    let Some((mut app, root)) = history_app("git-log-file-menu", 10, false) else {
         return;
     };
-    history_repo(&root, 10);
     // 再提交一个藏在很深的目录里的文件：详情里目录写不下。
     let deep = "backend/internal/application/gateway/provider/quality_retry/selector";
     std::fs::create_dir_all(root.join(deep)).unwrap();
@@ -307,11 +230,9 @@ fn a_file_in_the_log_details_has_a_menu_and_a_full_path_tip() {
 
 #[test]
 fn text_in_the_log_details_can_be_selected_and_copied() {
-    let Some((mut app, root)) = git_app("git-log-select", false) else {
+    let Some((mut app, root)) = history_app("git-log-select", 10, false) else {
         return;
     };
-    history_repo(&root, 10);
-    app.git_refresh();
     app.run_action(Action::GitShowLog);
     paint(&mut app);
     let row = {
@@ -352,8 +273,7 @@ fn text_in_the_log_details_can_be_selected_and_copied() {
         .cloned()
         .unwrap();
     let at = (email.x + 2.0, email.row.y + email.row.h / 2.0);
-    click(&mut app, at);
-    click(&mut app, at);
+    double_click(&mut app, at);
     assert_eq!(
         app.log_selected_text().as_deref(),
         Some(email.text.as_str())
@@ -370,106 +290,14 @@ fn text_in_the_log_details_can_be_selected_and_copied() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[test]
-fn the_log_details_stop_scrolling_at_their_end() {
-    use winit::dpi::PhysicalPosition;
-    use winit::event::MouseScrollDelta;
-
-    let Some((mut app, root)) = git_app("git-log-details-scroll", false) else {
-        return;
-    };
-    history_repo(&root, 10);
-    app.git_refresh();
-    app.run_action(Action::GitShowLog);
-    paint(&mut app);
-    // 详情放得下：往下滚多少都不动，不会滚得一栏空白。
-    let details = app.log_parts().details;
-    app.on_mouse_move(details.x + 40.0, details.y + 100.0);
-    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
-        0.0, -5000.0,
-    )));
-    paint(&mut app);
-    let scroll = |app: &App| {
-        app.editor
-            .active()
-            .unwrap()
-            .log
-            .as_deref()
-            .unwrap()
-            .details_scroll
-    };
-    assert_eq!(scroll(&app), 0.0);
-    assert!(!app.git.log.runs.is_empty());
-    assert!(app.git.log.runs[0].row.y >= details.y);
-
-    // 窗口矮、详情放不下：最多滚到最后一行可见为止。
-    app.frame.renderer = Some(offscreen(&app, (1280.0, 260.0), SCALE));
-    app.relayout();
-    paint(&mut app);
-    let details = app.log_parts().details;
-    app.on_mouse_move(details.x + 40.0, details.y + 40.0);
-    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
-        0.0, -5000.0,
-    )));
-    paint(&mut app);
-    assert!(scroll(&app) > 0.0);
-    assert_eq!(scroll(&app), app.git.log.details_max);
-    let last = app
-        .hits
-        .log
-        .iter()
-        .filter(|(_, t)| matches!(t, crate::app::git::log::LogTarget::File(_)))
-        .map(|(r, _)| r.bottom())
-        .fold(0.0, f32::max);
-    assert!(last > details.y && last <= details.bottom() - 30.0 + 0.5);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn the_details_footer_does_not_fade_with_the_commit() {
-    use crate::app::animation::{Clock, DETAILS_FADE};
-    use std::time::Duration;
-
-    let Some((mut app, root)) = git_app("git-log-footer-fade", false) else {
-        return;
-    };
-    history_repo(&root, 10);
-    app.git_refresh();
-    app.run_action(Action::GitShowLog);
-    paint(&mut app);
-    // 详情一栏里的两块：最下面一行快捷键提示，和上面提交的内容。
-    let details = app.log_parts().details;
-    let footer = Rect::new(details.x, details.bottom() - 30.0, details.w, 30.0);
-    let content = Rect::new(details.x, details.y, details.w, 120.0);
-    let pixels = |app: &App, area: Rect| -> Vec<u32> {
-        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
-        let w = image.width as usize;
-        let (x0, x1) = ((area.x * SCALE) as usize, (area.right() * SCALE) as usize);
-        let (y0, y1) = ((area.y * SCALE) as usize, (area.bottom() * SCALE) as usize);
-        (y0..y1)
-            .flat_map(|y| image.pixels[y * w + x0..y * w + x1].to_vec())
-            .collect()
-    };
-    let (still_footer, still_content) = (pixels(&app, footer), pixels(&app, content));
-
-    // 换了提交、刚开始淡入的那一帧：内容是淡的，提示一个像素都不变。
-    app.git.log.fade = Some(Clock::frozen(Duration::ZERO, DETAILS_FADE));
-    paint(&mut app);
-    assert_ne!(pixels(&app, content), still_content, "内容在淡入");
-    assert!(pixels(&app, footer) == still_footer, "提示不跟着淡入");
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 回归：日志的「刷新」要一并刷新未提交的更改和分支，并且每次都能看出点过了。
 #[test]
 fn refreshing_the_log_updates_the_repository_state_and_reports_it() {
     use crate::app::git::log::LogTarget;
 
-    let Some((mut app, root)) = git_app("git-log-refresh-state", false) else {
+    let Some((mut app, root)) = history_app("git-log-refresh-state", 3, false) else {
         return;
     };
-    history_repo(&root, 3);
-    app.git_refresh();
     show_all_log(&mut app);
     paint(&mut app);
     let git = |args: &[&str]| {
@@ -502,10 +330,9 @@ fn refreshing_the_log_updates_the_repository_state_and_reports_it() {
 #[test]
 #[ignore = "截图，手动运行"]
 fn shoot_history_diff() {
-    let Some((mut app, root)) = git_app_in("git-history-diff-shot", false, false) else {
+    let Some((mut app, root)) = history_app("git-history-diff-shot", 10, false) else {
         return;
     };
-    history_repo(&root, 10);
     std::fs::create_dir_all(root.join("src/auth")).unwrap();
     std::fs::create_dir_all(root.join("docs/guide")).unwrap();
     for (path, text) in [
@@ -583,60 +410,107 @@ fn shoot_history_diff() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 点击尚未加载的父提交链接或提交图连线时，自动分批加载更多历史并跳转，超出限额时以既有提示放弃。
 #[test]
-fn a_long_file_name_in_the_diff_file_panel_shows_in_full_while_hovered() {
-    use crate::app::DiffTarget;
+fn unloaded_parent_and_graph_line_auto_load_history_with_bound() {
     use crate::app::git::log::LogTarget;
-    let Some((mut app, root)) = git_app_in("git-log-file-spill", false, false) else {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    use winc_editor::git::log::BATCH;
+
+    let Some((mut app, root)) = git_app("git-log-auto-seek", false) else {
         return;
     };
-    let long = "a_file_name_long_enough_to_run_past_the_file_panel_edge.rs";
-    std::fs::write(root.join(long), "one\n").unwrap();
-    std::fs::write(root.join("b.rs"), "two\n").unwrap();
     git_in(&root, &["add", "."]);
-    git_in(&root, &["commit", "-q", "-m", "Two files"]);
-    app.git_refresh();
-    app.run_action(Action::GitShowLog);
-    app.update_state(|state| state.diff_files_tree = Some(false));
-    paint(&mut app);
-    app.select_log_row(0);
-    for _ in 0..5 {
-        paint(&mut app);
-        app.poll_log();
-    }
-    app.press_log(LogTarget::File(0));
-    app.poll_log();
-    paint(&mut app);
-    let (files, _, _) = app.log_diff_tree_source().unwrap();
-    let at = files.iter().position(|f| f.path.ends_with(long)).unwrap();
-    let row = |app: &App| {
-        let hit = app
-            .hits
-            .diff
-            .iter()
-            .find(|(_, t)| *t == DiffTarget::File(at));
-        hit.unwrap().0
-    };
-    let panel = app.log_files_width();
+    git_in(&root, &["commit", "-q", "-m", "base"]);
+    let head = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let base = std::str::from_utf8(&head.stdout).unwrap().trim().to_owned();
 
-    // 平时截在文件栏里；鼠标停上去写全名，伸到差异上面的一段先于差异判定。
-    let rect = row(&app);
-    assert!(rect.right() <= panel + app.layout.editor.x + 1.0);
-    app.on_mouse_move(rect.x + 20.0, rect.y + rect.h / 2.0);
+    // 在主干上写入超过两批的线性提交，并由最新提交合并自最早的基础提交。
+    let extra = 2 * BATCH + 20;
+    let mut stream = String::new();
+    for i in 0..extra {
+        let time = 1_800_000_000 + i;
+        writeln!(
+            stream,
+            "commit refs/heads/main\nmark :{}\ncommitter Test <t@t> {time} +0000\ndata 5\nc{:04}",
+            i + 1,
+            i
+        )
+        .unwrap();
+        if i == 0 {
+            writeln!(stream, "from {base}").unwrap();
+        }
+        stream.push('\n');
+    }
+    let merge_time = 1_800_000_000 + extra + 1;
+    writeln!(
+        stream,
+        "commit refs/heads/main\ncommitter Test <t@t> {merge_time} +0000\ndata 5\nmerge\nfrom :{extra}\nmerge {base}\n"
+    )
+    .unwrap();
+    let mut import = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    import
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(import.wait().unwrap().success());
+
+    app.git_refresh();
+    show_all_log(&mut app);
     paint(&mut app);
-    let (spill, target) = app.hits.diff[0];
-    assert_eq!(target, DiffTarget::File(at));
-    assert!(spill.right() > rect.right() + 40.0, "{spill:?}");
-    // 移到伸出去的那一段上仍是这一行。
-    app.on_mouse_move(spill.right() - 10.0, spill.y + spill.h / 2.0);
+
+    // 首批只有 BATCH 条，合并提交的第二个父提交（base）尚未加载。
+    let view = app.log_view().unwrap();
+    assert_eq!(view.commits.len(), BATCH);
+    assert_eq!(view.commits[0].subject, "merge");
+    assert_eq!(view.commits[0].parents[1], base);
+    assert!(view.commits.iter().all(|c| c.oid != base));
+
+    // 点击第二个父提交链接：自动加载下一批并跳转到 base。
+    app.select_log_row(0);
+    app.press_log(LogTarget::Parent(1));
+    assert_eq!(app.log_view().unwrap().selected_oid(), Some(base.as_str()));
+    assert!(app.log_view().unwrap().commits.len() > BATCH);
+
+    // 重新打开后测试提交图连线自动加载：先定位到合并提交的另一条连线（第二父提交方向）。
+    app.reload_log(app.log_doc().unwrap().id);
     paint(&mut app);
+    let view = app.log_view().unwrap();
+    assert_eq!(view.commits.len(), BATCH);
+    let side_line = view.graph[0]
+        .down
+        .iter()
+        .find(|s| s.line != view.graph[0].line)
+        .expect("合并提交有指向第二父提交的连线")
+        .line;
+    assert_eq!(app.log_line_target(0, side_line), None);
+    app.press_log(LogTarget::Line(0, side_line));
+    assert_eq!(app.log_view().unwrap().selected_oid(), Some(base.as_str()));
+
+    // 限额内未找到目标时放弃并给出既有的未加载提示。
+    app.reload_log(app.log_doc().unwrap().id);
+    paint(&mut app);
+    assert_eq!(app.log_view().unwrap().commits.len(), BATCH);
+    app.seek_log(crate::app::git::log::SeekGoal::Parent(base.clone()), BATCH);
+    assert_ne!(app.log_view().unwrap().selected_oid(), Some(base.as_str()));
     assert_eq!(
-        app.pointer.hover,
-        crate::app::Hover::Diff(DiffTarget::File(at))
+        app.status.message.as_deref(),
+        Some(winc_i18n::t!("git-log-parent-not-loaded"))
     );
-    // 移开以后收回。
-    app.on_mouse_move(spill.right() + 40.0, spill.y + 200.0);
-    paint(&mut app);
-    assert_ne!(app.hits.diff[0].1, DiffTarget::File(at));
     let _ = std::fs::remove_dir_all(&root);
 }

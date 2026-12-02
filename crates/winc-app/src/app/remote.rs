@@ -729,6 +729,7 @@ impl App {
         FormPlan {
             enabled: !host.is_empty() && problem.is_none(),
             problem: problem.map(str::to_owned),
+            problem_in: None,
             confirm: match (dialog.running, self.remote_stage()) {
                 (None, _) => t!("workspace-remote-dialog-connect"),
                 (Some(_), None) => t!("workspace-remote-dialog-connecting"),
@@ -971,6 +972,21 @@ impl App {
     fn remote_stage(&self) -> Option<Stage> {
         let stage = *(self.remote.stage.lock()).unwrap_or_else(PoisonError::into_inner);
         stage.filter(|_| self.remote.connecting.is_some())
+    }
+
+    /// 测试用：让连接对话框显示连接 `host` 到了阶段 `stage`（`None` 表示还在连接网络或登录），
+    /// 不实际连接。连接中各阶段一闪而过，截图借此检查每一种状态。
+    #[cfg(test)]
+    pub(in crate::app) fn pretend_connecting(&mut self, host: &str, stage: Option<Stage>) {
+        if let Some(dialog) = &mut self.overlays.form_dialog {
+            dialog.running = Some(CONNECTING);
+        }
+        self.remote.connecting = Target::with_port(host, None);
+        *self
+            .remote
+            .stage
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = stage;
     }
 
     /// 连接到达了新的阶段：更新右上角的提示；连接对话框按钮上的字在绘制时读取。

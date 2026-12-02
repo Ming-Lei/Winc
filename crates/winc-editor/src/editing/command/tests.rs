@@ -61,6 +61,84 @@ fn auto_pairs_and_skips() {
 }
 
 #[test]
+fn each_auto_pair_switch_controls_insertion_skipping_and_backspace() {
+    use AutoPair::*;
+    let ascii = [
+        (Parentheses, '(', ')', "a.py"),
+        (SquareBrackets, '[', ']', "a.py"),
+        (Braces, '{', '}', "a.py"),
+        (DoubleQuotes, '"', '"', "a.py"),
+        (SingleQuotes, '\'', '\'', "a.py"),
+        (Backticks, '`', '`', "a.js"),
+    ];
+    let cjk = CJK_PAIRS.map(|(open, close)| (Cjk, open, close, "a.md"));
+    for (pair, open, close, file) in ascii.into_iter().chain(cjk) {
+        for enabled in [true, false] {
+            let mut options = AutoPairs::default();
+            options.set(pair, Some(enabled));
+            let execute = |doc: &mut Document, command| {
+                doc.execute_with_auto_pairs(command, 10, 4, options);
+            };
+            let insert = |doc: &mut Document, c: char| execute(doc, Command::Insert(c.to_string()));
+
+            let mut d = doc(file, "", 0);
+            insert(&mut d, open);
+            let paired = format!("{open}{close}");
+            assert_eq!(
+                text(&d),
+                if enabled {
+                    paired.clone()
+                } else {
+                    open.to_string()
+                }
+            );
+            assert_eq!(d.selection, Selection::point(1));
+
+            let mut d = doc(file, &paired, 1);
+            insert(&mut d, close);
+            assert_eq!(
+                text(&d),
+                if enabled {
+                    paired.clone()
+                } else {
+                    format!("{open}{close}{close}")
+                }
+            );
+            assert_eq!(d.selection, Selection::point(2));
+
+            let mut d = doc(file, &paired, 1);
+            execute(&mut d, Command::Backspace { word: false });
+            assert_eq!(
+                text(&d),
+                if enabled {
+                    String::new()
+                } else {
+                    close.to_string()
+                }
+            );
+
+            // 包住选区不受开关影响。
+            let mut d = doc(file, "word", 0);
+            d.selection = Selection::new(0, 4);
+            insert(&mut d, open);
+            assert_eq!(text(&d), format!("{open}word{close}"));
+        }
+    }
+}
+
+#[test]
+fn multiple_cursors_use_the_same_auto_pair_settings() {
+    let mut options = AutoPairs::default();
+    options.set(AutoPair::Parentheses, Some(false));
+    let mut d = doc("a.py", "x\ny", 1);
+    d.set_selections(vec![Selection::point(1), Selection::point(3)], 0);
+    d.execute_with_auto_pairs(Command::Insert("(".into()), 10, 4, options);
+    assert_eq!(text(&d), "x(\ny(");
+    d.execute_with_auto_pairs(Command::Insert("[".into()), 10, 4, options);
+    assert_eq!(text(&d), "x([]\ny([]");
+}
+
+#[test]
 fn markdown_pairs_chinese_brackets_and_quotes() {
     let mut d = doc("a.md", "", 0);
     type_str(&mut d, "（");

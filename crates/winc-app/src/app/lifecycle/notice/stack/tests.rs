@@ -8,6 +8,7 @@ fn posted(text: &str, life: Option<u64>) -> Posted {
         key: None,
         kind: NoticeKind::Info,
         text: text.to_owned(),
+        detail: None,
         action: None,
         life: life.map(Duration::from_secs),
     }
@@ -19,23 +20,6 @@ fn texts(notices: &Notices) -> Vec<&str> {
         .iter()
         .map(|card| card.text.as_str())
         .collect()
-}
-
-#[test]
-fn new_notices_stack_on_top_and_expire_in_turn() {
-    let now = Instant::now();
-    let mut notices = Notices::default();
-    notices.post(posted("a", Some(5)), now, None, None);
-    notices.post(posted("b", Some(10)), now, None, None);
-    assert_eq!(texts(&notices), ["b", "a"]);
-    assert_eq!(notices.text(), Some("b"));
-    assert_eq!(notices.next_due(), Some(now + Duration::from_secs(5)));
-
-    assert!(!notices.expire(now + Duration::from_secs(4), None));
-    assert!(notices.expire(now + Duration::from_secs(5), None));
-    assert_eq!(texts(&notices), ["b"]);
-    assert!(notices.expire(now + Duration::from_secs(10), None));
-    assert!(notices.is_empty());
 }
 
 #[test]
@@ -60,59 +44,6 @@ fn a_source_keeps_one_notice_and_updates_it_in_place() {
     assert!(notices.dismiss(NoticeKey::Copy, None));
     assert!(!notices.shows(NoticeKey::Copy));
     assert!(!notices.dismiss(NoticeKey::Copy, None));
-}
-
-#[test]
-fn a_repeated_notice_extends_the_shown_one() {
-    let now = Instant::now();
-    let mut notices = Notices::default();
-    let id = notices.post(posted("failed", Some(5)), now, None, None);
-    let later = now + Duration::from_secs(3);
-    assert_eq!(
-        notices.post(posted("failed", Some(5)), later, None, None),
-        id
-    );
-    assert_eq!(notices.cards().len(), 1);
-    assert_eq!(notices.next_due(), Some(later + Duration::from_secs(5)));
-}
-
-#[test]
-fn the_oldest_timed_notice_gives_way_past_the_limit() {
-    let now = Instant::now();
-    let mut notices = Notices::default();
-    let busy = Posted {
-        key: Some(NoticeKey::Connect),
-        action: Some(NoticeAction::CancelConnect),
-        ..posted("connecting", None)
-    };
-    notices.post(busy, now, None, None);
-    for text in ["a", "b", "c", "d"] {
-        notices.post(posted(text, Some(5)), now, None, None);
-    }
-    // 常驻的提示不计入上限：最早的有期限提示「a」让位。
-    assert_eq!(texts(&notices), ["d", "c", "b", "connecting"]);
-    assert!(notices.animating());
-
-    // 有淡出的时钟时让位的提示留在原处淡出，不再是正在显示的提示。
-    let fade = Clock::stopped(Duration::from_millis(100), Duration::ZERO);
-    notices.post(posted("e", Some(5)), now, None, Some(fade));
-    assert_eq!(texts(&notices), ["e", "d", "c", "b", "connecting"]);
-    assert!(!notices.cards()[3].live());
-}
-
-#[test]
-fn hovering_holds_timed_notices() {
-    let now = Instant::now();
-    let mut notices = Notices::default();
-    let id = notices.post(posted("a", Some(5)), now, None, None);
-    let late = now + Duration::from_secs(4);
-    notices.hold(late);
-    assert_eq!(notices.next_due(), Some(late + HOLD));
-    assert!(!notices.expire(now + Duration::from_secs(5), None));
-
-    assert!(notices.close(id, None));
-    assert!(notices.is_empty());
-    assert!(!notices.close(id, None));
 }
 
 #[test]

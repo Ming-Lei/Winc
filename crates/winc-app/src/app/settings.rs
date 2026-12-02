@@ -62,7 +62,7 @@ pub struct SettingsState {
     /// 格式化页的语言在打开设置后、后台第一次算出工具选择时按语言表的顺序排列，此后只会增加，
     /// 不会减少，已列出的语言也不换位置；Vim 的冲突键随 Vim 模式和键位表的变化重新算。
     pub listed: Listed,
-    /// 格式化页每一行（格式化工具、修复工具）上显示的内容。
+    /// 格式化页每一行（格式化工具、修复工具）与语言服务器页每种语言一行上显示的内容。
     pub tool_rows: Vec<(Setting, FormatRow)>,
     /// 格式化页各行所用的工具选择，在后台计算。
     pub tool_plans: formatters::ToolPlans,
@@ -120,7 +120,8 @@ pub struct DialogCache {
     pub card: cpui_render::Capture,
 }
 
-/// 格式化页中一种语言的一行（格式化工具或修复工具）：右侧显示工具，名称下方显示来源和提醒。
+/// 格式化页中一种语言的一行（格式化工具或修复工具），或语言服务器页中一种语言的一行：右侧显示
+/// 工具，名称下方显示来源和提醒。
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormatRow {
     /// 按钮上显示的文字：工具名（例如「Ruff」）；自己写的命令为「自定义」；
@@ -142,8 +143,8 @@ pub struct FormatRow {
     pub warning: Option<String>,
     /// 没装但知道安装方法的工具，菜单中有「安装方法…」。
     pub install: Vec<String>,
-    /// 能否从列表中移除（菜单中有「移除」）：只有格式化工具一行，且这种语言是用户自己加的
-    /// （或写过命令），不看用户设置时不会列出。
+    /// 能否从列表中移除（菜单中有「移除」）：只有格式化工具和语言服务器的行，且这种语言是用户
+    /// 自己加的（或写过命令），不看用户设置时不会列出。
     pub removable: bool,
 }
 
@@ -158,7 +159,7 @@ impl Listed {
 }
 
 impl SettingsState {
-    /// 返回设置项 `setting`（`FormatCommand` 或 `FixCommand`）那一行上显示的内容。
+    /// 返回设置项 `setting`（`FormatCommand`、`FixCommand` 或 `LspCommand`）那一行上显示的内容。
     pub fn tool_row(&self, setting: Setting) -> Option<&FormatRow> {
         self.tool_rows
             .iter()
@@ -228,6 +229,7 @@ impl App {
         self.format.formatter.forget_wsl();
         self.settings.tool_plans.restart(self.format_dir());
         self.refresh_format_rows(true);
+        self.reset_lsp_settings();
         self.settings.integration = crate::shell_integration::read();
         self.refresh_changed_settings();
         // 列出字体要读取字体文件，先在后台读好，打开字体菜单时不必等待；「默认 Shell」菜单中的
@@ -437,6 +439,7 @@ impl App {
                 .share(self.terminal_enabled()),
             git: self.motion.module_fx.git.share(self.git_enabled()),
             remote: self.motion.module_fx.remote.share(self.remote_enabled()),
+            lsp: self.motion.module_fx.lsp.share(self.lsp_enabled()),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
             offset: self.settings.offset,
@@ -455,6 +458,7 @@ impl App {
             git: self.git_enabled(),
             terminal: self.terminal_enabled(),
             remote: self.remote_enabled(),
+            lsp: self.lsp_enabled(),
         }
     }
 
@@ -667,7 +671,7 @@ impl App {
     }
 
     /// 滚动设置页，使选中的设置项进入可见范围。
-    fn settings_scroll_into_view(&mut self) {
+    pub(in crate::app) fn settings_scroll_into_view(&mut self) {
         let layout = self.settings_layout();
         let Some(row) = layout.row(self.settings.selected) else {
             return;
@@ -838,6 +842,9 @@ impl App {
 
         let current = match tool_setting(setting) {
             Some((task, id)) => task_commands(&self.config, task).get(id).cloned(),
+            None if let Setting::LspCommand(id) = setting => {
+                self.config.lsp_commands.get(id).cloned()
+            }
             None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
             None if setting == Setting::GitPath => self.config.git_path.clone(),
             None if setting == Setting::LatexPath => self.config.latex_path.clone(),
@@ -961,6 +968,7 @@ impl App {
 
         match tool_setting(setting) {
             Some((task, id)) => self.settings_commit_command(task, id, value),
+            None if let Setting::LspCommand(id) = setting => self.settings_commit_lsp(id, value),
             None if setting == Setting::TerminalShell => {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
@@ -1391,6 +1399,29 @@ impl App {
                 t!("settings-config-write-failed", error = e.to_string()),
             ),
         }
+    }
+
+    /// 设置竖向或横向括号对引导线的显示方式。
+    pub(in crate::app) fn set_bracket_guides(
+        &mut self,
+        setting: Setting,
+        choice: winc_config::BracketGuides,
+    ) {
+        match setting {
+            Setting::BracketGuides => self.config.bracket_pair_guides = Some(choice),
+            Setting::BracketGuidesHorizontal => {
+                self.config.bracket_pair_guides_horizontal = Some(choice)
+            }
+            _ => return,
+        }
+        // 大文件不解析括号对：在此文档中打开引导线时说明原因。
+        if self.bracket_pair_guides() != winc_config::BracketGuides::Off
+            && self.editor.active().is_some_and(|doc| doc.is_large())
+        {
+            self.flash(t!("editor-bracket-guides-large"));
+        }
+        self.save_config();
+        self.request_redraw();
     }
 
     /// 设置光标移动的动画方式，并写回配置。

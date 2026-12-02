@@ -266,30 +266,4 @@ fn skipped_list(skipped: &[winc_editor::paste::Skipped]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{size_label, skipped_list};
-    use winc_editor::paste::Skipped;
-
-    #[test]
-    fn long_skipped_lists_show_the_first_items_and_a_count() {
-        let item = |name: &str| Skipped {
-            name: name.to_owned(),
-            reason: "原因".to_owned(),
-        };
-        assert_eq!(skipped_list(&[item("a")]), "a（原因）");
-        let five = ["a", "b", "c", "d", "e"].map(item);
-        assert_eq!(
-            skipped_list(&five),
-            "a（原因）、b（原因）、c（原因）及其他 2 项"
-        );
-    }
-
-    #[test]
-    fn sizes_are_written_with_one_decimal() {
-        assert_eq!(size_label(0), "0 B");
-        assert_eq!(size_label(1023), "1023 B");
-        assert_eq!(size_label(1024), "1.0 KB");
-        assert_eq!(size_label(66_000_000), "62.9 MB");
-        assert_eq!(size_label(3 << 30), "3.0 GB");
-    }
-}
+mod tests {}

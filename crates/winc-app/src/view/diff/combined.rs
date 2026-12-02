@@ -30,7 +30,6 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
     let lh = app.fonts.line_height;
     let scroll = app.editor.documents[index].scroll_line.max(0.0);
     let starts = app.combined_starts();
-    let header_rows = app.combined_header_rows();
     let mut hits: Vec<(Rect, CombinedHit)> = Vec::new();
     let mut section_hits = Vec::new();
     let count = app.combined_tab().map_or(0, |t| t.sections.len());
@@ -58,7 +57,7 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
         if let (false, Body::Waiting) = (section.folded, &section.body) {
             let row = Rect::new(
                 parts.body.x,
-                y_of(starts[i] + header_rows),
+                y_of(starts[i] + app.combined_header_rows(i)),
                 parts.body.w,
                 lh,
             );
@@ -73,14 +72,13 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
                 parts.body,
             );
         }
-        let header = Rect::new(parts.body.x, top, parts.body.w, app.combined_header());
+        let header = Rect::new(parts.body.x, top, parts.body.w, app.combined_header(i));
         draw_section_header(app, frame, i, header, parts.body, false, &mut hits);
     }
 
     // 视口顶边所在那一段的段头已经滚出去时，贴在顶边，看得出正在看哪个文件。段头的那一行
     // 还没滚过顶边（顶边落在它上面的间隔里）时不贴：贴上的一份会和它本身叠在一起。
-    let gap = f64::from(app.combined_gap() / lh);
-    let current = (starts.iter().take(count)).rposition(|&s| s + gap < scroll);
+    let current = (0..count).rfind(|&i| starts[i] + f64::from(app.combined_gap(i) / lh) < scroll);
     if let Some(i) = current {
         // 下一段的间隔上来时把它顶上去。
         let next = y_of(starts[i + 1]);
@@ -196,7 +194,7 @@ fn draw_section_header(
     let rect = if pinned {
         rect
     } else {
-        let gap = Rect::new(rect.x, rect.y, rect.w, app.combined_gap());
+        let gap = Rect::new(rect.x, rect.y, rect.w, app.combined_gap(i));
         if i > 0 {
             draw_gap(frame, p, gap, clip);
         }
@@ -286,7 +284,41 @@ fn draw_section_header(
     hits.push((rect.intersect(clip), CombinedHit::Header(i)));
 }
 
-/// 绘制工具栏：文件数和总的增删行数，右端的按钮与差异标签的标题栏相同。
+/// 返回工具栏和段头上按钮 `hit` 的悬停提示（按钮矩形和提示文本）；段头本身没有提示。
+pub(in crate::view) fn tooltip(app: &App, hit: CombinedHit) -> Option<(Rect, String)> {
+    use crate::keymap::Action;
+    use crate::layout::with_key;
+    let rect = app.hits.combined.iter().find(|(_, h)| *h == hit)?.0;
+    let tip = match hit {
+        CombinedHit::OpenFile(_) => t!("git-combined-open-file").to_owned(),
+        CombinedHit::OpenDiff(_) => t!("git-combined-open-diff").to_owned(),
+        CombinedHit::Previous => with_key(
+            t!("git-combined-previous"),
+            Some(Action::PreviousDifference),
+        ),
+        CombinedHit::Next => with_key(t!("git-combined-next"), Some(Action::NextDifference)),
+        CombinedHit::FoldFiles if app.combined_files_folded() => {
+            t!("git-combined-expand-files").to_owned()
+        }
+        CombinedHit::FoldFiles => t!("git-combined-collapse-files").to_owned(),
+        CombinedHit::Collapse if app.combined_collapses() => {
+            t!("workspace-tip-expand-unchanged").to_owned()
+        }
+        CombinedHit::Collapse => t!("workspace-tip-collapse-unchanged").to_owned(),
+        CombinedHit::Layout if app.editor.diff_unified => {
+            t!("workspace-tip-diff-side-by-side").to_owned()
+        }
+        CombinedHit::Layout => t!("workspace-tip-diff-inline").to_owned(),
+        CombinedHit::View => with_key(
+            t!("settings-git-combined-diff"),
+            Some(Action::GitToggleCombinedDiff),
+        ),
+        CombinedHit::Header(_) => return None,
+    };
+    Some((rect, tip))
+}
+
+/// 绘制工具栏：左侧为文件数和总的增删行数，右端为与差异标签的标题栏相同的按钮和「折叠所有文件」。
 fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rect, CombinedHit)>) {
     let p = &*app.palette;
     frame.surface(bar, p.editor_bg);
@@ -295,22 +327,29 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
         p.separator,
     );
     // 右端自右向左，与差异标签的标题栏相同：合并差异视图（开着）、单栏与并排、折叠未更改的
-    // 行、下一处、上一处。显示提交时没有合并差异视图的开关：该开关只用于未提交的更改。
+    // 行、下一处、上一处；最左是「折叠所有文件」，有文件时才显示。显示提交时没有合并差异视图的
+    // 开关：该开关只用于未提交的更改。
     let y = bar.y + (bar.h - BUTTON) / 2.0;
     let mut right = bar.right() - 10.0;
     let commit = app.combined_commit();
+    let sections = app.combined_tab().map_or(&[][..], |t| &t.sections[..]);
     let buttons = [
         CombinedHit::View,
         CombinedHit::Layout,
         CombinedHit::Collapse,
         CombinedHit::Next,
         CombinedHit::Previous,
+        CombinedHit::FoldFiles,
     ];
-    for hit in buttons
-        .into_iter()
-        .filter(|&hit| hit != CombinedHit::View || commit.is_none())
-    {
+    for hit in buttons.into_iter().filter(|hit| match hit {
+        CombinedHit::View => commit.is_none(),
+        CombinedHit::FoldFiles => !sections.is_empty(),
+        _ => true,
+    }) {
         let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
+        if rect.x < bar.x {
+            break;
+        }
         right = rect.x - 2.0;
         let hovered = app.pointer.hover == Hover::Combined(hit);
         draw_button(frame, p, rect, bar, hovered, hit == CombinedHit::View);
@@ -325,12 +364,15 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
             }
             CombinedHit::Collapse => icons::collapse_all(frame, c, color, rect),
             CombinedHit::Next => icons::chevron(frame, c, 8.0, Direction::Down, color, rect),
+            // 图标表示点击后的动作，同「折叠未更改的行」。
+            CombinedHit::FoldFiles => {
+                icons::fold_files(frame, c, !app.combined_files_folded(), color, rect);
+            }
             _ => icons::chevron(frame, c, 8.0, Direction::Up, color, rect),
         }
         hits.push((rect, hit));
     }
 
-    let sections = app.combined_tab().map_or(&[][..], |t| &t.sections[..]);
     let (added, removed) = sections
         .iter()
         .filter_map(Section::stats)
@@ -341,13 +383,14 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
         Some(commit) if commit.loading => t!("git-log-details-loading-files").to_owned(),
         _ => t!("git-combined-files", count = sections.len()),
     };
-    let mut x = ui_text(frame, app, bar.x + 10.0, bar, &files, p.text, bar) + 10.0;
+    let text_clip = Rect::new(bar.x, bar.y, (right - bar.x).max(0.0), bar.h);
+    let mut x = ui_text(frame, app, bar.x + 10.0, bar, &files, p.text, text_clip) + 10.0;
     let counts = [
         (added, format!("+{added}"), p.git_added),
         (removed, format!("−{removed}"), p.git_deleted),
     ];
     for (_, text, color) in counts.iter().filter(|(n, ..)| *n > 0) {
-        x = ui_text_small(frame, app, x, bar, text, *color, bar) + STAT_GAP;
+        x = ui_text_small(frame, app, x, bar, text, *color, text_clip) + STAT_GAP;
     }
 }
 
@@ -365,7 +408,6 @@ fn draw_combined_scrollbar(
     let total = app.combined_rows().max(1);
     let content = editor_content_height(total, track.h, app.fonts.line_height);
     let ruler = Ruler::new(track, total);
-    let header = app.combined_header_rows();
     let p = &*app.palette;
     for (i, section) in app
         .combined_tab()
@@ -376,7 +418,7 @@ fn draw_combined_scrollbar(
         let (false, Body::Ready(view)) = (section.folded, &section.body) else {
             continue;
         };
-        let base = starts[i] + header;
+        let base = starts[i] + app.combined_header_rows(i);
         for (h, hunk) in view.hunks.iter().enumerate() {
             let span = view.hunk_span(h);
             let rows = (base + span.start).floor() as usize..(base + span.end).ceil() as usize;
@@ -404,6 +446,10 @@ fn draw_gap(frame: &mut Frame<'_>, p: &Palette, gap: Rect, clip: Rect) {
         return;
     }
     frame.surface(clip, p.editor_bg);
+    if gap.h <= 1.0 {
+        frame.rect_clipped(gap, 0.0, p.separator, clip);
+        return;
+    }
     let scale = frame.scale();
     let snap = |v: f32| (v * scale).round() / scale;
     let (top, bottom) = (snap(gap.y), snap(gap.bottom()));

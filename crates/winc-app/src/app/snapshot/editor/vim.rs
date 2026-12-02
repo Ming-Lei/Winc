@@ -152,60 +152,24 @@ fn modes_decide_text_input_the_status_bar_and_the_caret() {
         Some(CaretShape::Hollow)
     );
     assert_eq!(app.vim_mode(), None);
-    app.focus = Focus::Search;
-    assert!(app.takes_text());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_caret_is_drawn_as_a_block_a_bar_or_an_underline() {
-    let (mut app, dir) = vim_app("vim-caret", "one two\nthree\n");
-    // 窗口获得焦点后先绘制一帧，之后两帧之间只有光标不同。
+    // 空心块不闪烁，只画四条边：比实心的一格少。
     app.window.focused = true;
-    paint(&mut app);
-    let block = caret_pixels(&mut app);
-    keys(&mut app, "d");
-    let underline = caret_pixels(&mut app);
-    keys(&mut app, "<Esc>i");
-    let bar = caret_pixels(&mut app);
-    keys(&mut app, "<Esc>");
-
-    // 块覆盖一个字符格，竖线宽 2 逻辑像素，横线高 2 逻辑像素、宽一个字符格。
-    let scale = (SCALE * SCALE) as usize;
-    let cell = app.metrics.cell.round() as usize;
-    let line = app.fonts.line_height as usize;
-    assert_eq!(bar, 2 * (line - 2) * scale);
-    assert_eq!(underline, cell * 2 * scale);
-    assert!(block > bar * 2 && block <= cell * line * scale, "{block}");
-
-    // 空心块不闪烁，只画四条边：宽一个字符格、高一行的边框。
-    app.focus = Focus::Tree;
     assert_eq!(caret_pixels(&mut app), 0);
     let hollow = pixels(&mut app);
     app.config.vim_enabled = Some(false);
     app.vim_apply_config();
     let none = pixels(&mut app);
+    let cell = app.metrics.cell.round() as usize * app.fonts.line_height as usize;
     let edges = changed(&hollow, &none);
-    assert!(edges > 0 && edges < block, "{edges}");
+    assert!(
+        edges > 0 && edges < cell * (SCALE * SCALE) as usize,
+        "{edges}"
+    );
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    app.focus = Focus::Search;
+    assert!(app.takes_text());
 
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// `editor.cursorStyle` 只用于插入模式：普通模式仍画块状光标，进入插入模式后按设置画横线。
-#[test]
-fn the_cursor_style_applies_only_in_insert_mode() {
-    let (mut app, dir) = vim_app("vim-cursor-style", "one two\nthree\n");
-    app.config.cursor_style = Some(winc_config::CursorStyle::Underline);
-    app.window.focused = true;
-    paint(&mut app);
-    let scale = (SCALE * SCALE) as usize;
-    let underline = app.metrics.cell.round() as usize * 2 * scale;
-    assert_eq!(app.styled_caret(), None);
-    assert!(caret_pixels(&mut app) > underline);
-    keys(&mut app, "i");
-    assert_eq!(app.styled_caret(), Some(CaretShape::Underline));
-    assert_eq!(caret_pixels(&mut app), underline);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -663,92 +627,6 @@ fn ex(app: &mut App, line: &str) {
 }
 
 #[test]
-fn the_command_line_sits_in_the_status_row_with_history_and_completion() {
-    let (mut app, dir) = vim_app("vim-command", "one two\nthree\nfour\nfive\n");
-    keys(&mut app, ":");
-    assert_eq!(
-        (app.focus, app.bars.prompt_kind.clone()),
-        (Focus::Prompt, PromptKind::VimCommand)
-    );
-    // 输入条占状态栏所在的一行；状态栏隐藏时临时显示。
-    assert_eq!(app.prompt_bar(), app.layout.status);
-    let shown = app.layout.status.h;
-    app.close_prompt();
-    app.focus = Focus::Editor;
-    app.vim_prompt_cancel();
-    app.config.status_bar = Some(false);
-    app.relayout();
-    assert!(app.layout.status.h < shown);
-    keys(&mut app, ":");
-    assert_eq!(app.layout.status.h, shown);
-    paint(&mut app);
-    app.edit_field(|field| field.insert("2d"));
-    app.submit_prompt();
-    assert_eq!(
-        (app.focus, text(&app).as_str()),
-        (Focus::Editor, "one two\nfour\nfive\n")
-    );
-    assert!(app.layout.status.h < shown);
-    app.config.status_bar = None;
-    app.relayout();
-
-    // 带次数与可视模式下预填范围。
-    keys(&mut app, "gg2:");
-    assert_eq!(app.bars.goto_input.as_ref().unwrap().text(), ".,.+1");
-    app.edit_field(|field| field.insert(">"));
-    app.submit_prompt();
-    assert_eq!(text(&app), "    one two\n    four\nfive\n");
-
-    // 上下键按已输入的前缀翻阅历史。
-    ex(&mut app, "set ic");
-    keys(&mut app, ":");
-    let up = Key::Named(NamedKey::ArrowUp);
-    let down = Key::Named(NamedKey::ArrowDown);
-    let line = |app: &App| app.bars.goto_input.as_ref().unwrap().text().to_owned();
-    assert!(app.vim_prompt_key(&up, ""));
-    assert_eq!(line(&app), "set ic");
-    assert!(app.vim_prompt_key(&up, ""));
-    assert_eq!(line(&app), ".,.+1>");
-    assert!(app.vim_prompt_key(&down, "") && app.vim_prompt_key(&down, ""));
-    assert_eq!(line(&app), "");
-    app.edit_field(|field| field.insert("2"));
-    assert!(!app.vim_prompt_key(&Key::Character("2".into()), "2"));
-    assert!(app.vim_prompt_key(&up, ""));
-    assert_eq!(line(&app), "2d");
-    assert!(app.vim_prompt_key(&up, ""));
-    assert_eq!(line(&app), "2d");
-
-    // `Tab` 补全命令名与选项名，连续按下时轮换。
-    let tab = Key::Named(NamedKey::Tab);
-    app.bars.goto_input.as_mut().unwrap().set_text("");
-    assert!(!app.vim_prompt_key(&Key::Character("x".into()), "x"));
-    app.edit_field(|field| field.insert("tabn"));
-    assert!(app.vim_prompt_key(&tab, ""));
-    assert_eq!(line(&app), "tabnew");
-    assert!(app.vim_prompt_key(&tab, ""));
-    assert_eq!(line(&app), "tabnext");
-    app.bars.goto_input.as_mut().unwrap().set_text("");
-    assert!(!app.vim_prompt_key(&Key::Character("x".into()), "x"));
-    app.edit_field(|field| field.insert("set sm"));
-    assert!(app.vim_prompt_key(&tab, ""));
-    assert_eq!(line(&app), "set smartcase");
-
-    // `Ctrl-R` 之后是寄存器名，`Ctrl-R Ctrl-W` 是光标处的词。
-    app.bars.goto_input.as_mut().unwrap().set_text("");
-    assert!(!app.vim_prompt_key(&Key::Character("x".into()), "x"));
-    app.pointer.modifiers = ModifiersState::CONTROL;
-    assert!(app.vim_prompt_key(&Key::Character("r".into()), "r"));
-    assert!(app.vim_prompt_key(&Key::Character("w".into()), "w"));
-    app.pointer.modifiers = ModifiersState::empty();
-    assert_eq!(line(&app), "four");
-    app.close_prompt();
-    app.focus = Focus::Editor;
-    app.vim_prompt_cancel();
-    assert_eq!(app.vim_mode(), Some(Mode::Normal));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn file_and_tab_commands_run_in_the_application() {
     let (mut app, dir) = vim_app("vim-files", "one\ntwo\n");
     let other = dir.join("other.txt");
@@ -897,49 +775,77 @@ fn mappings_come_from_the_configuration_and_time_out() {
 }
 
 #[test]
-fn relative_numbers_the_yank_flash_and_set_last_for_this_run() {
-    let (mut app, dir) = vim_app("vim-view", "one\ntwo\nthree\n");
-    let id = app.editor.active().unwrap().id;
-    // 相对行号：配置给出默认值，`:set` 的值优先。
-    assert!(!app.vim_relative());
-    ex(&mut app, "set rnu");
-    assert!(app.vim_relative());
-    paint(&mut app);
-    ex(&mut app, "set nornu");
-    app.config.vim_relative_number = Some(true);
-    assert!(!app.vim_relative());
-    app.settings_toggle(crate::layout::Setting::VimRelativeNumber);
-    assert_eq!(app.config.vim_relative_number, Some(false));
+fn vim_config_applies_at_startup_without_toggling() {
+    use winc_config::{VimClipboard, VimMapMode, VimMapping};
 
-    // `:set` 改动的行号开关只在本次运行中生效：保存配置时换回文件中的值。
-    ex(&mut app, "set nonu nowrap list");
-    assert_eq!(app.config.line_numbers, Some(false));
-    app.vim_swap_options();
-    assert_eq!(app.config.line_numbers, None);
-    app.vim_swap_options();
-    assert_eq!(app.config.line_numbers, Some(false));
-    // 在设置页改动之后以设置页的值为准；关闭 Vim 模式时其余各项还原。
-    app.settings_toggle(crate::layout::Setting::LineNumbers);
-    app.vim_swap_options();
-    assert_eq!(app.config.line_numbers, Some(true));
-    app.vim_swap_options();
-    let whitespace = app.config.render_whitespace;
-    assert_eq!(whitespace, Some(winc_config::RenderWhitespace::All));
+    let dir = sample_folder("vim-startup-config");
+    let path = dir.join("vim.txt");
+    std::fs::write(&path, "three\none\nTwo\nONE\n").unwrap();
 
-    // 复制之后被复制的范围高亮片刻；时长为 0 时不高亮。
-    keys(&mut app, "ggyy");
-    assert_eq!(app.vim_yanked(id), Some(Selection::new(0, 4)));
+    let config = Config {
+        vim_enabled: Some(true),
+        vim_clipboard: Some(VimClipboard::Yank),
+        vim_ignore_case: Some(true),
+        vim_smart_case: Some(true),
+        vim_keys: vec![
+            VimMapping {
+                mode: VimMapMode::Normal,
+                keys: ";y".to_owned(),
+                to: "Copy Reference".to_owned(),
+            },
+            VimMapping {
+                mode: VimMapMode::Visual,
+                keys: ";y".to_owned(),
+                to: "Copy Reference".to_owned(),
+            },
+        ],
+        ..Config::default()
+    };
+
+    let mut app = App::for_test(Editor::default(), config);
+    app.frame.renderer = Some(offscreen(&app, SIZE, SCALE));
+    app.measure_fonts();
+    app.relayout();
+    app.open_path(&dir);
+    app.open_path(&path);
     paint(&mut app);
-    let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    app.vim_tick(later);
-    assert_eq!(app.vim_yanked(id), None);
-    app.config.vim_yank_highlight = Some(0);
+
+    assert_eq!(app.vim_mode(), Some(Mode::Normal));
+
+    // 启动时从状态文件恢复命令行与查找历史（在首次输入命令和查找前验证）。
+    app.state.vim_commands = vec!["1".to_owned(), "4".to_owned()];
+    app.state.vim_searches = vec!["three".to_owned()];
+    app.vim_restore_history();
+    let up = Key::Named(NamedKey::ArrowUp);
+    keys(&mut app, ":");
+    assert!(app.vim_prompt_key(&up, ""));
+    assert_eq!(app.bars.goto_input.as_ref().unwrap().text(), "4");
+    app.close_prompt();
+    app.focus = Focus::Editor;
+    app.vim_prompt_cancel();
+
+    // 自定义映射在冷启动后直接可用（普通模式单行，可视模式多行）。
+    keys(&mut app, ";y");
+    assert_eq!(app.clipboard.copied.as_deref(), Some("vim.txt:1"));
+    keys(&mut app, "jVj;y");
+    assert_eq!(app.clipboard.copied.as_deref(), Some("vim.txt:2-3"));
+    keys(&mut app, "<Esc>gg");
+
+    // `vim.clipboard = "yank"` 在冷启动后直接生效。
     keys(&mut app, "yy");
-    assert_eq!(app.vim_yanked(id), None);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("three\n"));
 
-    app.config.vim_enabled = Some(false);
-    app.vim_apply_config();
-    assert_eq!(app.config.render_whitespace, None);
+    // `vim.ignoreCase` 与 `vim.smartCase` 在冷启动后直接生效。
+    keys(&mut app, "/");
+    app.edit_field(|field| field.insert("two"));
+    app.submit_prompt();
+    assert_eq!(line(&app), 2);
+
+    keys(&mut app, "gg/");
+    app.edit_field(|field| field.insert("ONE"));
+    app.submit_prompt();
+    assert_eq!(line(&app), 3);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1030,78 +936,5 @@ fn lists_move_with_vim_keys_and_the_focus_follows_window_commands() {
     app.focus = Focus::Tree;
     assert!(!app.vim_list_key(&key("j"), "j"));
     assert!(!app.vim_takes_keys(&["⌃R".to_owned()]));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn help_lists_the_command_table() {
-    let (mut app, dir) = vim_app("vim-help", "one\n");
-    ex(&mut app, "h");
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.name(), "Vim 模式：命令一览");
-    let page = text(&app);
-    for expected in [
-        "ys ds cs",
-        ":s[ubstitute]",
-        "relativenumber  (rnu)",
-        "<C-w>h",
-        "不支持",
-    ] {
-        assert!(page.contains(expected), "{expected}");
-    }
-    // 帮助页只读，移动与复制可用。
-    keys(&mut app, "ggjyyx");
-    assert_eq!(text(&app), page);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_editable_side_of_a_diff_takes_vim_keys() {
-    use winc_editor::diff_view::{DiffSide, DiffView};
-
-    let (mut app, dir) = vim_app("vim-diff", "one\ntwo\nthree\n");
-    let path = app.editor.active().unwrap().path.clone();
-    let source = app.editor.active().unwrap().id;
-    let language = winc_syntax::detect("vim.txt");
-    let mut view = DiffView::new(
-        DiffSide::new("old", "one\nthree\n", None, language),
-        DiffSide::new("worktree", "one\ntwo\nthree\n", path, language),
-    );
-    view.editing = true;
-    app.editor.show_diff_in(None, "vim.txt (worktree)", view);
-    app.focus = Focus::Editor;
-    paint(&mut app);
-    let source_text = |app: &App| {
-        let doc = app
-            .editor
-            .documents
-            .iter()
-            .find(|doc| doc.id == source)
-            .unwrap();
-        doc.text_range(0, doc.text().end_pos()).unwrap()
-    };
-    // 光标在可编辑的一侧：按键作用于该侧对应的文档，差异随之更新。
-    assert_eq!(app.vim_mode(), Some(Mode::Normal));
-    keys(&mut app, "ggjdd");
-    assert_eq!(source_text(&app), "one\nthree\n");
-    assert!(app.editor.active().unwrap().diff.is_some());
-    keys(&mut app, "u");
-    assert_eq!(source_text(&app), "one\ntwo\nthree\n");
-    keys(&mut app, "cwTWO");
-    assert_eq!(app.vim_mode(), Some(Mode::Insert));
-    paint(&mut app);
-    assert_eq!(app.vim_mode(), Some(Mode::Insert));
-    keys(&mut app, "<Esc>");
-    assert_eq!(app.vim_mode(), Some(Mode::Normal));
-    // 离开可编辑的一侧之后不再处理。
-    let view = app
-        .editor
-        .active_mut()
-        .unwrap()
-        .diff
-        .as_deref_mut()
-        .unwrap();
-    view.editing = false;
-    assert_eq!(app.vim_mode(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use cpui_render::{Color, Font, Frame, Rect};
+use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use unicode_segmentation::UnicodeSegmentation;
 use winc_editor::EntryKind;
 use winc_i18n::t;
@@ -33,8 +33,7 @@ mod editor;
 mod fields;
 mod git;
 mod overlays;
-#[cfg(all(test, unix))]
-pub(crate) use overlays::NOTICE_TEXT_X;
+mod popover;
 mod popup_menu;
 pub(crate) mod preview;
 mod settings;
@@ -144,6 +143,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if settings::draw_cached(app, frame) || settings::draw_scrolling(app, frame) {
         return;
     }
+    // 上一帧没有绘制或内容已改变的语言提示卡片回到顶部，其中的选区清除。
+    app.lsp_tips_settle();
     app.hits.clear();
     frame.base(&base(app));
     let layout = app.layout;
@@ -178,7 +179,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.draw_pane_motion(frame);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
-    let covered = app.terminal.grow.is_some();
+    let covered = app.terminal.primary.grow.is_some() || app.terminal.other.grow.is_some();
     if covered {
         round_editor_corners(app, frame);
     }
@@ -188,7 +189,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if git_full {
         round_editor_corners(app, frame);
         if layout.sidebar.right() > 0.0 {
-            frame.round_surface_corners(layout.sidebar, RADIUS_ISLAND, app.palette.frame_bg);
+            round_island(app, frame, layout.sidebar);
         }
     }
     git::panel::draw_git_panel(app, frame);
@@ -321,34 +322,62 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
 /// 之前修整过。
 fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: bool) {
     let l = &app.layout;
-    let p = &*app.palette;
 
     if sidebar && l.sidebar.right() > 0.0 {
-        frame.round_surface_corners(l.sidebar, RADIUS_ISLAND, p.frame_bg);
+        round_island(app, frame, l.sidebar);
     }
     if editor {
         round_editor_corners(app, frame);
     }
-    if l.terminal.h > 0.0 {
-        frame.round_surface_corners(l.terminal, RADIUS_ISLAND, p.frame_bg);
+    for card in [l.terminal, l.other_terminal] {
+        if card.h > 0.0 && card.w > 0.0 {
+            round_island(app, frame, card);
+        }
     }
     if l.git_panel.h > 0.0 {
-        frame.round_surface_corners(l.git_panel, RADIUS_ISLAND, p.frame_bg);
+        round_island(app, frame, l.git_panel);
     }
 }
 
 /// 修整编辑区卡片（顶栏那一行连同下面的编辑区）的四角，见 [`draw_island_corners`]。
 fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
-    frame.round_surface_corners(app.editor_card(), RADIUS_ISLAND, app.palette.frame_bg);
+    round_island(app, frame, app.editor_card());
+}
+
+/// 修整卡片 `rect` 的四角，各角的半径见 [`App::island_corners`]。
+///
+/// 半径不同时把卡片分成四块，每块只修整其中的一个角。
+fn round_island(app: &App, frame: &mut Frame<'_>, rect: Rect) {
+    let [tl, tr, br, bl] = app.island_corners(rect);
+    let bg = app.palette.frame_bg;
+    if tl == tr && tr == br && br == bl {
+        frame.round_surface_corners(rect, tl, bg);
+        return;
+    }
+    let hw = rect.w * 0.5;
+    let hh = rect.h * 0.5;
+    let quads = [
+        (tl, Rect::new(rect.x, rect.y, hw, hh)),
+        (tr, Rect::new(rect.x + hw, rect.y, rect.w - hw, hh)),
+        (
+            br,
+            Rect::new(rect.x + hw, rect.y + hh, rect.w - hw, rect.h - hh),
+        ),
+        (bl, Rect::new(rect.x, rect.y + hh, hw, rect.h - hh)),
+    ];
+    for (r, clip) in quads {
+        if r > 0.0 {
+            frame.within(clip, |frame| frame.round_surface_corners(rect, r, bg));
+        }
+    }
 }
 
 /// 拖动文件经过窗口时，为松手后接收该文件的终端面板或编辑区（含标签栏）绘制放置目标底色。
 ///
 /// 底色与文件树中放置目标的颜色相同；拖到文件树上时由文件树标出目标目录。
 fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
-    let l = &app.layout;
     let area = match app.file_hover() {
-        Some(DropZone::Terminal) => l.terminal,
+        Some(DropZone::Terminal(group)) => app.terminal_dock_card(app.terminal.group_dock(*group)),
         Some(DropZone::Open(Some(drop))) => {
             let Some(area) = app.drop_area(drop.pane, drop.edge) else {
                 return;
@@ -739,6 +768,12 @@ enum ButtonRole {
     Destructive,
 }
 
+/// 按文字定宽的对话框、提示框按钮的宽度（逻辑像素）：文字（字号 `size`）加两边的留白，不窄于
+/// [`DIALOG_BUTTON_W`]。
+fn fitted_button_w(frame: &mut Frame<'_>, size: f32, text: &str) -> f32 {
+    (frame.measure(Font::ui(size), text) + 2.0 * DIALOG_BUTTON_PAD).max(DIALOG_BUTTON_W)
+}
+
 /// 绘制对话框、提示框底部的一个按钮，文字居中。
 ///
 /// `enabled` 为假时按钮不响应悬停。主按钮不可用时改为灰底淡字，而不用减淡的强调色填充：
@@ -770,6 +805,23 @@ fn draw_action_button(
     let w = frame.measure(Font::ui(app.fonts.ui), text);
     let at = (center(rect).0 - w / 2.0).round();
     ui_text(frame, app, at, rect, text, color, rect);
+}
+
+/// 绘制显示进度的主按钮，文字居中：灰底上从左向右铺强调色，宽度占按钮的 `fraction`（0 到 1）。
+///
+/// 强调色上的文字用白色，其余部分用正文色，文字跨过进度的边界时两侧各自清晰。进行中的按钮不可按，
+/// 不响应悬停。
+fn draw_progress_button(app: &App, frame: &mut Frame<'_>, rect: Rect, text: &str, fraction: f32) {
+    let p = &*app.palette;
+    frame.rounded(rect, RADIUS_ROW, p.hover);
+    let split = (rect.x + rect.w * fraction.clamp(0.0, 1.0)).round();
+    let filled = Rect::new(rect.x, rect.y, split - rect.x, rect.h);
+    let rest = Rect::new(split, rect.y, rect.right() - split, rect.h);
+    frame.rect_clipped(rect, RADIUS_ROW, p.accent_fill, filled);
+    let w = frame.measure(Font::ui(app.fonts.ui), text);
+    let at = (center(rect).0 - w / 2.0).round();
+    ui_text(frame, app, at, rect, text, p.text_on_accent, filled);
+    ui_text(frame, app, at, rect, text, p.text, rest);
 }
 
 /// 在 `row` 中绘制一行勾选项，返回名称右端的 x 坐标。
@@ -1168,6 +1220,45 @@ fn fade_down(frame: &mut Frame<'_>, rect: Rect, color: Color) {
         let strip = Rect::new(rect.x, rect.y + i as f32, rect.w, 1.0);
         frame.rect(strip, color.alpha(color.a * t * t));
     }
+}
+
+/// 文字装饰线（波浪下划线、删除线）的线宽（逻辑像素，1）。
+const TEXT_LINE_WIDTH: f32 = 1.0;
+
+/// 波浪下划线每一笔的水平跨度（逻辑像素，2），即半个周期。
+///
+/// 每笔在上下两个高度之间斜行，相邻两笔方向相反，连成周期 4、高 2 的折线，在常见字号下起伏清楚。
+const CURLY_STEP: f32 = 2.0;
+
+/// 在 `x0..x1`（逻辑像素）、上沿为 `y` 处绘制波浪下划线，线宽 [`TEXT_LINE_WIDTH`]，折线在
+/// `y - 0.5` 与 `y + 1.5` 之间起伏，中线与同一位置 1 像素高的直线下划线重合。
+///
+/// 只为落在 `clip` 左右范围内的部分生成线段，一行很宽时不按整段分配。波形的相位从 `x0` 起算，
+/// 裁剪位置变化时波形不错动。
+fn draw_curly_underline(
+    frame: &mut Frame<'_>,
+    (x0, x1): (f32, f32),
+    y: f32,
+    color: Color,
+    clip: Rect,
+) {
+    let start = x0.max(clip.x);
+    let end = x1.min(clip.right());
+    let first = x0 + ((start - x0) / CURLY_STEP).floor() * CURLY_STEP;
+    let wave: Vec<Stroke> = (0..)
+        .map(|i| first + i as f32 * CURLY_STEP)
+        .take_while(|&x| x < end)
+        .map(|x| {
+            let up = ((x - x0) / CURLY_STEP).round() as i64 % 2 == 0;
+            let (a, b) = if up {
+                (y + 1.5, y - 0.5)
+            } else {
+                (y - 0.5, y + 1.5)
+            };
+            Stroke::Line(x, a, (x + CURLY_STEP).min(x1), b)
+        })
+        .collect();
+    frame.stroke(&wave, TEXT_LINE_WIDTH, color, clip);
 }
 
 /// 在 `row` 的右端垂直居中绘制快捷键的圆角键帽。

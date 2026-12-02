@@ -377,19 +377,7 @@ impl App {
     /// 线从第 `row` 行自己的圆点出去时不算这一行。
     /// 还没取回来时为 `None`。
     pub(crate) fn log_line_target(&self, row: usize, line: u32) -> Option<usize> {
-        let view = self.log_view()?;
-        view.graph
-            .iter()
-            .enumerate()
-            .skip(row)
-            .find(|(j, g)| {
-                if g.line == line {
-                    *j > row
-                } else {
-                    g.up.iter().any(|s| s.line == line && s.to == g.lane)
-                }
-            })
-            .map(|(j, _)| j)
+        log_line_target_in(self.log_view()?, row, line)
     }
 
     /// 详情（或比较）里第 `i` 个改动的文件。
@@ -610,8 +598,7 @@ impl App {
     /// 让详情里第 `i` 个文件露出来：按上一帧画出来的文件行推算它在哪，在详情一栏外面就滚。
     pub(super) fn reveal_log_file(&mut self, i: usize) {
         let area = self.log_parts().details;
-        // 最下面一行小字（比较的提示）占 30 逻辑像素。
-        let bottom = area.bottom() - 30.0;
+        let bottom = area.bottom() - DETAILS_FOOTER;
         // 目录标题行和文件行一样高：按两个文件在各行里的位置之差推算。
         let rows = self.log_file_layout();
         let at = |i: usize| rows.iter().position(|r| r.file() == Some(i));
@@ -634,6 +621,48 @@ impl App {
         }
     }
 
+    /// 返回已读取的提交中以 `oid` 为父提交的提交号，按日志中的顺序。
+    ///
+    /// 结果缓存到日志重新读取、读到新的一批或改查其他提交为止：每帧绘制详情时都会调用。
+    pub(crate) fn log_child_oids(
+        &self,
+        view: &winc_editor::git::log::LogView,
+        oid: &str,
+    ) -> Rc<[String]> {
+        let (generation, loaded) = (view.generation(), view.commits.len());
+        let mut cache = self.git.log.children.borrow_mut();
+        if let Some(c) = cache.as_ref()
+            && (c.generation, c.loaded, c.parent.as_str()) == (generation, loaded, oid)
+        {
+            return Rc::clone(&c.oids);
+        }
+        let oids: Rc<[String]> = (view.commits.iter())
+            .filter(|c| c.parents.iter().any(|p| p == oid))
+            .map(|c| c.oid.clone())
+            .collect();
+        *cache = Some(Children {
+            generation,
+            loaded,
+            parent: oid.to_owned(),
+            oids: Rc::clone(&oids),
+        });
+        oids
+    }
+
+    /// 点击详情中的第 `i` 个子提交链接，跳转到该子提交。
+    pub(super) fn press_log_child(&mut self, i: usize) {
+        let row = self.log_doc().and_then(|d| {
+            let view = d.log.as_deref()?;
+            let oid = view.selected_oid()?;
+            let children = self.log_child_oids(view, oid);
+            let child = children.get(i)?;
+            view.commits.iter().position(|c| c.oid == *child)
+        });
+        if let Some(row) = row {
+            self.jump_log_row(row);
+        }
+    }
+
     /// 双击了第 `row` 个提交：打开它改动的第一个文件；文件还没取回来就等取回来再开。
     pub(in crate::app) fn open_log_row_first_file(&mut self, row: usize) {
         let Some(oid) = self
@@ -648,4 +677,24 @@ impl App {
             self.git.log.open_first = Some(oid);
         }
     }
+}
+
+/// 在日志视图 `view` 中查找从第 `row` 行的连线 `line` 向下走到的目标提交下标。
+pub(super) fn log_line_target_in(
+    view: &winc_editor::git::log::LogView,
+    row: usize,
+    line: u32,
+) -> Option<usize> {
+    view.graph
+        .iter()
+        .enumerate()
+        .skip(row)
+        .find(|(j, g)| {
+            if g.line == line {
+                *j > row
+            } else {
+                g.up.iter().any(|s| s.line == line && s.to == g.lane)
+            }
+        })
+        .map(|(j, _)| j)
 }

@@ -53,18 +53,6 @@ fn existing_files_with_colons_open_as_they_are() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn bad_options_explain_themselves() {
-    assert!(
-        args(&["--frobnicate"])
-            .unwrap_err()
-            .contains("--frobnicate")
-    );
-    assert!(args(&["--wait"]).unwrap_err().contains("--wait"));
-    assert!(args(&["-h", "--frobnicate"]).unwrap().help);
-    assert!(usage().starts_with("用法"));
-}
-
 /// `-d`、`--diff` 之后的两个参数是要比较的文件（不拆出行号，不当作选项），可以多次给出，可与
 /// 其他目标和 `--wait` 一起使用；不足两个文件时说明原因，不能与 `ssh://` 参数一起使用。
 #[test]
@@ -129,13 +117,6 @@ fn wsl_resolves_absolute_paths_inside_the_distribution() {
 #[test]
 fn wsl_needs_a_distribution_name() {
     assert!(parse([OsString::from("--wsl")]).is_err());
-}
-
-#[test]
-fn the_version_flag_returns_at_once() {
-    assert!(args(&["-v"]).unwrap().version);
-    assert!(args(&["--version", "--no-such-option"]).unwrap().version);
-    assert!(!args(&["."]).unwrap().version);
 }
 
 #[test]

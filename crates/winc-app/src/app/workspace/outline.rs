@@ -1,9 +1,9 @@
 //! 文件视图底部的大纲：当前文档的函数、类型、标题等符号，按层级排成可以收起的树。
 //!
-//! 大纲是文件树下面一块可以展开、收起的区域：标题行始终在底部，展开时向上拉开符号列表；拖动标题行的
-//! 上沿可以调整高度。符号由 [`winc_editor::symbols`] 逐行识别，不接入语言服务器，在后台线程提取，
-//! 结果到达前列表保持原样。切换文档时立即开始提取；内容变化后等 [`OUTLINE_DELAY`] 内不再变化时
-//! 提取；尚未读取完的文档（`Document::is_pending`）等读完再提取。
+//! 大纲是文件树下方可以展开、收起的区域：标题行始终在底部，展开时向上拉开符号列表；
+//! 拖动标题行的上沿可以调整高度。符号由 [`winc_editor::symbols`] 逐行识别，
+//! 没有可用的语言服务器符号时在后台提取，结果到达前列表保持原样。切换文档时立即开始提取；
+//! 内容停止变化 [`OUTLINE_DELAY`] 后提取；尚未读完的文档（`Document::is_pending`）读完后再提取。
 //!
 //! 收起的符号按名字记录，已保存的文件按路径区分，状态随目录的现场（`Session::outline`）保存。
 
@@ -464,6 +464,10 @@ impl App {
             let rows =
                 (entries.iter()).map(|e| (e.title.as_str(), e.level, e.anchor.as_ref().map(|_| 0)));
             self.apply_outline(Some(id), contents_symbols(rows), empty);
+            return;
+        }
+        if let Some(items) = self.lsp_symbols(doc).map(<[Symbol]>::to_vec) {
+            self.apply_outline(Some(id), items, None);
             return;
         }
         // Markdown 的预览也是可以编辑的文本，同样列出标题。

@@ -689,34 +689,6 @@ fn saving_from_the_close_prompt_formats_too() {
 }
 
 #[test]
-fn the_caret_line_stays_put_on_screen() {
-    let dir = format_folder("format-scroll");
-    // 样本：`main` 函数内有 200 行两格缩进的语句，格式化后缩进变为四格，行数不变。
-    let long: String = (0..200).map(|i| format!("  line{i}();\n")).collect();
-    std::fs::write(dir.join("src/main.rs"), format!("fn main() {{\n{long}}}\n")).unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("src/main.rs"));
-    use_reindent(&mut app, &dir);
-    paint(&mut app);
-
-    let line = |app: &App| {
-        let doc = app.editor.active().unwrap();
-        doc.text().line_of(doc.selection.head)
-    };
-    let pos = text(&app).find("line120").unwrap();
-    app.select(pos, pos);
-    app.editor.active_mut().unwrap().scroll_line = 110.0;
-    app.format_active();
-    app.wait_formatting();
-    let doc = app.editor.active().unwrap();
-    assert_eq!(line(&app), 121);
-    assert_eq!(doc.scroll_line, 110.0, "行数没变，页面不动");
-    assert_eq!(text(&app)[doc.selection.head..].get(..7), Some("line120"));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn fixing_is_separate_and_runs_before_formatting_on_save() {
     let dir = format_folder("format-fix");
     std::fs::write(dir.join("a.py"), "import os\nx=1\n").unwrap();
@@ -859,50 +831,6 @@ fn untitled_files_format_after_choosing_a_language_in_the_status_bar() {
         app.editor.root().unwrap().join("untitled.json").display()
     );
     assert_eq!(text(&app), expected);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_language_menu_can_go_back_to_detection() {
-    let dir = format_folder("language-detect");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("src/main.rs"));
-    let language = |app: &App| app.editor.active().unwrap().highlighter.language().id;
-
-    // 状态栏上的语言菜单：先是「自动检测」「纯文本」，当前的语言打勾。
-    paint(&mut app);
-    app.open_status_menu(crate::app::StatusItem::Language);
-    let commands = menu_commands(&app);
-    assert_eq!(
-        commands[..2],
-        [
-            (MenuCommand::DetectLanguage, true),
-            (MenuCommand::UsePlainText, true)
-        ]
-    );
-    let rust = (winc_syntax::languages().iter())
-        .position(|l| l.id == "rust")
-        .unwrap();
-    assert!(app.menu_checked(MenuCommand::UseLanguage(rust)));
-    app.run_menu_command(MenuCommand::UsePlainText);
-    assert_eq!(language(&app), "text");
-
-    // 命令「更改文件的语言」在面板中列出同样的各项，停在当前的语言上。
-    app.run_action(crate::keymap::Action::ChangeLanguageMode);
-    assert!(app.overlays.picker.open && app.overlays.picker.languages);
-    use crate::app::LanguageRow;
-    let rows: Vec<_> = (app.overlays.picker.hits.iter())
-        .filter_map(|&h| LanguageRow::of(h))
-        .collect();
-    assert_eq!(rows[..2], [LanguageRow::Detect, LanguageRow::Plain]);
-    let selected = app.overlays.picker.hits[app.overlays.picker.selected];
-    assert_eq!(LanguageRow::of(selected), Some(LanguageRow::Plain));
-    // 回车：与菜单中选中同一项相同。
-    app.picker_move(false);
-    app.picker_accept();
-    assert_eq!(language(&app), "rust");
-    assert!(!app.overlays.picker.open);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

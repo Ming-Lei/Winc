@@ -851,6 +851,7 @@ impl App {
             }
         }
         if closed.is_empty() {
+            self.sync_lsp_documents();
             self.finish_replace_all(tally, expected);
             return;
         }

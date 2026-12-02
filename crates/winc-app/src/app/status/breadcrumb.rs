@@ -21,7 +21,7 @@ const FOLDER_MENU_MAX: usize = 300;
 ///
 /// 菜单项左侧是打勾标记所在的列。弹出菜单时，位置向左偏移此距离，使打勾项的文字大致对准
 /// 被点击的路径段。
-pub(super) const MENU_TITLE_INSET: f32 = 21.0;
+pub(in crate::app) const MENU_TITLE_INSET: f32 = 21.0;
 
 /// 目录菜单里图标的大小（逻辑像素）。
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

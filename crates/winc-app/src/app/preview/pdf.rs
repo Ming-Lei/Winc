@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
-use cpui_render::{Rect, Renderer};
+use cpui_render::Rect;
 use winc_editor::{DocumentId, Unsupported};
 use winc_preview::image::Pixels;
 use winc_preview::pdf::{Document, OutlineItem, PageSize};
@@ -692,7 +692,11 @@ impl App {
             return self.preview.pdf.doc.is_some();
         };
         let body = self.preview.pdf.body();
-        let scale = self.frame.renderer.as_ref().map_or(1.0, Renderer::scale);
+        let scale = self
+            .frame
+            .renderer
+            .as_ref()
+            .map_or(1.0, |renderer| renderer.scale());
         let old = self.preview.pdf.zoom;
         let fits = |zoom: &f32| {
             let (rects, ..) = page_rects(&pages, body.w, *zoom);

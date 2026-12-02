@@ -16,7 +16,9 @@ impl App {
             return;
         }
         if *key == Key::Named(NamedKey::Tab) && !self.pointer.modifiers.shift_key() {
-            if let Some(&first) = self.log_file_order().first() {
+            if self.state.log_details.unwrap_or(true)
+                && let Some(&first) = self.log_file_order().first()
+            {
                 self.git.log.file = Some(first);
                 self.reveal_log_file(first);
                 self.request_redraw();
@@ -128,14 +130,13 @@ impl App {
             }
             nearest
         };
-        let missing = match (parent, commit.parents.is_empty()) {
-            (true, true) => t!("git-log-no-parent"),
-            (true, false) => t!("git-log-parent-not-loaded"),
-            (false, _) => t!("git-log-no-child"),
-        };
-        match row {
-            Some(row) => self.jump_log_row(row),
-            None => self.flash(missing),
+        // 父提交尚未读取到时继续读取；子提交按 `--date-order` 排在前面，总在已读取的部分里。
+        let first_parent = parent.then(|| commit.parents.first().cloned()).flatten();
+        match (row, first_parent) {
+            (Some(row), _) => self.jump_log_row(row),
+            (None, Some(oid)) => self.seek_log(SeekGoal::Parent(oid), LOG_SEEK_LIMIT),
+            (None, None) if parent => self.flash(t!("git-log-no-parent")),
+            (None, None) => self.flash(t!("git-log-no-child")),
         }
     }
 

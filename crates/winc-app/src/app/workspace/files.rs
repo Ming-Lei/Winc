@@ -185,7 +185,7 @@ impl App {
     /// 文件总会打开一个标签，无法打开的在编辑区中说明原因；只打开该文件，还没有打开目录时
     /// 不把它所在的目录当作项目打开（那可能是「下载」或主目录）。目录见 [`Self::open_folder`]。
     /// 文件在预览标签中时，该标签成为普通标签。
-    pub(in crate::app) fn open_path(&mut self, path: &Path) {
+    pub(crate) fn open_path(&mut self, path: &Path) {
         self.open_file(path, false, false);
     }
 
@@ -376,6 +376,7 @@ impl App {
     /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项；全局搜索结果重新搜索。
     pub(in crate::app) fn paths_moved(&mut self, from: &Path, to: &Path) {
         self.editor.moved(from, to);
+        self.lsp_documents_changed();
         let relocate = |path: &mut PathBuf| {
             if let Ok(rest) = path.strip_prefix(from) {
                 *path = if rest.as_os_str().is_empty() {
@@ -499,25 +500,7 @@ impl App {
                     self.load_active_in_background();
                 }
             }
-            PlaceholderAction::OpenWithDefaultApp => {
-                // 远端的文件：挂载在本机时（`remote.localFolders`）打开本机上的那一份。
-                let local = if winc_backend::is_remote(&path) {
-                    self.local_folder(&path)
-                } else {
-                    Some(path)
-                };
-                match local {
-                    None => self.notify(NoticeKind::Warning, t!("workspace-remote-local-only")),
-                    Some(path) => {
-                        if let Err(e) = system::open_with_default_app(&path) {
-                            self.notify(
-                                NoticeKind::Error,
-                                t!("workspace-open-default-app-failed", error = e.to_string()),
-                            );
-                        }
-                    }
-                }
-            }
+            PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
             PlaceholderAction::OpenInBrowser => {}
         }
@@ -526,23 +509,31 @@ impl App {
         self.request_redraw();
     }
 
+    /// 用本机的默认应用打开 `path`；失败时提示原因。
+    ///
+    /// 远端的文件在挂载到本机的目录之内时（配置项 `remote.localFolders`）打开本机上的那一份；
+    /// 没有挂载时说明无法打开。
+    pub(in crate::app) fn open_with_default_app(&mut self, path: &Path) {
+        let Some(path) = self.local_copy(path, t!("workspace-remote-local-only")) else {
+            return;
+        };
+        if let Err(e) = system::open_with_default_app(&path) {
+            self.notify(
+                NoticeKind::Error,
+                t!("workspace-open-default-app-failed", error = e.to_string()),
+            );
+        }
+    }
+
     /// 在系统文件管理器中显示 `path`；失败时提示原因。
     ///
     /// 远端的文件在挂载到本机的目录之内时（配置项 `remote.localFolders`）显示本机上的那一份；
     /// 没有挂载时说明可以怎样设置。
     pub(in crate::app) fn reveal_in_file_manager(&mut self, path: &Path) {
-        let local;
-        let path = if winc_backend::is_remote(path) {
-            let Some(mapped) = self.local_folder(path) else {
-                self.notify(NoticeKind::Warning, t!("workspace-remote-reveal-unmapped"));
-                return;
-            };
-            local = mapped;
-            local.as_path()
-        } else {
-            path
+        let Some(path) = self.local_copy(path, t!("workspace-remote-reveal-unmapped")) else {
+            return;
         };
-        if let Err(e) = system::reveal_in_file_manager(path) {
+        if let Err(e) = system::reveal_in_file_manager(&path) {
             self.notify(
                 NoticeKind::Error,
                 t!(
@@ -919,8 +910,11 @@ impl App {
             let Some(doc) = self.editor.document(id) else {
                 continue;
             };
-            let candidate =
-                doc.is_dirty() && doc.title.is_none() && doc.unwritable_reason().is_none();
+            // 处于临时编辑中（就地重命名）的内容在结束时撤回，不写入文件。
+            let candidate = doc.is_dirty()
+                && doc.title.is_none()
+                && doc.unwritable_reason().is_none()
+                && !doc.in_provisional();
             // 文件已从磁盘上删除：不自动写回，改为提示一次重新创建的方法；文件恢复后被再次删除时
             // 重新提示。
             if candidate && doc.deleted_on_disk() {
@@ -970,6 +964,13 @@ impl App {
         quiet: bool,
         background: bool,
     ) -> bool {
+        // 就地重命名尚未结束：文本中是临时修改，结束时撤回或由服务器的编辑替换。
+        if self.editor.document(id).is_some_and(|d| d.in_provisional()) {
+            if !quiet {
+                self.flash(t!("lsp-renaming"));
+            }
+            return false;
+        }
         // 后台还在存上一次：需要在后台再存的，等这次存完再存一次；需要马上存的，先等这次保存完成，
         // 两次写入不会先后颠倒。
         if self.saving(id) {
@@ -1076,6 +1077,7 @@ impl App {
                 }
                 self.blame_saved(id);
                 self.latex_saved(id);
+                self.lsp_saved(id);
                 self.run_file_saved(id);
                 if saved_as {
                     if let Some((other, _)) = other {
@@ -1454,7 +1456,7 @@ impl App {
     pub(in crate::app) fn check_disk(&mut self) {
         self.check_remote();
         self.sync_documents(|_| true);
-        self.git_discover();
+        self.git_rediscover();
         self.restart_exited_watcher();
         // `.git` 在监视范围内时分支、储藏的变化已由监视报告，只补查一次工作区状态；否则（打开的
         // 是仓库中的子目录、工作树或子模块，或没有监视）连同分支、储藏一起重读。

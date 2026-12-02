@@ -3,6 +3,7 @@
 //! 鼠标位置、鼠标下的窗口和系统拖放。
 
 mod cloak;
+mod corners;
 mod display_link;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
 #[cfg_attr(test, allow(dead_code))]
@@ -14,6 +15,7 @@ mod reveal;
 mod touch;
 
 pub use cloak::{set_cloaked, show_cloaked};
+pub use corners::{corner_radius, request_round_corners};
 pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;

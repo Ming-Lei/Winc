@@ -8,6 +8,7 @@
 pub(crate) mod blame;
 pub(crate) mod branch;
 pub(super) mod changes;
+pub(crate) mod clone;
 pub(crate) mod combined;
 pub(super) mod commit;
 mod diffs;
@@ -98,7 +99,7 @@ impl SharedGit {
 }
 
 /// 返回后台任务找不到 `git` 时向用户显示的原因。
-pub(super) fn unusable(e: &Unavailable) -> String {
+pub(in crate::app) fn unusable(e: &Unavailable) -> String {
     t!("git-unusable", error = e.to_string())
 }
 
@@ -290,6 +291,11 @@ pub(crate) struct GitState {
     pub push_preview: Arc<Mutex<Option<PushPreview>>>,
     /// 推送或拉取对话框改了目标后在后台读到的提交（见 [`App::refresh_transfer_list`]）。
     pub(super) transfer_commits: Arc<Mutex<Option<form::TransferCommits>>>,
+    /// 克隆对话框的目标目录在后台检查的结果，按完成的先后排列（见 [`App::refresh_clone_check`]）。
+    pub(in crate::app) clone_check: Arc<Mutex<Vec<(PathBuf, clone::CloneTarget)>>>,
+    /// 正在进行的克隆的总进度（百分点），由克隆的线程写入（见 [`App::submit_clone`]）；还没有
+    /// 进度时为 [`clone::NO_PROGRESS`]。
+    pub(in crate::app) clone_progress: Arc<std::sync::atomic::AtomicU8>,
     /// 已提示过 `git` 版本过低：每次运行只提示一次。
     pub(super) old_git_warned: bool,
     /// 定时获取的状态（见 [`fetch`]）。
@@ -378,6 +384,8 @@ impl Default for GitState {
             output_shown: 0,
             push_preview: Arc::default(),
             transfer_commits: Arc::default(),
+            clone_check: Arc::default(),
+            clone_progress: Arc::new(clone::NO_PROGRESS.into()),
             old_git_warned: false,
             version_read: HashSet::new(),
             authors: Vec::new(),
@@ -392,11 +400,12 @@ impl Default for GitState {
 }
 
 impl GitState {
-    /// 测试用：提供后台读到的仓库状态，不启动 Git 进程。
-    #[cfg(test)]
-    pub(in crate::app) fn summary_for_test(&self, root: PathBuf, status: Status) {
-        self.summaries.lock().unwrap().insert(root, status);
-        self.summaries_changed();
+    /// 测试用：后台没有正在读取的状态和行数统计，也没有排队的刷新；此后状态不会再变。
+    ///
+    /// 只有 Unix 上编译用到它的 Git 界面测试。
+    #[cfg(all(test, unix))]
+    pub(in crate::app) fn settled_for_test(&self) -> bool {
+        self.running.is_none() && !self.again && self.line_counts_running.is_none()
     }
 
     /// 记下各仓库的状态（`summaries`）改过了。
@@ -548,9 +557,8 @@ impl App {
             let mut found = Vec::new();
             if winc_backend::is_remote(&dir) {
                 found = git::find_repositories(&dir);
-                let markers: Vec<PathBuf> = added.iter().map(|repo| repo.join(".git")).collect();
-                let present = winc_backend::fs::metadata_many(&markers);
-                let present = added.into_iter().zip(present).filter(|(_, m)| m.is_ok());
+                let present = git::are_repositories(&added);
+                let present = added.into_iter().zip(present).filter(|(_, ok)| *ok);
                 found.extend(present.map(|(repo, _)| repo));
             }
             found.extend(git::scan_repositories(&dir, depth, &cancel));
@@ -621,18 +629,41 @@ impl App {
         }
         // 手动添加的仓库排在查找到的之后；之前加入的仓库仍然存在时保留。移除的仓库不列出。
         let added = self.git.edits.added.iter();
-        let earlier = added
-            .chain(self.git.repositories.iter())
-            .filter(|repo| !found.contains(repo) && winc_backend::fs::exists(repo.join(".git")));
-        let earlier: Vec<PathBuf> = earlier.cloned().collect();
-        for repo in earlier {
-            if !found.contains(&repo) {
+        let earlier = added.chain(self.git.repositories.iter());
+        let earlier: Vec<PathBuf> = earlier
+            .filter(|repo| !found.contains(repo))
+            .cloned()
+            .collect();
+        let present = git::are_repositories(&earlier);
+        for (repo, present) in earlier.into_iter().zip(present) {
+            if present && !found.contains(&repo) {
                 found.push(repo);
             }
         }
         found.retain(|repo| !self.git_repository_removed(repo));
         self.git.repositories = found;
         self.git_read_summaries();
+    }
+
+    /// 重新查找仓库并校正当前仓库：没有当前仓库或当前仓库已删除时换到找到的第一个仓库，
+    /// 一个都没有时不再位于仓库中。
+    ///
+    /// 其他程序在打开的目录中新建或删除仓库后，提交视图随之出现或消失，不需要重新打开目录。
+    pub(in crate::app) fn git_rediscover(&mut self) {
+        let stale = self.git_root_stale();
+        self.git_discover();
+        if stale {
+            let root = self.git.repositories.first().cloned();
+            self.git_set_root(root);
+        }
+    }
+
+    /// 是否需要另选当前仓库：没有当前仓库，或当前仓库已不再是仓库（见 [`git::is_repository`]）。
+    ///
+    /// 本机的仓库在界面线程上检查一次；远端的仓库不在界面线程上访问，按仍然存在处理。
+    fn git_root_stale(&self) -> bool {
+        (self.git.root.as_deref())
+            .is_none_or(|root| !winc_backend::is_remote(root) && !git::is_repository(root))
     }
 
     /// 切换到第 `index` 个仓库。
@@ -814,12 +845,18 @@ impl App {
     }
 
     /// 处理目录监视报告的变化：`rescan` 或 `git` 为真时刷新状态和分支，否则仅当 `paths` 中有
-    /// 位于仓库内且未被忽略的路径时刷新状态。
+    /// 位于仓库内且未被忽略的路径时刷新状态。没有当前仓库或当前仓库已删除时改为重新查找仓库。
     ///
     /// 是否被忽略以 `git` 上次给出的忽略列表为准（[`GitState::is_ignored`]）。该列表只含未跟踪的
     /// 路径，因此已跟踪的文件即使匹配忽略规则，其改动仍然触发刷新。不在列表中的新文件触发一次
     /// 刷新，之后即出现在列表中；`.gitignore` 自身不被忽略，其改动触发的刷新会得到新的列表。
     pub(super) fn git_paths_changed(&mut self, paths: &[PathBuf], rescan: bool, git: bool) {
+        // 新建、删除仓库时监视报告 `git`；更深的仓库由后台查找加入。
+        if (rescan || git) && self.git_enabled() && self.git_root_stale() {
+            self.git_rediscover();
+            self.git_scan_repositories();
+            return;
+        }
         let Some(root) = self.git.root.as_deref() else {
             return;
         };
@@ -967,7 +1004,7 @@ impl App {
     /// `work` 收到共用的 `git`（尚未找到时在后台查找，找不到时为原因）。`work` 运行 `git` 并等待
     /// 其结束（拉取、推送等待网络，提交等待钩子），因此使用单独的线程，不占用共用的线程池；
     /// 各 Git 功能的后台任务都由此启动。
-    pub(super) fn spawn_git(
+    pub(in crate::app) fn spawn_git(
         &mut self,
         done: UserEvent,
         work: impl FnOnce(Result<Git, Unavailable>) + Send + 'static,
@@ -991,6 +1028,7 @@ impl App {
         self.git_take_line_counts();
         self.take_push_preview();
         self.take_transfer_commits();
+        self.take_clone_check();
         self.take_auto_fetch();
         // 其他仓库的状态由后台直接写入，读完时同样到达这里：列着其他仓库时重新绘制。
         if self.commit_shows_others() && self.commit_shown() {

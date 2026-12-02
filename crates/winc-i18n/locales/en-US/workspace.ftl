@@ -92,6 +92,7 @@ workspace-start-new-file = New File
 workspace-start-open = Open File or Folder
 workspace-start-open-file = Open File
 workspace-start-open-folder = Open Folder
+workspace-start-clone = Clone Repository
 workspace-start-version = Version { $version }
 workspace-start-module-remote = SSH Remote
 workspace-start-theme = Theme

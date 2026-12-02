@@ -287,7 +287,9 @@ impl App {
     /// 当前焦点与文档是否适用 Vim 模式：焦点在编辑区，文档以文本显示或以可编辑的 Markdown
     /// 预览显示，或者光标在差异中只读的一侧。
     fn vim_applies(&self) -> bool {
+        // 就地重命名期间按键照常输入名称，Vim 层暂不作用。
         self.focus == Focus::Editor
+            && !self.lsp_renaming()
             && (self.vim_document().is_some_and(Document::shows_text)
                 || self.vim_in_preview()
                 || self.vim_side().is_some())
@@ -373,7 +375,7 @@ impl App {
     /// 返回 Vim 模式下光标的位置与形状；使用普通的竖线光标时（关闭、不适用、插入模式）返回
     /// `None`。
     pub(crate) fn vim_caret(&self) -> Option<(usize, CaretShape)> {
-        let state = self.vim.as_ref()?;
+        let state = self.vim.as_ref().filter(|_| !self.lsp_renaming())?;
         let shown = |doc: &&Document| doc.shows_text() || self.vim_in_preview();
         let doc = self.editor.active().filter(shown)?;
         if state.doc != Some(doc.id) || state.side.is_some() {
@@ -455,6 +457,7 @@ impl App {
         };
         View {
             tab_width,
+            auto_pairs: self.config.auto_pairs,
             page: rows.saturating_sub(1).max(1),
             visible,
             text_width: ((self.layout.text.w / self.metrics.cell.max(1.0)) as usize).max(1),

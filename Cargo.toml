@@ -17,6 +17,7 @@ winc-core = { path = "crates/winc-core" }
 winc-emoji = { path = "crates/winc-emoji" }
 winc-syntax = { path = "crates/winc-syntax" }
 winc-search = { path = "crates/winc-search" }
+winc-lsp = { path = "crates/winc-lsp" }
 winc-editor = { path = "crates/winc-editor" }
 winc-preview = { path = "crates/winc-preview" }
 winc-pty = { path = "crates/winc-pty" }
@@ -64,6 +65,8 @@ libc = "0.2"
 # 终端的 VT 序列切分（VT 解析状态机），只有辅助进程 winc-pty 用到。
 vte = { version = "0.15", default-features = false, features = ["std"] }
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+# 语言服务器登记的文件监视模式（LSP 的 glob）；本来就在依赖树里（`ignore` 使用它）。
+globset = { version = "0.4", default-features = false }
 # 不是 UTF-8 的文件（GBK、Big5、Shift JIS、UTF-16……）的编解码和按内容猜编码。
 encoding_rs = "0.8"
 chardetng = "0.1"

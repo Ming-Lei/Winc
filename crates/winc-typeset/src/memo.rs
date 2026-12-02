@@ -30,8 +30,8 @@ pub struct Memo {
     pub(crate) flows: HashMap<u64, Arc<Piece>>,
     /// 代码块每一行的排版结果和行末的词法状态。
     pub(crate) lines: HashMap<u64, (Arc<Piece>, winc_syntax::LineState)>,
-    /// 量出的（最长词宽，整段宽），都是逻辑像素。
-    pub(crate) measures: HashMap<u64, (f32, f32)>,
+    /// 量出的（最长词宽，整段宽，最宽的不可拆分单元宽），都是逻辑像素。
+    pub(crate) measures: HashMap<u64, (f32, f32, f32)>,
     /// 上次调用 [`Memo::take_touched`] 之后读取或写入的条目。
     touched: Vec<u64>,
 }
@@ -175,9 +175,10 @@ impl Item {
                 path: path.clone(),
                 at: at.map(|(c, s)| (c + dc, s)),
             },
-            Item::Link { rect: r, url } => Item::Link {
+            Item::Link { rect: r, url, text } => Item::Link {
                 rect: rect(r),
                 url: Arc::clone(url),
+                text: text.clone(),
             },
             Item::Spot { rect: r, at } => Item::Spot {
                 rect: rect(r),
@@ -195,11 +196,13 @@ impl Item {
             Item::Table {
                 rect: r,
                 align,
+                caret_prefix,
                 cols,
                 rows,
             } => Item::Table {
                 rect: rect(r),
                 align: *align,
+                caret_prefix: *caret_prefix,
                 cols: Arc::clone(cols),
                 rows: Arc::clone(rows),
             },
@@ -333,7 +336,7 @@ impl Cx<'_, '_> {
     }
 
     /// 量一段行内文字（见 [`Cx::measure_raw`]），没有图片的按内容缓存。
-    pub(crate) fn measure(&mut self, inline: &Inline, para: Para) -> (f32, f32) {
+    pub(crate) fn measure(&mut self, inline: &Inline, para: Para) -> (f32, f32, f32) {
         if !inline.images.is_empty() {
             return self.measure_raw(inline, para);
         }

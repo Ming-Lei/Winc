@@ -68,7 +68,7 @@ Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinc
 | --- | --- | --- |
 | macOS | macOS 11 or later, Apple silicon or Intel | Disk image |
 | Linux | x86_64 or ARM64, glibc 2.28 or later, X11 or Wayland | AppImage, deb, rpm, Arch repository |
-| Windows | Windows 10 1809 or later, x86_64 | NSIS, MSI, portable ZIP, winget, Scoop |
+| Windows | Windows 10 1809 or later, x86_64 or ARM64 | NSIS, MSI, portable ZIP, winget, Scoop |
 
 Download winc from [winc.si](https://winc.si/downloads); every version is on [GitHub Releases](https://github.com/DEEIX-AI/Winc/releases). winc is developed and tested mainly on macOS.
 
@@ -120,12 +120,14 @@ For versioning, signing configuration and release workflows, see [Releasing winc
 ## Development
 
 ```bash
-cargo xtask test                    # test the crates changed since HEAD
-cargo xtask test --all              # test the whole workspace
+cargo xtask test                    # test the crates changed since HEAD on macOS and Linux
+cargo xtask test --all              # test the whole workspace on macOS and Linux
 cargo clippy --workspace --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo xtask bench                   # measure startup, memory, and scrolling against budgets
 ```
+
+On Windows, use `cargo test --workspace --locked --no-fail-fast` to test the whole workspace.
 
 The interface is written in Rust. Windows come from winit, and rendering is done on the CPU by [CPUI](https://github.com/DEEIX-AI/cpui)'s renderer, `cpui-render`. On macOS, frames are written directly to an IOSurface.
 

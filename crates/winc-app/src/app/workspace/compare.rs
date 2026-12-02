@@ -1,13 +1,15 @@
 //! 比较两个文件：文件树中选中的两个文件，或命令行上 `--diff` 给出的文件。
 //!
 //! 在并排差异标签中打开：左栏是先选中的文件（显示顺序靠前者）或命令行上的第一个文件，右栏是
-//! 另一个文件。两侧均按磁盘上的内容比较且只读，不依赖 Git。文件在后台读取和比较，结果由
+//! 另一个文件。已打开的文本使用文档内容，其余文件在后台读取，结果由
 //! [`App::poll_file_compares`] 打开。
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use winc_editor::diff_view::{DiffSide, DiffView};
+use ropey::Rope;
+use winc_editor::DocumentId;
+use winc_editor::diff_view::{DiffSide, DiffView, FilePair};
 use winc_editor::encoding::decode_unknown;
 use winc_editor::{LARGE_FILE, display_name, looks_binary};
 use winc_i18n::t;
@@ -37,12 +39,15 @@ struct Compared {
 /// 两个文件的比较的后台结果通道：发送端交给工作线程，接收端由界面线程轮询。
 pub(crate) struct FileCompares {
     results: (mpsc::Sender<Compared>, mpsc::Receiver<Compared>),
+    /// 比较标签中复制改动的状态。
+    pub(in crate::app) transfers: crate::app::diff::Transfers,
 }
 
 impl Default for FileCompares {
     fn default() -> Self {
         Self {
             results: mpsc::channel(),
+            transfers: Default::default(),
         }
     }
 }
@@ -72,18 +77,39 @@ fn read_for_compare(path: &Path) -> Result<String, String> {
     Ok(decode_unknown(&bytes).0)
 }
 
-/// 返回按磁盘上的内容比较 `left` 与 `right` 的差异，两栏的标题为 `titles`；读取失败时返回
+/// 已打开的文档：（标识，版本号），以及它的内容。
+type OpenedText = ((DocumentId, u64), Rope);
+
+/// 返回比较 `left` 与 `right` 的差异，两栏的标题为 `titles`；读取失败时返回
 /// 提示文字。
 ///
-/// 读取两个文件，调用条件同 [`read_for_compare`]。
-fn compare_view(left: &Path, right: &Path, titles: [String; 2]) -> Result<DiffView, String> {
-    let (old, new) = (read_for_compare(left)?, read_for_compare(right)?);
-    let language = winc_syntax::detect(&display_name(right));
+/// `opened` 是已打开的文档的标识、版本和内容，比较它们而不读文件；其余一侧读取对应文件，
+/// 调用条件同 [`read_for_compare`]。
+fn compare_view(
+    paths: [PathBuf; 2],
+    titles: [String; 2],
+    opened: [Option<OpenedText>; 2],
+) -> Result<DiffView, String> {
+    let versions = opened
+        .each_ref()
+        .map(|o| o.as_ref().map(|(version, _)| *version));
+    let read = |opened: Option<OpenedText>, path: &Path| match opened {
+        Some((_, text)) => Ok(text.to_string()),
+        None => read_for_compare(path),
+    };
+    let [old, new] = opened;
+    let old = read(old, &paths[0])?;
+    let new = read(new, &paths[1])?;
+    let language = winc_syntax::detect(&display_name(&paths[1]));
     let [left_title, right_title] = titles;
-    Ok(DiffView::new(
+    let mut view = DiffView::new(
         DiffSide::new(left_title, &old, None, language),
         DiffSide::new(right_title, &new, None, language),
-    ))
+    );
+    if paths[0] != paths[1] {
+        view.file_pair = Some(FilePair { paths, versions });
+    }
+    Ok(view)
 }
 
 /// 返回比较两个文件时标签的标题，形式为「左 ↔ 右」。
@@ -92,7 +118,7 @@ pub(crate) fn compare_title(left: &Path, right: &Path) -> String {
 }
 
 impl App {
-    /// 在后台按磁盘上的内容比较文件 `left` 与 `right`，结果由 [`App::poll_file_compares`] 打开。
+    /// 在后台比较文件 `left` 与 `right`，结果由 [`App::poll_file_compares`] 打开。
     ///
     /// 两个文件可以在远端主机上：读取经连接进行，界面线程不等待。
     pub(in crate::app) fn compare_files(&mut self, left: &Path, right: &Path) {
@@ -118,13 +144,18 @@ impl App {
         let titled: Vec<_> = (pairs.into_iter())
             .map(|(left, right)| {
                 let titles = self.compare_titles(&left, &right);
-                (left, right, titles)
+                let paths = [&left, &right].map(|path| self.editor.document_path(path));
+                let opened = paths.each_ref().map(|path| {
+                    let doc = self.file_compare_document(path)?;
+                    Some(((doc.id, doc.revision), doc.text().rope()?.clone()))
+                });
+                (left, right, titles, paths, opened)
             })
             .collect();
         let sender = self.disk.compares.results.0.clone();
         self.spawn_then(UserEvent::FilesCompared, move || {
-            for (left, right, titles) in titled {
-                let view = compare_view(&left, &right, titles);
+            for (left, right, titles, paths, opened) in titled {
+                let view = compare_view(paths, titles, opened);
                 let compared = Compared {
                     origin,
                     left,

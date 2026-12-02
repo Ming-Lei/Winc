@@ -278,7 +278,8 @@ impl App {
         keys
     }
 
-    /// 返回新按下的快捷键与之冲突的其他命令：保存后这些命令不再使用该键。
+    /// 返回会挡住新按下的快捷键的其他命令（见 [`keymap::Binding::yields_to`]）：保存后这些命令
+    /// 不再使用该键。
     pub(crate) fn key_edit_conflicts(&self) -> Vec<Action> {
         let Some(KeyEdit {
             action,
@@ -292,9 +293,14 @@ impl App {
         let scopes = action_scopes(&table, action);
         let mut found = Vec::new();
         for b in table.iter() {
-            let overlaps = scopes.iter().any(|&when| b.when.overlaps(when));
-            let clashes = keymap::clashes((b.first, b.second), (first, second));
-            if b.action != action && overlaps && clashes && !found.contains(&b.action) {
+            let new = |when| keymap::Binding {
+                action,
+                first,
+                second,
+                when,
+            };
+            let blocks = scopes.iter().any(|&when| b.yields_to(&new(when)));
+            if b.action != action && blocks && !found.contains(&b.action) {
                 found.push(b.action);
             }
         }

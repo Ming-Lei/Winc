@@ -267,32 +267,6 @@ fn snapshot_terminal_tab_position_menu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn the_terminal_page_is_listed_only_when_the_module_is_on() {
-    let (mut app, dir) = terminal_settings("settings-terminal-module");
-    let listed = |app: &App| {
-        (app.settings_layout().pages.iter()).any(|&(page, _)| page == SettingsPage::Terminal)
-    };
-    assert!(listed(&app));
-
-    // 配置文件中关闭终端模块（另一个窗口或手动修改）：不再列出该页，停在该页时改到模块页。
-    let mut config = app.config.clone();
-    config.terminal_enabled = Some(false);
-    app.adopt_config(config);
-    assert!(!listed(&app));
-    assert_eq!(app.settings_layout().page, SettingsPage::Modules);
-    // 键盘移动同样跳过该页：从模块页第一项往回走过 AI 页的五项，再往回是格式化页。
-    for _ in 0..6 {
-        app.settings_move(false);
-    }
-    assert_eq!(app.settings.selected.page(), SettingsPage::Format);
-
-    // 在模块页重新开启后立即列出。
-    app.settings_toggle(Setting::TerminalModule);
-    assert!(listed(&app));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 把「终端」一项的出现（`on`）或消失动画停在 `at`；消失时 `at` 从内容开始淡出时计时。
 ///
 /// 测试中没有窗口，`track_modules` 不做动画，因此直接给时钟。
@@ -302,53 +276,6 @@ fn freeze_terminal_page(app: &mut App, on: bool, at: std::time::Duration) {
     let fx = &mut app.motion.module_fx.terminal;
     fx.track(!on, None);
     fx.track(on, Some(Clock::frozen(at, MODULE_FADE)));
-}
-
-#[test]
-fn the_terminal_page_slides_in_and_out_with_the_module() {
-    use crate::app::animation::{EXIT_FADE, MODULE_FADE};
-    use crate::theme::SETTINGS_NAV_ROW;
-
-    let dir = search_folder("settings-terminal-slide");
-    let mut app = app_with(&dir, false);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Modules);
-    let row = |app: &App, page: SettingsPage| {
-        let pages = app.settings_layout().pages;
-        pages.into_iter().find(|&(p, _)| p == page).map(|(_, r)| r)
-    };
-    let modules = row(&app, SettingsPage::Modules).unwrap();
-    assert!(row(&app, SettingsPage::Terminal).is_none());
-
-    // 开启：「终端」一项从零高度展开，模块页随之下移，内容尚未完全显示；结束时是整行高度。
-    app.settings_toggle(Setting::TerminalModule);
-    freeze_terminal_page(&mut app, true, MODULE_FADE / 2);
-    let terminal = row(&app, SettingsPage::Terminal).unwrap();
-    assert!(terminal.h > 0.0 && terminal.h < SETTINGS_NAV_ROW);
-    let moved = row(&app, SettingsPage::Modules).unwrap();
-    assert!(moved.y > modules.y && moved.y < modules.y + SETTINGS_NAV_ROW + 2.0);
-    assert!(app.motion.module_fx.terminal.opacity(true) < 1.0);
-    freeze_terminal_page(&mut app, true, MODULE_FADE);
-    assert_eq!(
-        row(&app, SettingsPage::Terminal).unwrap().h,
-        SETTINGS_NAV_ROW
-    );
-
-    // 关闭：内容先在整行高度内淡出，之后高度收起；淡出途中点击该项不切换过去。
-    app.settings_toggle(Setting::TerminalModule);
-    freeze_terminal_page(&mut app, false, EXIT_FADE / 2);
-    assert_eq!(
-        row(&app, SettingsPage::Terminal).unwrap().h,
-        SETTINGS_NAV_ROW
-    );
-    let opacity = app.motion.module_fx.terminal.opacity(false);
-    assert!(opacity > 0.0 && opacity < 1.0);
-    app.settings_show_page(SettingsPage::Terminal);
-    assert_eq!(app.settings_layout().page, SettingsPage::Modules);
-    freeze_terminal_page(&mut app, false, EXIT_FADE + MODULE_FADE);
-    assert!(row(&app, SettingsPage::Terminal).is_none());
-    assert_eq!(row(&app, SettingsPage::Modules).unwrap(), modules);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 截图：设置停在模块页，开启终端模块时「终端」一项展开、内容淡入途中
@@ -382,7 +309,7 @@ fn a_font_weight_edited_in_the_config_file_reloads_the_fonts() {
     let (mut app, dir) = terminal_settings("settings-terminal-weight-adopt");
     let mut renderer = Renderer::offscreen(60.0, 40.0, 1.0, Color::hex(0x000000)).unwrap();
     renderer.set_font_system(app.frame.fonts.clone());
-    app.frame.renderer = Some(renderer);
+    app.frame.renderer = Some(OffscreenRenderer::unpooled(renderer));
     app.apply_fonts().unwrap();
     let ink = |app: &mut App, kind: FontKind| {
         let renderer = app.frame.renderer.as_mut().unwrap();

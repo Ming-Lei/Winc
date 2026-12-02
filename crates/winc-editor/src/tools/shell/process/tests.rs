@@ -19,12 +19,13 @@ fn alive(pid: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// 进程是否在 1 秒内消失：被终止的进程需要等系统回收，每 20 毫秒检查一次，最多 50 次。
+/// 立即检查进程是否消失，被终止但尚未回收时每 20 毫秒重试一次，最多重试 50 次。
 fn gone(pid: &str) -> bool {
-    (0..50).any(|_| {
-        thread::sleep(Duration::from_millis(20));
-        !alive(pid)
-    })
+    !alive(pid)
+        || (0..50).any(|_| {
+            thread::sleep(Duration::from_millis(20));
+            !alive(pid)
+        })
 }
 
 #[test]
@@ -111,7 +112,7 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
     let result = run(
         &mut sh(&script),
         Vec::new(),
-        Duration::from_secs(3),
+        Duration::from_millis(400),
         &cancel,
     );
     assert!(matches!(result, Err(RunError::Timeout)), "{result:?}");
@@ -124,9 +125,19 @@ fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
 fn cancel_stops_a_running_program() {
     let cancel = Cancel::default();
     let canceller = cancel.clone();
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(200));
+    let cancellation = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let running = loop {
+            if canceller.lock().pid.is_some() {
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            thread::sleep(Duration::from_millis(2));
+        };
         canceller.cancel();
+        running
     });
     let started = Instant::now();
     let result = run(
@@ -137,6 +148,8 @@ fn cancel_stops_a_running_program() {
     );
     assert!(matches!(result, Err(RunError::Cancelled)), "{result:?}");
     assert!(started.elapsed() < Duration::from_secs(3));
+
+    assert!(cancellation.join().unwrap(), "取消前没有等到程序启动");
 
     // 启动之前就已取消：程序启动后立即被终止，结果为 `Cancelled`。
     let cancel = Cancel::default();

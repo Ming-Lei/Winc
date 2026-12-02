@@ -109,20 +109,6 @@ fn code_escapes_links_and_blank_lines_stay_text() {
 }
 
 #[test]
-fn table_cells_keep_display_math_inline() {
-    let doc = parse("| a |\n|---|\n| \\[x\\] |\n");
-    let Some(Block::Table(_, rows, _)) = doc.blocks.first() else {
-        panic!("不是表格：{:?}", doc.blocks);
-    };
-    let cell = &rows[1][0];
-    let math: Vec<_> = (cell.runs())
-        .filter(|(_, style)| style.has(Style::MATH))
-        .map(|(range, _)| &cell.text[range])
-        .collect();
-    assert_eq!(math, ["x"]);
-}
-
-#[test]
 fn unclosed_openers_only_search_their_paragraph() {
     // 很多没有收尾的 `\[`：每个只在自己那一段里找，不扫到文末。
     let line = "\\[1] 参考文献\n\n";

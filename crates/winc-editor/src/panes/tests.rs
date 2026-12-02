@@ -102,6 +102,35 @@ fn tabs_open_in_the_focused_pane_and_closing_keeps_documents_shown_elsewhere() {
 }
 
 #[test]
+fn closing_a_link_tab_only_returns_to_a_surviving_opener_in_its_pane() {
+    let mut editor = editor();
+    let source = editor.documents[0].id;
+    let target = editor.active().unwrap().id;
+    editor.set_tab_opener(source);
+    let first = editor.panes.focused;
+    let second = editor.split(Axis::Row).unwrap();
+    editor.adopt_tab(source, first);
+
+    // 来源从原窗格移走后又移回（文档仍是同一个），不能恢复已经断开的关系。
+    editor.focus_pane(first);
+    editor.close(0);
+    assert_eq!(editor.active().unwrap().id, target);
+    editor.adopt_tab(source, second);
+    editor.move_document(2, 0);
+    editor.close(editor.active.unwrap());
+    assert_eq!(editor.active().unwrap().id, crate::DocumentId(2));
+}
+
+#[test]
+fn closing_a_background_link_tab_preserves_the_active_tab() {
+    let mut editor = editor();
+    editor.set_tab_opener(editor.documents[0].id);
+    editor.active = Some(1);
+    editor.close(2);
+    assert_eq!(editor.active().unwrap().id, crate::DocumentId(2));
+}
+
+#[test]
 fn an_emptied_pane_goes_away_and_unsplit_gathers_every_tab() {
     let mut editor = editor();
     editor.active = Some(0);

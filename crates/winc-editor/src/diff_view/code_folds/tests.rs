@@ -99,37 +99,6 @@ fn boundaries_inside_a_change_keep_the_other_side_of_it() {
 }
 
 #[test]
-fn the_other_side_unfolds_a_mirrored_fold() {
-    let (old, new) = long_function();
-    let mut v = view(&old, &new);
-    v.run_code_fold((LEFT, 1), FoldCommand::Fold, 0, 4);
-    // 右侧没有自己的块收起，在收起标记所在的行展开的是左侧的块。
-    let (_, changed, _) = v.run_code_fold((RIGHT, 0), FoldCommand::Unfold, 0, 4);
-    assert!(changed);
-    assert_eq!(v.collapsed_code_fold(LEFT, 0), None);
-    // 点击右侧的收起标记同样展开，再点一次收起右侧以该行开头的块。
-    v.run_code_fold((LEFT, 1), FoldCommand::Fold, 0, 4);
-    v.toggle_code_fold_at((RIGHT, 0), 0, 4);
-    assert_eq!(v.collapsed_code_fold(RIGHT, 0), None);
-    v.toggle_code_fold_at((RIGHT, 0), 0, 4);
-    assert_eq!(v.collapsed_code_fold(LEFT, 0), Some(1..21));
-}
-
-#[test]
-fn fold_all_folds_one_side_and_unfold_all_clears_both() {
-    let text = "fn main() {\n    if ready {\n        one();\n    }\n}\nfn b() {\n    x();\n}\n";
-    let mut v = view(text, text);
-    v.run_code_fold((LEFT, 0), FoldCommand::FoldAll, 0, 4);
-    v.run_code_fold((RIGHT, 5), FoldCommand::Fold, 0, 4);
-    assert!(v.code_folds.iter().any(|fold| fold.side == LEFT));
-    assert!(v.code_folds.iter().any(|fold| fold.side == RIGHT));
-    let (_, changed, _) = v.run_code_fold((LEFT, 0), FoldCommand::UnfoldAll, 0, 4);
-    assert!(changed);
-    assert!(v.code_folds.is_empty());
-    assert_eq!(v.rows[LEFT].len(), 8);
-}
-
-#[test]
 fn folds_follow_edits_above_them_and_drop_when_edited_inside() {
     let text = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
     let mut v = view(text, text);

@@ -3,6 +3,10 @@
 //! [`Highlighter`] 按文档逐行缓存行首状态，编辑后从修改行开始失效，绘制时只推算可见区域。
 //! 本 crate 不依赖绘制与主题：token 只标出类别，颜色由 `winc-app` 决定。
 
+pub mod brackets;
+
+pub use brackets::{BracketPosition, Brackets, Guide, ParseContext, ParsedBracket};
+
 pub mod columns;
 mod dfa;
 mod lang;
@@ -14,7 +18,10 @@ use std::ops::ControlFlow;
 pub use winc_core::text::MAX_LINE_CHARS;
 use winc_core::text::{Lines, MAX_LINE_BYTES};
 
-pub use lang::{Language, by_id, detect, detect_with_first_line, find, languages};
+pub use lang::{
+    Language, by_id, detect, detect_with_first_line, find, languages, set_extension_languages,
+    unrecognized_extension,
+};
 pub use lexer::{LineState, Token, TokenKind, highlight_line, highlight_text};
 
 /// 编译后规则数据的格式，供 `xtask` 编译语言定义时使用。

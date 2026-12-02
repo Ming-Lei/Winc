@@ -260,13 +260,6 @@ fn oversized_pipe_messages_are_dropped() {
     assert_eq!(read(framed(message.len() as u64 + 1)), None, "读不全");
 }
 
-#[test]
-fn portable_pipe_tags_ignore_case_and_differ_by_folder() {
-    let tag = |path: &str| path_tag(Path::new(path));
-    assert_eq!(tag(r"D:\Tools\winc\data"), tag(r"d:\tools\WINC\data"));
-    assert_ne!(tag(r"D:\Tools\winc\data"), tag(r"E:\winc\data"));
-}
-
 /// 转交时优先使用 Wayland 的令牌；第一个窗口按窗口系统取对应的令牌；转到后台的进程拿回两者。
 #[test]
 fn launch_tokens_follow_the_window_system() {

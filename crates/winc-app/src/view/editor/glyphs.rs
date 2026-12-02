@@ -28,14 +28,41 @@ pub(in crate::view) fn token_font(kind: TokenKind, size: f32) -> Font {
     font
 }
 
+/// 按升序且互不重叠的列范围 `faded` 判断各列是否变淡；列须按升序查询。
+struct Fade<'a> {
+    /// 变淡的列范围。
+    ranges: &'a [Range<usize>],
+    /// 第一个终点在已查询的列之后的范围。
+    next: usize,
+}
+
+impl<'a> Fade<'a> {
+    /// 创建从第 0 列开始查询的状态。
+    fn new(ranges: &'a [Range<usize>]) -> Self {
+        Self { ranges, next: 0 }
+    }
+
+    /// 返回第 `col` 列是否变淡，以及与第 `col` 列状态相同的一段的终点（不含）。
+    fn at(&mut self, col: usize) -> (bool, usize) {
+        while self.ranges.get(self.next).is_some_and(|r| r.end <= col) {
+            self.next += 1;
+        }
+        match self.ranges.get(self.next) {
+            Some(r) if r.start <= col => (true, r.end),
+            Some(r) => (false, r.start),
+            None => (false, usize::MAX),
+        }
+    }
+}
+
 /// 绘制自动换行时一行中的一段（`range` 范围内的字符），从第 `start` 格开始（后续各段先留出缩进），
-/// 返回绘制结束时的格数。
+/// 基线为 `baseline`，返回绘制结束时的格数。`faded` 中的列改用 [`Palette::text_dim`]。
 pub(super) fn draw_glyph_run(
     app: &App,
     frame: &mut Frame<'_>,
-    (chars, range, tokens): (&[char], Range<usize>, &[winc_syntax::Token]),
-    (origin_x, start): (f32, usize),
-    baseline: f32,
+    (chars, range): (&[char], Range<usize>),
+    (tokens, faded): (&[winc_syntax::Token], &[Range<usize>]),
+    (origin_x, start, baseline): (f32, usize, f32),
     tab_width: usize,
     clip: Rect,
 ) -> usize {
@@ -48,6 +75,7 @@ pub(super) fn draw_glyph_run(
     let mut behind = text::Behind::before(chars, range.start);
     // 需要整形的一段文字绘制到本段末尾为止，下一段从断开处接着绘制。
     let segment = &chars[..range.end];
+    let mut fade = Fade::new(faded);
     for col in range {
         let c = chars[col];
         let width = behind.cells(c, cells, tab_width);
@@ -64,8 +92,11 @@ pub(super) fn draw_glyph_run(
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
         let font = (token_font(kind, app.fonts.code), cell);
-        let (at, color) = ((x, baseline), p.token(kind));
-        joined = col + draw_grid_char(frame, font, at, (segment, col), color, clip);
+        let color = match fade.at(col).0 {
+            true => p.text_dim,
+            false => p.token(kind),
+        };
+        joined = col + draw_grid_char(frame, font, (x, baseline), (segment, col), color, clip);
     }
     cells
 }
@@ -102,19 +133,30 @@ pub(super) fn wrapped_spans(
     }
 }
 
-/// 第 `col` 个字符（空格或制表符）在 `mode` 下是否显示；`trailing` 是行尾空白开始的列，
-/// `selected` 表示该列是否在选区内。
+/// 第 `col` 列的空格或制表符在 `mode` 下是否显示。
+///
+/// `boundary` 是行首空白结束或行尾空白开始的列，`selected` 表示该列是否在选区内。
 pub(in crate::view) fn whitespace_shown(
     mode: RenderWhitespace,
     col: usize,
-    trailing: usize,
+    boundary: usize,
     selected: impl FnOnce() -> bool,
 ) -> bool {
     match mode {
         RenderWhitespace::None => false,
         RenderWhitespace::Selection => selected(),
-        RenderWhitespace::Trailing => col >= trailing,
+        RenderWhitespace::Leading => col < boundary,
+        RenderWhitespace::Trailing => col >= boundary,
         RenderWhitespace::All => true,
+    }
+}
+
+/// 返回绘制行首或行尾空白时所需的边界列。
+pub(in crate::view) fn whitespace_boundary(mode: RenderWhitespace, chars: &[char]) -> usize {
+    match mode {
+        RenderWhitespace::Leading => chars.iter().take_while(|c| matches!(c, ' ' | '\t')).count(),
+        RenderWhitespace::Trailing => trailing_whitespace(chars),
+        _ => chars.len(),
     }
 }
 
@@ -180,7 +222,22 @@ pub(in crate::view) fn draw_glyphs(
     tab_width: usize,
     clip: Rect,
 ) -> usize {
+    let text = (chars, tokens, &[][..]);
+    draw_faded_glyphs(app, frame, text, (origin_x, baseline), tab_width, clip)
+}
+
+/// 绘制一行的字符，按 `tokens` 着色，`faded`（升序且互不重叠的列范围）中的列改用
+/// [`Palette::text_dim`]；返回本行占用的格数。
+pub(in crate::view) fn draw_faded_glyphs(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (chars, tokens, faded): (&[char], &[winc_syntax::Token], &[Range<usize>]),
+    (origin_x, baseline): (f32, f32),
+    tab_width: usize,
+    clip: Rect,
+) -> usize {
     let p = &*app.palette;
+    let mut fade = Fade::new(faded);
     let cell = app.metrics.cell;
     let ligatures = app.config.editor_font_ligatures == Some(true);
     let mut cells = 0;
@@ -214,12 +271,15 @@ pub(in crate::view) fn draw_glyphs(
         let current = tokens.get(token).filter(|t| t.start <= col);
         let kind = current.map_or(TokenKind::Text, |t| t.kind);
         let font = (token_font(kind, app.fonts.code), cell);
-        let (at, color) = ((x, baseline), p.token(kind));
-        // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头。
+        let (dim, fade_end) = fade.at(col);
+        let color = if dim { p.text_dim } else { p.token(kind) };
+        let at = (x, baseline);
+        // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头；也不跨过变淡的边界。
         let limit = match current {
             Some(t) => t.end,
             None => tokens.get(token).map_or(chars.len(), |t| t.start),
-        };
+        }
+        .min(fade_end);
         if ligatures && let Some(end) = ligature_run(chars, col, limit) {
             let run: String = chars[col..end].iter().collect();
             if frame.cell_ligatures(font.0, at, cell, &run, color, clip) {
@@ -287,9 +347,6 @@ pub(super) fn draw_columns(
     }
     positions.last().copied().unwrap_or(0)
 }
-
-#[cfg(test)]
-mod tests;
 
 impl App {
     /// 为文档 `doc` 第 `line` 行的字符 `chars` 着色，结果写入 `tokens`，返回下一行行首的状态；

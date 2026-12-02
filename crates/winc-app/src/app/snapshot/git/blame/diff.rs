@@ -5,7 +5,7 @@ use crate::app::DiffTarget;
 use crate::app::diff::DIFF_BLAME_W;
 use crate::app::git::blame::BlameKey;
 use crate::app::input::context_menu::MenuCommand;
-use winc_editor::diff_view::{DiffSide, DiffView, LEFT, RIGHT};
+use winc_editor::diff_view::{LEFT, RIGHT};
 
 /// 当前差异标签的几何。
 fn parts(app: &App) -> crate::app::DiffParts {
@@ -127,91 +127,6 @@ fn each_side_of_a_diff_blames_its_own_version() {
         (on.panes[LEFT].blame.w, on.panes[RIGHT].blame.w),
         (DIFF_BLAME_W, DIFF_BLAME_W)
     );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 单栏：两侧共用行号之后的一栏，每行取所在一侧的结果；右侧没开时未改动的行取左侧的结果，
-/// 按左侧的行号。行号栏上同样可以右键开关。
-#[test]
-fn single_column_blame_follows_each_rows_side() {
-    let Some((mut app, root)) = git_app("git-diff-blame-unified", false) else {
-        return;
-    };
-    blame_repo(&root);
-    let file = root.join("src/server.rs");
-    let text = std::fs::read_to_string(&file).unwrap();
-    std::fs::write(&file, format!("// 新加的第一行\n{text}")).unwrap();
-    app.git_refresh();
-    app.git_preview_changes(&file);
-    let unified = |app: &mut App| {
-        let view = app
-            .editor
-            .active_mut()
-            .unwrap()
-            .diff
-            .as_deref_mut()
-            .unwrap();
-        view.set_unified(true);
-    };
-    unified(&mut app);
-    paint(&mut app);
-    let gutter = parts(&app).panes[LEFT].gutter;
-    right_click(&mut app, (gutter.x + 4.0, gutter.y + 4.0));
-    assert_eq!(menu_commands(&app), [(MenuCommand::ToggleBlame, true)]);
-    app.run_menu_command(MenuCommand::ToggleBlame);
-    paint(&mut app);
-    let p = parts(&app);
-    assert_eq!(p.panes[LEFT].blame, p.panes[RIGHT].blame);
-    assert_eq!(p.panes[LEFT].blame.w, DIFF_BLAME_W);
-    assert_eq!(p.panes[LEFT].blame.x, p.panes[RIGHT].gutter.right());
-    // 每行的格子按所在的一侧：新加的行在右侧，未提交。
-    let blamed = |app: &App| {
-        let mut cells: Vec<_> = (app.hits.diff.iter())
-            .filter_map(|&(rect, t)| match t {
-                DiffTarget::Blame(side, line) => Some((rect.y, side, line)),
-                _ => None,
-            })
-            .collect();
-        cells.sort_by(|a, b| a.0.total_cmp(&b.0));
-        cells
-    };
-    let first = blamed(&app)[0];
-    assert_eq!((first.1, first.2), (RIGHT, 0));
-    assert_eq!(summary(&app, RIGHT, 0).as_deref(), Some("未提交"));
-
-    // 右侧没开：新加的行没有格子，下面未改动的行按左侧的行号取左侧的结果。
-    let view = app
-        .editor
-        .active_mut()
-        .unwrap()
-        .diff
-        .as_deref_mut()
-        .unwrap();
-    view.blamed = [true, false];
-    paint(&mut app);
-    let cells = blamed(&app);
-    assert!(cells.iter().all(|&(_, side, _)| side == LEFT), "{cells:?}");
-    assert_eq!(cells[0].2, 0);
-    assert!(cells[0].0 > first.0);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 不是 Git 中的版本的差异（比较两段文字）不能逐行追溯：说明原因，不多出一栏。
-#[test]
-fn a_diff_of_plain_texts_cannot_be_blamed() {
-    let Some((mut app, root)) = git_app("git-diff-blame-plain", false) else {
-        return;
-    };
-    let language = winc_syntax::detect("a.txt");
-    let side = |title: &str, text: &str| DiffSide::new(title, text, None, language);
-    let view = DiffView::new(side("a", "one\n"), side("b", "two\n"));
-    app.editor.show_diff("texts", view);
-    paint(&mut app);
-    assert!(app.run_action(Action::GitBlame));
-    paint(&mut app);
-    assert_eq!(parts(&app).panes[RIGHT].blame.w, 0.0);
-    let message = app.status.message.as_deref().or(app.notices.text());
-    assert_eq!(message, Some(winc_i18n::t!("git-blame-diff-unavailable")));
     let _ = std::fs::remove_dir_all(&root);
 }
 

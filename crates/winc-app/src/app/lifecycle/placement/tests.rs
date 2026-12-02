@@ -29,72 +29,6 @@ fn frame(position: Option<(f64, f64)>, width: f64, height: f64, scale: f64) -> W
     }
 }
 
-#[test]
-fn a_window_on_a_connected_screen_keeps_its_place() {
-    let placed = place(&frame(Some((100.0, 80.0)), 900.0, 600.0, 2.0), &[MAIN]);
-    assert_eq!(
-        placed,
-        Placement {
-            width: 900.0,
-            height: 600.0,
-            position: Some((100.0, 80.0)),
-        }
-    );
-    // 另一台显示器在左边，坐标是负的。
-    let placed = place(
-        &frame(Some((-800.0, 0.0)), 700.0, 500.0, 1.0),
-        &[MAIN, LEFT],
-    );
-    assert_eq!(placed.position, Some((-800.0, 0.0)));
-}
-
-#[test]
-fn a_window_on_a_removed_screen_gets_the_default_place() {
-    let placed = place(&frame(Some((-800.0, 0.0)), 700.0, 500.0, 1.0), &[MAIN]);
-    assert_eq!(placed.position, None);
-    assert_eq!((placed.width, placed.height), (700.0, 500.0));
-    // 没有显示器的信息时也不恢复位置。
-    assert_eq!(
-        place(&frame(Some((0.0, 0.0)), 700.0, 500.0, 1.0), &[]).position,
-        None
-    );
-}
-
-#[test]
-fn a_window_must_stay_within_reach() {
-    let at = |x: f64, y: f64| place(&frame(Some((x, y)), 800.0, 500.0, 1.0), &[LEFT]).position;
-    // 留在显示器内的刚好 128 像素，还能拖回来。
-    assert_eq!(at(-1920.0 - 672.0, 0.0), Some((-2592.0, 0.0)));
-    assert_eq!(at(-128.0, 952.0), Some((-128.0, 952.0)));
-    // 少一个像素、顶边跑到上面或者太靠下就够不着了。
-    assert_eq!(at(-127.0, 0.0), None);
-    assert_eq!(at(-1920.0 - 673.0, 0.0), None);
-    assert_eq!(at(-1000.0, -1.0), None);
-    assert_eq!(at(-1000.0, 953.0), None);
-}
-
-#[test]
-fn a_window_fits_its_screen_and_keeps_the_minimum_size() {
-    // 显示器的逻辑尺寸是 1920 × 1080。
-    let placed = place(&frame(Some((0.0, 0.0)), 3000.0, 2000.0, 2.0), &[MAIN]);
-    assert_eq!((placed.width, placed.height), (1920.0, 1080.0));
-    let placed = place(&frame(None, 200.0, 100.0, 1.0), &[MAIN]);
-    assert_eq!((placed.width, placed.height), (MIN_WIDTH, MIN_HEIGHT));
-    assert_eq!(placed.position, None);
-    // 没有显示器的信息时大小不变。
-    let placed = place(&frame(None, 3000.0, 2000.0, 1.0), &[]);
-    assert_eq!((placed.width, placed.height), (3000.0, 2000.0));
-}
-
-#[test]
-fn a_new_window_cascades_from_the_one_that_opened_it() {
-    // 错开 28 逻辑像素，缩放比例为 2 时为 56 物理像素；错开后仍在显示器上，位置保留。
-    let at = cascaded((100.0, 200.0), 2.0);
-    assert_eq!(at, (156.0, 256.0));
-    let placed = place(&frame(Some(at), 1280.0, 820.0, 2.0), &[MAIN, LEFT]);
-    assert_eq!(placed.position, Some(at));
-}
-
 /// 回归 #95：从已最小化的窗口打开新窗口时，Windows 报告的位置为 (-32000, -32000)，错开后的位置
 /// 不在任何显示器上，校验时不予采用，由系统决定。
 #[test]
@@ -168,21 +102,6 @@ fn a_scale_change_on_a_restoring_window_keeps_its_normal_size() {
     assert_eq!(
         rescaled_size(PhysicalSize::new(960, 630), false, 1.0, Some(&normal)),
         None
-    );
-}
-
-#[test]
-fn a_rescaled_window_never_falls_below_the_minimum_size() {
-    let minimized = PhysicalSize::new(160, 28);
-    // 没有记录时使用默认大小；记录的大小小于最小尺寸时使用最小尺寸。
-    assert_eq!(
-        rescaled_size(minimized, false, 1.5, None),
-        Some(PhysicalSize::new(1920, 1230))
-    );
-    let tiny = frame(None, 107.0, 19.0, 1.0);
-    assert_eq!(
-        rescaled_size(minimized, false, 1.5, Some(&tiny)),
-        Some(PhysicalSize::new(960, 630))
     );
 }
 

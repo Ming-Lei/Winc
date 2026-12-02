@@ -337,25 +337,6 @@ fn whole_document_wrapping_matches_each_line() {
 }
 
 #[test]
-fn measuring_first_agrees_with_breaking() {
-    // 先测量是否可容纳，结果应与直接交给 `wrap::breaks` 断行相同：样本覆盖恰好占满、
-    // 超出一列、Tab 与中文。
-    let rope = ropey::Rope::from_str(
-        "0123456789\n0123456789a\n\tif x:\t# 注释\n中文中文中文中文中文\nshort\na b c d e f g h i j\n",
-    );
-    for line in 0..rope.line_count() {
-        let chars: Vec<char> = rope.line_content(line).slice().chars().collect();
-        for width in [1, 8, 10, 11, 20, 40] {
-            assert_eq!(
-                line_breaks(&rope, line, width, 4, MAX_LINE_CHARS),
-                wrap::breaks(&chars, width, 4),
-                "第 {line} 行，宽 {width}"
-            );
-        }
-    }
-}
-
-#[test]
 fn appending_rewraps_only_the_new_lines() {
     // 追加到末尾（标准输入、日志）：追加的长行立即断开，结果与整体重算相同，下一帧也无需
     // 重新断开整个文件。

@@ -462,20 +462,13 @@ impl App {
 
     /// 显示终端面板并启动辅助进程。焦点留在原处，不打断正在进行的编辑。
     fn reveal_run_panel(&mut self) {
-        let focus = self.focus;
-        if !self.terminal.open {
-            let empty = self.terminal.tab_count() == 0 && self.terminal.want.is_empty();
-            self.open_terminal_panel();
-            // 打开面板时放的默认标签不需要：要建的就是运行配置的标签。
-            if empty {
-                self.terminal.want.clear();
-                self.terminal.want_names.clear();
-                self.terminal.want_shells.clear();
-                self.terminal.want_into.clear();
-                self.terminal.want_editor.clear();
-            }
+        self.ensure_terminal_panel_group();
+        self.reveal_terminal_dock(super::Dock::Primary);
+        self.set_terminal_open(true);
+        self.search_dialog.in_panel = false;
+        if self.terminal.height <= 0.0 {
+            self.terminal.height = super::DEFAULT_HEIGHT;
         }
-        self.focus = focus;
         self.start_terminal();
         self.terminal_activated();
         self.relayout();
@@ -594,7 +587,7 @@ impl App {
     /// 编号是 `id` 的运行配置标签的程序退出了：不在眼前时用标签上的小点提醒，失败时再提示一声。
     pub(super) fn run_tab_exited(&mut self, id: u16, code: i32) {
         let t = &mut self.terminal;
-        let seen = t.open && t.index_of(id) == Some(t.active);
+        let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
         let Some(tab) = t.by_id(id).filter(|tab| !tab.stopped && !seen) else {
             return;
         };

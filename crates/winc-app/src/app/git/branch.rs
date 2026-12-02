@@ -218,6 +218,8 @@ pub(crate) struct BranchState {
     pub(in crate::app) remember: Option<Arc<AtomicBool>>,
     /// 用户是否取消了当前操作的输入请求；为真时该操作的失败不按错误提示。
     pub(in crate::app) declined: bool,
+    /// 可以取消的操作（克隆）的编号及其取消标记；操作结束时清除。
+    pub(in crate::app) cancel: Option<(u64, winc_editor::format::Cancel)>,
     /// 登录对话框中填写的密码、提问的来源及其远程地址，用于答复同一来源随后的密码请求，
     /// 该来源结束时清除。
     pub(in crate::app) password: Option<(super::question::Asker, String, String)>,
@@ -234,6 +236,7 @@ impl Default for BranchState {
             asking: None,
             remember: None,
             declined: false,
+            cancel: None,
             password: None,
         }
     }
@@ -853,6 +856,15 @@ impl App {
     pub(in crate::app) fn poll_branch_ops(&mut self) {
         while let Ok(done) = self.git.branch.results.1.try_recv() {
             self.end_git_questions(done.id);
+            if self
+                .git
+                .branch
+                .cancel
+                .as_ref()
+                .is_some_and(|(id, _)| *id == done.id)
+            {
+                self.git.branch.cancel = None;
+            }
             // 做的时候换了目录（换的时候 `running` 已经清掉，见 `git_folder_changed`）：只说一声在
             // 哪个仓库里做完了；新建的工作树仍然打开，检查完的不再移除。换回原来的目录、又起了新
             // 操作时根目录对得上但不是正在做的这个，同样按旧结果处理，不清掉新操作的 `running`。

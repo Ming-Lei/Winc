@@ -39,17 +39,20 @@ use large::LargeText;
 use winc_preview::image::Picture;
 use winc_preview::table::Table;
 
+mod brackets;
 pub(crate) mod content;
 pub(crate) mod disk;
 pub mod editorconfig;
 mod edits;
 pub mod encoding;
 mod indentation;
+pub(crate) mod lsp;
 mod parked;
 pub(crate) use parked::Parked;
 pub(crate) mod large;
 mod preview;
 pub(crate) mod progress;
+mod provisional;
 #[cfg(test)]
 mod tests;
 
@@ -483,6 +486,8 @@ pub struct Document {
     pub history: History,
     /// 逐行的词法高亮状态。
     pub highlighter: Highlighter,
+    /// 括号对解析结果。只在需要绘制括号对引导线时构建（见 [`Document::update_brackets`]）。
+    brackets: Option<Box<winc_syntax::Brackets>>,
     /// 文件的换行风格；新插入的换行使用同一风格。
     pub line_ending: LineEnding,
     /// 文件的编码；保存时按它写回。
@@ -536,10 +541,14 @@ pub struct Document {
     /// 未命名文档在标签上显示的名字（见 [`Document::make_untitled`]）；为 `None` 时显示
     /// `untitled`。有路径时不使用。
     pub untitled_name: Option<String>,
+    /// 未命名文档的初始文本是否为空。
+    empty_origin: bool,
     /// 阅读标签的内容：编辑区显示排版后的 Markdown，没有可切换的源代码，文本为空。
     pub reading: Option<Reading>,
     /// 文本每变化一次加 1，搜索结果等缓存据此判断是否失效。
     pub revision: u64,
+    /// 接入语言服务器时的待同步改动与诊断。未接入时为 `None`。
+    pub(crate) lsp: Option<Box<lsp::Attached>>,
     /// 滚动位置的首行（行，从 0 起，可以是小数，用于平滑滚动）。
     pub scroll_line: f64,
     /// 横向滚动的偏移（像素）。
@@ -645,6 +654,7 @@ impl Document {
             goal_cell: None,
             history: History::default(),
             highlighter: Highlighter::new(winc_syntax::detect("")),
+            brackets: None,
             line_ending: LineEnding::default(),
             encoding: Encoding::Utf8,
             detected_indent: None,
@@ -666,8 +676,10 @@ impl Document {
             rendered: false,
             title: None,
             untitled_name: None,
+            empty_origin: text.rope().is_some_and(|rope| rope.len_chars() == 0),
             reading: None,
             revision: 0,
+            lsp: None,
             scroll_line: 0.0,
             scroll_x: 0.0,
             extra: Default::default(),
@@ -747,6 +759,7 @@ impl Document {
         }
         if let Some(title) = self.title.take() {
             self.untitled_name = Some(title);
+            self.empty_origin = self.text.end_pos() == 0;
             self.readonly = false;
         }
     }
@@ -1312,6 +1325,7 @@ impl Document {
     /// 是否有未保存的修改。
     pub fn is_dirty(&self) -> bool {
         self.history.is_dirty()
+            && !(self.path.is_none() && self.empty_origin && self.text.end_pos() == 0)
     }
 
     /// 最近一次读写时磁盘文件的修改时间。
@@ -1379,6 +1393,7 @@ impl Document {
         if self.readonly || self.locked || self.all_locked {
             return;
         }
+        let transaction = self.leave_provisional_for(transaction);
 
         // 只有一处改动时记下字节范围，按改动前的文本换算。
         let bytes = match (&transaction.changes[..], self.text.rope()) {
@@ -1399,6 +1414,7 @@ impl Document {
             whole: &mut self.whole,
             marks: &mut self.marks,
             parked: &mut self.parked,
+            lsp: &mut self.lsp,
         });
         self.selection = transaction.after.clamped(self.text.end_pos());
         let extra = transaction.extra_after.clone();
@@ -1419,34 +1435,6 @@ impl Document {
         if !extra.is_empty() {
             self.restore_extra(extra);
         }
-    }
-
-    /// 返回从版本 `revision` 至今的改动合并成的一处字节改动，范围覆盖其间的每次改动。
-    ///
-    /// 版本未变、早于最近 64 次改动、其间某次改动有多处（多个光标），或发生了编辑以外的变化
-    /// （从磁盘重新读取）时返回 `None`。
-    pub fn byte_edit_since(&self, revision: u64) -> Option<ByteEdit> {
-        self.edits.bytes_since(revision, self.revision)
-    }
-
-    /// 记录最近一次改动（`revision` 已递增）的起始行 `line` 和起始位置 `offset`（字符偏移）。
-    fn note_edit(&mut self, line: usize, offset: usize) {
-        self.edits.push(self.revision, line, offset);
-    }
-
-    /// 返回从版本 `revision` 至今始终未变的开头行数：此后的每次改动都位于这些行之下。
-    ///
-    /// 只记录最近 64 次改动；版本更早，或期间发生了编辑以外的变化（从磁盘重新读取、
-    /// 更换语言）时返回 0。版本未变时返回 `usize::MAX`。
-    pub fn unchanged_lines_since(&self, revision: u64) -> usize {
-        self.edits.unchanged_since(revision, self.revision).0
-    }
-
-    /// 返回从版本 `revision` 至今始终未变的开头字符数：此后的每次改动都从这些字符之后开始。
-    ///
-    /// 无法确定与版本未变时的返回值同 [`Document::unchanged_lines_since`]。
-    pub fn unchanged_chars_since(&self, revision: u64) -> usize {
-        self.edits.unchanged_since(revision, self.revision).1
     }
 
     /// 处理文本变化的后续工作：让变化所在行起的高亮失效，递增 `revision`，刷新折叠。

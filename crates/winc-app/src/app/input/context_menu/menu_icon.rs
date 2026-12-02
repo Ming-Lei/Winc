@@ -112,7 +112,7 @@ impl App {
     }
 
     /// 返回菜单项 `command` 的图标的逻辑尺寸（宽，高）；没有图标时为 [`MENU_ICON`]。
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(target_os = "macos")]
     pub(in crate::app) fn menu_icon_size(&self, command: MenuCommand) -> (f32, f32) {
         (self.menu_icon_kind(command)).map_or(MENU_ICON, MenuIcon::size)
     }

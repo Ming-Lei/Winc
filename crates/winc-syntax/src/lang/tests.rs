@@ -50,6 +50,25 @@ fn detects_by_name_and_extension() {
     assert_eq!(detect("rules.mk").indent_unit, "\t");
 }
 
+/// 用户为扩展名指定的语言只用于内置规则认不出的扩展名，不区分大小写，排在 `#!` 行之前。
+#[test]
+fn extension_languages_cover_only_unrecognized_extensions() {
+    use crate::{detect_with_first_line, set_extension_languages, unrecognized_extension};
+
+    assert_eq!(unrecognized_extension("page.UX").as_deref(), Some("ux"));
+    for name in ["main.rs", "Makefile", ".env", "README", "app.log.1"] {
+        assert_eq!(unrecognized_extension(name), None, "{name}");
+    }
+    set_extension_languages([("UX", "vue"), ("rs", "python"), ("tpl", "no-such-language")]);
+    assert_eq!(detect("page.ux").id, "vue");
+    assert_eq!(detect("PAGE.UX").id, "vue");
+    assert_eq!(detect_with_first_line("run.ux", "#!/bin/sh").id, "vue");
+    assert_eq!(detect("main.rs").id, "rust");
+    assert_eq!(detect("page.tpl").id, "text");
+    set_extension_languages([]);
+    assert_eq!(detect("page.ux").id, "text");
+}
+
 #[test]
 fn dockerfile_directives_are_keywords_only_for_dockerfile() {
     assert!(has("Dockerfile", "FROM") && has("Dockerfile", "then"));
@@ -333,6 +352,12 @@ fn every_markdown_extension_is_detected() {
 #[test]
 fn every_language_names_a_file_of_its_own() {
     for language in languages() {
+        // `.m` 识别为 Objective-C，MATLAB 只能由代码块信息字符串或手动选择得到，没有对应的文件名。
+        if language.id == "matlab" {
+            assert_eq!(language.file_name("untitled"), None);
+            assert_eq!(detect("untitled.m").id, "objective-c");
+            continue;
+        }
         let name = language.file_name("untitled").expect(language.id);
         assert_eq!(detect(&name).id, language.id, "{name}");
     }

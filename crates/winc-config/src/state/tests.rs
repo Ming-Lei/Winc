@@ -164,6 +164,7 @@ fn sample() -> State {
                         },
                     ],
                     focused: 1,
+                    expanded: true,
                 }),
                 repositories: SessionRepositories::default(),
             },
@@ -321,6 +322,7 @@ fn mixed_terminal_order_and_terminal_only_panes_round_trip() {
                 },
             ],
             focused: 1,
+            expanded: false,
         }),
         terminal: Some(TerminalSession {
             tabs: vec![PathBuf::from("/mixed"); 5],
@@ -402,6 +404,19 @@ fn editor_placement_is_optional_and_bad_placement_keeps_the_shells() {
         assert_eq!(terminal.groups.len(), 2);
         assert_eq!(terminal.groups[0].editor, None, "{bad}");
     }
+}
+
+#[test]
+fn the_expanded_pane_is_written_only_when_on_and_read_as_off_when_missing() {
+    let earlier = r#"{"tree":{"split":"row","share":0.5,"first":{"pane":0},"second":{"pane":1}},
+        "panes":[{"tabs":[0]},{"tabs":[1]}],"focused":1}"#;
+    let mut panes = read_panes(&Json::parse(earlier).unwrap()).unwrap();
+    assert!(!panes.expanded);
+    assert!(panes_json(&panes).get("expanded").is_none());
+    panes.expanded = true;
+    let json = panes_json(&panes);
+    assert_eq!(json.get("expanded"), Some(&Json::Bool(true)));
+    assert_eq!(read_panes(&json), Some(panes));
 }
 
 #[test]

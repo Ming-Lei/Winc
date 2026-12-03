@@ -4,7 +4,7 @@
 //! 依赖本机 `git` 的测试在找不到 `git` 时跳过。
 
 use super::*;
-use fixtures::{init_repo, remove_repo, set_identity};
+use fixtures::{fixture_command, init_repo, remove_repo, set_identity};
 
 mod commit;
 mod discover;
@@ -818,14 +818,12 @@ fn reading_runs_no_signature_or_textconv_program() {
     let root = winc_config::files::canonicalize(&dir).unwrap();
     let sh = |args: &[&str], stdin: &str| {
         use std::io::Write;
-        let mut child = Command::new("git")
-            .arg("-C")
-            .arg(&root)
+        let mut command = fixture_command(&root);
+        command
             .args(args)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stdout(Stdio::piped());
+        let mut child = command.spawn().unwrap();
         child
             .stdin
             .take()
@@ -1338,4 +1336,25 @@ fn the_pull_mode_reads_the_branch_setting_first() {
     sh(&["config", "branch.main.rebase", "false"]);
     assert_eq!(git.pull_rebases(&dir), Some(false));
     let _ = remove_repo(&dir);
+}
+
+/// 依赖 MSYS2 运行时的 `git` 的命令把 `noglob` 放在 `MSYS` 选项的最后；其他 `git` 的命令不改
+/// `MSYS`：它会传给 `git` 拉起的 `sh.exe`，改变变基时编辑器命令的引号解析。
+#[test]
+fn only_msys_git_commands_turn_off_argument_expansion() {
+    let Some(mut git) = real_git() else {
+        return;
+    };
+    let msys = |git: &Git| {
+        let command = git.command(Path::new("."));
+        let value = (command.get_envs())
+            .find(|(name, _)| name.eq_ignore_ascii_case("MSYS"))
+            .and_then(|(_, value)| value);
+        value.map(|value| value.to_string_lossy().into_owned())
+    };
+    git.msys = true;
+    assert!(msys(&git).is_some_and(|value| value.ends_with("noglob")));
+    git.msys = false;
+    let inherited = std::env::var_os("MSYS").map(|value| value.to_string_lossy().into_owned());
+    assert_eq!(msys(&git), inherited);
 }

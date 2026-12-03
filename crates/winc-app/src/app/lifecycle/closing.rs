@@ -1,5 +1,6 @@
 //! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择。
 
+use winc_editor::Document;
 use winc_i18n::t;
 
 use crate::app::{AlertButton, AlertKey};
@@ -84,6 +85,24 @@ impl App {
         }
     }
 
+    /// 重新启动 Winc：要求退出后再次启动（见 [`crate::relaunch`]），之后与退出相同，未保存的
+    /// 内容写入备份，启动后恢复。已经下载好更新时一并安装。
+    ///
+    /// 是明确要求的操作，不经关闭前确认（`confirm_close`）；退出在保存询问或终端确认中被取消时
+    /// 不再重新启动。
+    pub(in crate::app) fn restart(&mut self) {
+        self.cancel_lsp_rename();
+        crate::relaunch::request();
+        #[cfg(not(target_os = "macos"))]
+        if matches!(
+            *self.link.shared.update_state.borrow(),
+            crate::winc::UpdateState::Ready(_)
+        ) {
+            crate::updates::restart();
+        }
+        self.request_quit();
+    }
+
     /// 处理用户发起的退出：开了关闭前确认（`confirm_close`）时先询问，之后同
     /// [`App::request_quit`]。
     pub(crate) fn ask_quit(&mut self) {
@@ -133,6 +152,7 @@ impl App {
     pub(in crate::app) fn close_confirmed(&mut self, ok: bool) {
         match self.closing.confirming.take() {
             Some(CloseRequest::Quit) if ok => self.request_quit(),
+            Some(CloseRequest::Quit) => quit_abandoned(),
             Some(_) if ok => self.close_window_confirmed(),
             _ => {}
         }
@@ -443,6 +463,12 @@ impl App {
 
     /// 直接关闭文档 `ids`，各窗格里的标签都去掉，不询问；用于文件删掉了、另存为覆盖了它。
     pub(in crate::app) fn close_documents(&mut self, ids: &[DocumentId]) {
+        self.leave_other_panes(ids);
+        self.remove_tabs(ids);
+    }
+
+    /// 从前台以外的各窗格去掉文档 `ids` 的标签，之后由 [`App::take_tabs`] 整个去掉这些文档。
+    pub(in crate::app) fn leave_other_panes(&mut self, ids: &[DocumentId]) {
         for &id in ids {
             let panes: Vec<_> = (self.editor.panes.others.iter())
                 .filter(|p| p.tabs.contains(&id))
@@ -452,23 +478,31 @@ impl App {
                 self.editor.remove_from_pane(pane, id);
             }
         }
-        self.remove_tabs(ids);
     }
 
     /// 直接关闭 `ids` 对应的标签，不询问。
-    ///
-    /// 全部关完以后才重新排版一次：逐个排版时，中途轮到当前的每个文档都会按自动换行整篇折一遍，
-    /// 下一步又被关掉。
     pub(in crate::app) fn remove_tabs(&mut self, ids: &[DocumentId]) {
+        self.take_tabs(ids, true);
+    }
+
+    /// 从窗口中去掉 `ids` 对应的标签，不询问，返回因此不再打开的文档。
+    ///
+    /// `closing` 为 `false` 时文档交给其他窗口（见 [`App::move_tabs_to_new_window`]），不记入最近
+    /// 关闭的标签。全部去掉以后才重新排版一次：逐个排版时，中途轮到当前的每个文档都会按自动换行
+    /// 整篇折一遍，下一步又被去掉。
+    pub(in crate::app) fn take_tabs(&mut self, ids: &[DocumentId], closing: bool) -> Vec<Document> {
         // 前台窗格的标签全部关掉时窗格随之去掉：先记下现在的样子，供过渡使用。
         if self.editor.panes.is_split() && self.editor.tabs().iter().all(|d| ids.contains(&d.id)) {
             self.capture_panes();
         }
-        self.remember_text_places(ids);
+        if closing {
+            self.remember_text_places(ids);
+        }
+        let mut taken = Vec::new();
         let mut closed = false;
         for id in ids {
             if let Some(index) = self.editor.index_of(*id) {
-                self.remove_tab(index);
+                taken.extend(self.remove_tab(index, closing));
                 closed = true;
             }
         }
@@ -480,6 +514,7 @@ impl App {
             self.relayout();
             self.request_redraw();
         }
+        taken
     }
 
     /// 直接关闭标签 `id`，不询问、不播放关闭动画、不记入最近关闭的标签；用于替换预览标签。
@@ -494,6 +529,7 @@ impl App {
         }
         if let Some(doc) = self.editor.close(index) {
             self.lsp_documents_changed();
+            self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
@@ -502,11 +538,14 @@ impl App {
         self.check_waiting();
     }
 
-    /// 直接关闭第 `index` 个标签，不询问，也不重新排版（由 [`App::remove_tabs`] 统一排版）。
-    fn remove_tab(&mut self, index: usize) {
+    /// 直接去掉第 `index` 个标签，不询问，也不重新排版（由 [`App::take_tabs`] 统一排版）；返回
+    /// 因此不再打开的文档。`closing` 的含义同 [`App::take_tabs`]。
+    fn remove_tab(&mut self, index: usize, closing: bool) -> Option<Document> {
         if let Some(doc) = self.editor.documents.get(index) {
             let id = doc.id;
-            self.remember_closed(doc.path.clone(), doc.selection.head);
+            if closing {
+                self.remember_closed(doc.path.clone(), doc.selection.head);
+            }
             self.cancel_format(id);
             if self.vim.is_some() {
                 self.vim_store_marks(id);
@@ -518,10 +557,11 @@ impl App {
             Some(doc) if index >= self.editor.tab_count() => self.editor.close_everywhere(doc.id),
             _ => self.editor.close(index),
         };
-        if let Some(doc) = closed {
+        if let Some(doc) = &closed {
             if doc.terminal {
                 self.close_editor_terminal_session(doc.id);
             }
+            self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
@@ -543,6 +583,7 @@ impl App {
                 self.focus = Focus::Editor;
             }
         }
+        closed
     }
 
     /// 记录已关闭的标签（路径和光标位置，`caret` 为字符偏移）。
@@ -608,3 +649,11 @@ pub struct Closing {
 
 #[cfg(test)]
 mod tests;
+
+/// 退出在开始之前被取消（关闭前确认、终端确认中选了取消）：之后的退出不再重新启动，也不再
+/// 启动新版本。
+pub(in crate::app) fn quit_abandoned() {
+    crate::relaunch::cancel();
+    #[cfg(not(target_os = "macos"))]
+    crate::updates::cancel_restart();
+}

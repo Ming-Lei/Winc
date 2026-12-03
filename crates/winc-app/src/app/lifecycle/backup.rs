@@ -135,6 +135,7 @@ pub(in crate::app) fn restore_session_panes(
                     active: session.active,
                 }],
                 focused: 0,
+                expanded: false,
             };
             &single
         }
@@ -219,6 +220,8 @@ pub(in crate::app) fn restore_session_panes(
         .collect();
     editor.restore_panes(tree, tabs);
     editor.focus_pane(PaneId(panes.focused as u32));
+    // 恢复后只剩一个窗格（其余窗格的文件都不在了）时不展开。
+    editor.panes.expanded = panes.expanded && editor.panes.is_split();
     markers
 }
 

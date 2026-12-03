@@ -45,11 +45,13 @@ mod inline;
 mod math;
 mod memo;
 mod raw;
+mod slice;
 mod table;
 mod words;
 
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
+pub use slice::TextSlice;
 
 /// 一个排好版的顶层块：要画的项，坐标相对块的左上角。
 #[derive(Default)]
@@ -398,8 +400,8 @@ pub enum Item {
         x: f32,
         /// 基线相对顶层块左上角的纵坐标。
         baseline: f32,
-        /// 文字内容。
-        text: Arc<str>,
+        /// 文字内容：段落中的文字共享整段，绘制时用 [`TextSlice::draw`]。
+        text: TextSlice,
         /// 字体：种类、字号（逻辑像素）与粗体、斜体。
         font: Font,
         /// 颜色。
@@ -1207,8 +1209,10 @@ impl Cx<'_, '_> {
             if i > 0 {
                 top += base * LIST_GAP;
             }
-            // 记号之后没有空格的空项：记号按文字排在列表的左边缘，不画圆点和序号。
-            let (item_x, item_room) = if item.bare {
+            // 记号后面没有空格的空项，或光标在记号上、记号随正文显示为原文时：按文字排在列表的
+            // 左边缘，不画圆点、序号和勾选框。
+            let raw_marker = item.bare || self.shows_list_marker(item);
+            let (item_x, item_room) = if raw_marker {
                 (x, width)
             } else {
                 (content_x, room)
@@ -1217,7 +1221,7 @@ impl Cx<'_, '_> {
             first_baseline = first_baseline.or(flow.first_baseline);
             let baseline = flow.first_baseline;
             match (item.task, start) {
-                _ if item.bare => {}
+                _ if raw_marker => {}
                 (Some(checked), _) => {
                     let size = (base * 0.85).round();
                     let line_mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);

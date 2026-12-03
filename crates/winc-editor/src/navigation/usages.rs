@@ -190,7 +190,7 @@ impl Filter {
                     Some(TokenKind::String) => !strings_count,
                     _ => false,
                 };
-                let defined = self.finder.definition_at(text, line, &line_text);
+                let defined = self.finder.definition_at(text, line, &line_text, language);
                 let elsewhere_defined = defined.is_some_and(|d| d.col == col);
                 self.is_name_at(&chars, col) && !in_text && !elsewhere_defined
             })
@@ -219,7 +219,9 @@ impl Filter {
                 }
                 line_text.clear();
                 line_text.extend(text.line(line).chunks());
-                self.finder.definition_at(text, line, &line_text).is_some()
+                self.finder
+                    .definition_at(text, line, &line_text, language)
+                    .is_some()
             })
             .collect()
     }

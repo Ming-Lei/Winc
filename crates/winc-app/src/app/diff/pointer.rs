@@ -171,6 +171,13 @@ impl App {
             None => ((!editable && on_right).then_some(RIGHT), on_right),
         };
         let on_gutter = parts.panes[LEFT].gutter.contains(x, y) || right.gutter.contains(x, y);
+        // `⌘` 单击转到定义，其他平台上为 `Ctrl` 单击（同编辑区）：先放光标，再在该处查找。
+        let jump = if cfg!(target_os = "macos") {
+            self.pointer.modifiers.super_key()
+        } else {
+            self.pointer.modifiers.control_key()
+        } && count == 1
+            && !on_gutter;
         if let Some(side) = read_side {
             let unit = if on_gutter {
                 SelectUnit::Line
@@ -190,8 +197,13 @@ impl App {
                     };
                     let range = unit.extend(&view.side(side).text, origin, pos);
                     view.read_selection = Some(ReadSelection { side, range });
-                    self.pointer.drag = crate::app::Drag::DiffSelectRead { side, unit, origin };
+                    if !jump {
+                        self.pointer.drag = crate::app::Drag::DiffSelectRead { side, unit, origin };
+                    }
                 }
+            }
+            if jump {
+                self.navigate_in_diff(false);
             }
             self.reset_blink();
             self.request_redraw();
@@ -251,6 +263,10 @@ impl App {
             view.editing = true;
         }
         self.ime.preedit.clear();
+        if jump && !add {
+            self.navigate_in_diff(false);
+            return true;
+        }
         if drag {
             self.pointer.drag = crate::app::Drag::DiffSelect { unit, origin, add };
         }

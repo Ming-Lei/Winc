@@ -64,12 +64,12 @@ fn auto_pairs_and_skips() {
 fn each_auto_pair_switch_controls_insertion_skipping_and_backspace() {
     use AutoPair::*;
     let ascii = [
-        (Parentheses, '(', ')', "a.py"),
-        (SquareBrackets, '[', ']', "a.py"),
-        (Braces, '{', '}', "a.py"),
-        (DoubleQuotes, '"', '"', "a.py"),
-        (SingleQuotes, '\'', '\'', "a.py"),
-        (Backticks, '`', '`', "a.js"),
+        (Brackets, '(', ')', "a.py"),
+        (Brackets, '[', ']', "a.py"),
+        (Brackets, '{', '}', "a.py"),
+        (Quotes, '"', '"', "a.py"),
+        (Quotes, '\'', '\'', "a.py"),
+        (Quotes, '`', '`', "a.js"),
     ];
     let cjk = CJK_PAIRS.map(|(open, close)| (Cjk, open, close, "a.md"));
     for (pair, open, close, file) in ascii.into_iter().chain(cjk) {
@@ -129,13 +129,13 @@ fn each_auto_pair_switch_controls_insertion_skipping_and_backspace() {
 #[test]
 fn multiple_cursors_use_the_same_auto_pair_settings() {
     let mut options = AutoPairs::default();
-    options.set(AutoPair::Parentheses, Some(false));
+    options.set(AutoPair::Brackets, Some(false));
     let mut d = doc("a.py", "x\ny", 1);
     d.set_selections(vec![Selection::point(1), Selection::point(3)], 0);
     d.execute_with_auto_pairs(Command::Insert("(".into()), 10, 4, options);
     assert_eq!(text(&d), "x(\ny(");
-    d.execute_with_auto_pairs(Command::Insert("[".into()), 10, 4, options);
-    assert_eq!(text(&d), "x([]\ny([]");
+    d.execute_with_auto_pairs(Command::Insert("\"".into()), 10, 4, options);
+    assert_eq!(text(&d), "x(\"\"\ny(\"\"");
 }
 
 #[test]

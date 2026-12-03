@@ -196,7 +196,7 @@ fn draw_group_row(
     if let Some(actions) = group_row_actions(group, r.staging).filter(|_| hovered) {
         let strip = actions_home(band, actions.len(), tail);
         draw_row_actions(app, frame, (strip, actions), list, hits);
-    } else if !matches!(group, CommitGroup::Untracked | CommitGroup::Conflicts) {
+    } else if group != CommitGroup::Conflicts {
         let entries = members.iter().filter_map(|&idx| status.entries.get(idx));
         let stats = group_line_stats(status, entries, r.staging, group == CommitGroup::Staged);
         let title_w = frame.measure(Font::ui(app.fonts.ui_small), title);

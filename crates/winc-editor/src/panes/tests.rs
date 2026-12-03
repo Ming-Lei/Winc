@@ -269,3 +269,72 @@ fn switching_panes_leaves_documents_shown_in_one_pane_alone() {
     // 两边都开着的第一个文档各有一份。
     assert!(!editor.documents[0].parked.is_empty());
 }
+
+#[test]
+fn a_tree_knows_which_panes_it_contains() {
+    let tree = Node::Split {
+        axis: Axis::Row,
+        share: 0.5,
+        first: Box::new(Node::Pane(PaneId(1))),
+        second: Box::new(Node::Split {
+            axis: Axis::Column,
+            share: 0.5,
+            first: Box::new(Node::Pane(PaneId(2))),
+            second: Box::new(Node::Pane(PaneId(3))),
+        }),
+    };
+    for id in 1..=3 {
+        assert!(tree.contains(PaneId(id)), "{id}");
+    }
+    assert!(!tree.contains(PaneId(4)));
+    let Node::Split { first, second, .. } = &tree else {
+        unreachable!();
+    };
+    assert!(first.contains(PaneId(1)) && !first.contains(PaneId(2)));
+    assert!(second.contains(PaneId(3)) && !second.contains(PaneId(1)));
+}
+
+#[test]
+fn unsplitting_clears_the_expanded_mode() {
+    let mut editor = editor();
+    editor.active = Some(0);
+    editor.split(Axis::Row);
+    editor.panes.expanded = true;
+    editor.unsplit();
+    assert!(!editor.panes.expanded);
+}
+
+#[test]
+fn dropping_the_last_but_one_pane_clears_the_expanded_mode() {
+    let mut editor = editor();
+    editor.active = Some(0);
+    editor.split(Axis::Row);
+    editor.new_untitled();
+    editor.split(Axis::Column);
+    editor.panes.expanded = true;
+    // 三个窗格去掉一个：还有可以压小的窗格，模式保留。
+    assert!(editor.close(0).is_none());
+    assert!(editor.drop_empty_pane());
+    assert!(editor.panes.expanded);
+    // 再关掉这个窗格的全部标签、去掉它，只剩一个窗格：模式清除。
+    while editor.tab_count() > 0 {
+        editor.close(0);
+    }
+    assert!(editor.drop_empty_pane());
+    assert!(!editor.panes.is_split());
+    assert!(!editor.panes.expanded);
+}
+
+#[test]
+fn removing_the_last_tab_of_the_other_pane_clears_the_expanded_mode() {
+    let mut editor = editor();
+    editor.active = Some(2);
+    let first = editor.panes.focused;
+    editor.split(Axis::Row);
+    editor.focus_pane(first);
+    editor.panes.expanded = true;
+    let second = editor.panes.others[0].id;
+    editor.remove_from_pane(second, crate::DocumentId(3));
+    assert!(!editor.panes.is_split());
+    assert!(!editor.panes.expanded);
+}

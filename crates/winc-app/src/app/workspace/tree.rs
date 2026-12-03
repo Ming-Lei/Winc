@@ -304,6 +304,24 @@ impl App {
         self.request_redraw();
     }
 
+    /// 让文件树按设置排序（`tree.sortOrder`）；需要补齐修改时间时在后台重读已缓存的目录。
+    pub(in crate::app) fn apply_tree_sort_order(&mut self) {
+        let order = self.config.tree_sort_order.unwrap_or_default();
+        let Some(ws) = &mut self.editor.workspace else {
+            return;
+        };
+        if ws.sort_order() == order {
+            return;
+        }
+        let needs_rescan = ws.set_sort_order(order);
+        if needs_rescan {
+            self.rescan_tree(|_| {});
+        }
+        self.panels.tree.motion = None;
+        self.clamp_tree_scroll();
+        self.request_redraw();
+    }
+
     /// 返回第 `index` 行里横坐标 `x` 处合并显示的目录；不在其中时返回 `None`。
     pub(in crate::app) fn tree_segment_at(&self, index: usize, x: f32) -> Option<PathBuf> {
         self.hits
@@ -332,7 +350,7 @@ impl App {
     /// 通过命令或顶栏按钮切换侧栏的显示。
     ///
     /// 显示或隐藏时保留终端及其输入框的焦点。其他情况下，显示时焦点交给当前侧栏视图，
-    /// 隐藏时焦点回到编辑区。搜索视图未打开目录时保留原焦点。
+    /// 隐藏时焦点回到编辑区。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
         self.set_sidebar(!self.panels.sidebar.visible);
         if self.focus.in_terminal() {
@@ -340,8 +358,7 @@ impl App {
         }
         self.focus = match (self.panels.sidebar.visible, self.panels.sidebar.view) {
             (true, SidebarView::Files) => Focus::Tree,
-            (true, SidebarView::Search) if self.editor.workspace.is_some() => Focus::GlobalQuery,
-            (true, SidebarView::Search) => self.focus,
+            (true, SidebarView::Search) => Focus::GlobalQuery,
             (true, SidebarView::Commit) => self.commit_view_focus(),
             (false, _) => Focus::Editor,
         };

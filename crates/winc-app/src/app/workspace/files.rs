@@ -9,9 +9,11 @@ use winc_config::AutoSave;
 use winc_i18n::t;
 
 use super::*;
-use crate::app::AlertButton;
 use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 use crate::system;
+
+mod pick;
+pub use pick::Pick;
 
 /// 「停止输入后」自动保存时，最后一次修改之后等待的时间。
 const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -25,39 +27,6 @@ pub(crate) struct AutoSaveWatch {
     due: Option<(Vec<(DocumentId, u64)>, Instant)>,
     /// 上次保存时的文档和版本号。
     tried: Vec<(DocumentId, u64)>,
-}
-
-/// 系统文件对话框的用途。
-#[derive(Debug, Clone)]
-pub enum Pick {
-    /// 可选择文件和目录（`⌘O`）。
-    Open,
-    /// 只能选择目录。
-    OpenFolder,
-    /// 只能选择目录，从参数指定的目录开始。
-    FolderOf(PathBuf),
-    /// 选择目录，初始位置是参数指定的 WSL 发行版的根目录。
-    WslFolder(#[cfg_attr(not(windows), allow(dead_code))] String),
-    /// 把文档另存为，参数为要保存的文档。
-    SaveAs(DocumentId),
-    /// 新建工作树对话框「位置」右端的目录按钮：选工作树放在哪个目录下面。
-    WorktreeFolder,
-    /// 选择要加为附加目录的目录。
-    AddFolder,
-    /// 设置中选择窗口的背景图片。
-    BackgroundImage,
-    /// 连接远端主机对话框中密钥文件右端的按钮：选密钥文件，从 `~/.ssh` 开始。
-    KeyFile,
-    /// 远端文件树的「下载…」：选本机的目录，把参数中的各项下载到那里。
-    Download(Vec<PathBuf>),
-    /// 「将项目另存为…」：选项目文件的保存位置。
-    SaveProject,
-    /// 「打开项目…」：只能选项目文件（见 [`winc_config::PROJECT_EXTENSIONS`]）。
-    OpenProject,
-    /// 「导出设置…」：选导出文件的保存位置。
-    ExportSettings,
-    /// 「导入设置…」：只能选 JSON 文件。
-    ImportSettings,
 }
 
 /// 无法打开的文件在编辑区中给出的操作。
@@ -215,6 +184,11 @@ impl App {
     /// 设置中是否启用了预览标签（`tree.previewOnClick`）。
     pub(in crate::app) fn preview_on_click(&self) -> bool {
         self.config.preview_on_click == Some(true)
+    }
+
+    /// 设置中是否启用了双击关闭标签（`editor.closeTabOnDoubleClick`）。
+    pub(in crate::app) fn close_tab_on_double_click(&self) -> bool {
+        self.config.close_tab_on_double_click == Some(true)
     }
 
     /// 返回预览标签的序号；未启用预览标签、预览标签已关闭或已修改时为 `None`。
@@ -1088,6 +1062,14 @@ impl App {
                         ws.refresh_paths(std::slice::from_ref(path));
                     }
                     self.picker_touched(path.into_iter().collect());
+                } else if let Some(path) = self.editor.document(id).and_then(|d| d.path.clone())
+                    && self
+                        .editor
+                        .workspace
+                        .as_ref()
+                        .is_some_and(|ws| ws.sort_order() == winc_config::TreeSortOrder::Modified)
+                {
+                    self.rescan_tree_paths(std::slice::from_ref(&path));
                 }
                 true
             }
@@ -1119,19 +1101,6 @@ impl App {
     pub(in crate::app) fn pick_search_folder(&mut self) {
         let kind = self.search_folder_pick();
         self.pick(kind);
-    }
-
-    /// 弹出提示框，说明在文件中查找需要先打开目录；选「打开目录」时弹出选择目录的面板。
-    pub(in crate::app) fn ask_search_folder(&mut self) {
-        let kind = self.search_folder_pick();
-        let buttons = vec![
-            AlertButton::new(t!("editor-welcome-open-folder")),
-            AlertButton::cancel(t!("common-cancel")),
-        ];
-        let message = t!("workspace-search-no-folder");
-        self.show_alert(message, "", buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::Pick(kind.clone()))
-        });
     }
 
     /// 选择搜索目录的面板种类。
@@ -1171,6 +1140,7 @@ impl App {
             | Pick::BackgroundImage
             | Pick::OpenProject
             | Pick::ImportSettings
+            | Pick::ImportTheme
             | Pick::Download(_) => (String::new(), None),
         };
 
@@ -1192,7 +1162,7 @@ impl App {
                     dir: None,
                     types: winc_config::PROJECT_EXTENSIONS,
                 },
-                Pick::ImportSettings => Panel::Open {
+                Pick::ImportTheme | Pick::ImportSettings => Panel::Open {
                     files: true,
                     dir: None,
                     types: SETTINGS_EXTENSIONS,
@@ -1247,13 +1217,18 @@ impl App {
                     };
                     (choose, t!("cmd-open-project"))
                 }
-                Pick::ImportSettings => {
+                Pick::ImportTheme | Pick::ImportSettings => {
+                    let (title, filter) = if matches!(kind, Pick::ImportTheme) {
+                        (t!("theme-import-file"), t!("theme-import-files"))
+                    } else {
+                        (t!("cmd-import-settings"), t!("settings-files"))
+                    };
                     let choose = Choose::Open {
                         directory: false,
                         dir: None,
-                        types: Some((t!("settings-files"), SETTINGS_EXTENSIONS)),
+                        types: Some((filter, SETTINGS_EXTENSIONS)),
                     };
-                    (choose, t!("cmd-import-settings"))
+                    (choose, title)
                 }
                 Pick::KeyFile => {
                     let choose = Choose::Open {
@@ -1331,6 +1306,7 @@ impl App {
                 Pick::SaveAs(_) => t!("cmd-save-as"),
                 Pick::SaveProject => t!("cmd-save-project-as"),
                 Pick::ExportSettings => t!("cmd-export-settings"),
+                Pick::ImportTheme => t!("theme-import-file"),
                 Pick::ImportSettings => t!("cmd-import-settings"),
                 Pick::Download(_) => t!("menu-download"),
             };
@@ -1344,8 +1320,13 @@ impl App {
                 let name = t!("workspace-project-files");
                 dialog = dialog.add_filter(name, winc_config::PROJECT_EXTENSIONS);
             }
-            if matches!(kind, Pick::ImportSettings) {
-                dialog = dialog.add_filter(t!("settings-files"), SETTINGS_EXTENSIONS);
+            if matches!(kind, Pick::ImportSettings | Pick::ImportTheme) {
+                let filter = if matches!(kind, Pick::ImportTheme) {
+                    t!("theme-import-files")
+                } else {
+                    t!("settings-files")
+                };
+                dialog = dialog.add_filter(filter, SETTINGS_EXTENSIONS);
             }
             // 对话框有自己的消息循环，在后台线程上等待关闭，事件循环正常运行。
             std::thread::spawn(move || {
@@ -1365,6 +1346,7 @@ impl App {
                     | Pick::BackgroundImage
                     | Pick::KeyFile
                     | Pick::OpenProject
+                    | Pick::ImportTheme
                     | Pick::ImportSettings => dialog.pick_file(),
                     Pick::OpenFolder
                     | Pick::FolderOf(_)
@@ -1388,9 +1370,15 @@ impl App {
         }
     }
 
-    /// 选择面板打不开：按取消处理，并说明原因；没有门户（`error` 为 `None`）时说明替代的办法。
+    /// 选择面板打不开：选目录时改在应用内的面板中选；其余按取消处理，并说明原因，没有门户
+    /// （`error` 为 `None`）时说明替代的办法。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(in crate::app) fn pick_failed(&mut self, kind: Pick, error: Option<&str>) {
+        // 选目录时系统的面板不可用：在应用内的面板中选（见 `App::browse_local_folders`）。
+        if error.is_none() && kind.chooses_folder() {
+            self.browse_local_folders(kind);
+            return;
+        }
         self.on_picked(kind, None);
         self.notify(
             NoticeKind::Error,
@@ -1419,6 +1407,7 @@ impl App {
             | Pick::SaveProject
             | Pick::OpenProject
             | Pick::ExportSettings
+            | Pick::ImportTheme
             | Pick::ImportSettings => None,
         };
 
@@ -1435,6 +1424,7 @@ impl App {
             Pick::SaveProject => self.save_project_as(path),
             Pick::OpenProject => self.open_from_outside(&path),
             Pick::ExportSettings => self.export_settings(&path),
+            Pick::ImportTheme => self.preview_theme_import(&path, None),
             Pick::ImportSettings => self.import_settings(&path),
             Pick::SaveAs(id) => {
                 if self.save_picked(id, path)

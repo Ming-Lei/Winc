@@ -492,12 +492,10 @@ fn draw_other_group(
     let summary = app.other_status(repo, |_, status| {
         let mut count = 0usize;
         let (mut added, mut removed) = (0usize, 0usize);
-        let check_stats = group != OtherGroup::Untracked;
         for entry in status.entries.iter().filter(|e| group.holds(e, staging)) {
             count += 1;
-            if check_stats
-                && let Some((a, r)) =
-                    file_line_stats(status, entry, staging, group == OtherGroup::Staged)
+            if let Some((a, r)) =
+                file_line_stats(status, entry, staging, group == OtherGroup::Staged)
             {
                 added += a;
                 removed += r;

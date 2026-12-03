@@ -1,5 +1,5 @@
-//! 标签栏的测试：宽度与横向滚动、拖动调整顺序、多选与关闭，图片和 SVG 的预览标签，以及
-//! 网页的「在浏览器中打开」按钮。
+//! 标签栏的测试：宽度与横向滚动、拖动调整顺序、多选与关闭、双击关闭，图片和 SVG 的预览标签，
+//! 以及网页的「在浏览器中打开」按钮。
 
 use super::*;
 
@@ -432,6 +432,39 @@ fn close_tab_key_closes_the_window_once_no_tab_is_left_without_quitting() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 打开「双击关闭标签页」后，双击标签将其关闭；两次按下之间该位置换成了另一个标签、按着修饰键
+/// 双击时都不关闭。
+#[test]
+fn double_clicking_a_tab_closes_it_once_enabled() {
+    let dir = sample_folder("tabs-double-click-close");
+    let mut app = app_with(&dir, false);
+    for name in ["src/main.rs", "short.rs", "a.txt"] {
+        app.open_path(&dir.join(name));
+    }
+    app.settings_toggle(Setting::CloseTabOnDoubleClick);
+    paint(&mut app);
+    let at = tab_point(&app, 1);
+
+    click(&mut app, at);
+    app.editor.move_document(1, 2);
+    paint(&mut app);
+    click(&mut app, at);
+    assert_eq!(names(&app), ["main.rs", "a.txt", "short.rs"]);
+
+    app.pointer.last_click = None;
+    app.pointer.modifiers = command_modifiers();
+    click(&mut app, at);
+    click(&mut app, at);
+    assert_eq!(names(&app).len(), 3);
+
+    app.pointer.last_click = None;
+    app.pointer.modifiers = Default::default();
+    click(&mut app, at);
+    click(&mut app, at);
+    assert_eq!(names(&app), ["main.rs", "short.rs"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 截图：关闭中间一个标签、内容淡出到一半时（`tab-close-light`、`tab-close-dark`）。
 ///
 /// 此时宽度尚未开始收起，右侧的标签仍在原位。
@@ -515,6 +548,31 @@ fn shoot_tab_open() {
             .opening
             .push((id, Clock::frozen(TAB_SLIDE / 3, TAB_SLIDE)));
         shoot(&mut app, &format!("tab-open-{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 截图：标签的右键菜单，鼠标停在「移到新窗口」上（`tab-window-menu-light`、`-dark`）。
+#[test]
+#[ignore = "截图，手动运行"]
+fn shoot_tab_window_menu() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+
+    for (tag, dark) in [("light", false), ("dark", true)] {
+        let dir = search_folder(&format!("tab-window-menu-{tag}"));
+        let mut app = app_with(&dir.join("src/main.rs"), dark);
+        app.open_path(&dir.join("Cargo.toml"));
+        paint(&mut app);
+        let tab = app.hits.tabs.iter().find(|h| h.index == 1).unwrap().tab;
+        right_click(&mut app, (tab.x + 20.0, tab.y + tab.h / 2.0));
+        paint(&mut app);
+        let entries = &app.overlays.context_menu.as_ref().unwrap().entries;
+        let at = (entries.iter())
+            .position(|e| *e == MenuEntry::Item(MenuCommand::MoveToNewWindow, true))
+            .unwrap();
+        let row = app.popup().unwrap().levels[0].row_rects[at];
+        app.on_mouse_move(row.x + 40.0, row.y + row.h / 2.0);
+        shoot(&mut app, &format!("tab-window-menu-{tag}"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

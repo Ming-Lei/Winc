@@ -112,9 +112,9 @@ pub struct PanelParts {
     pub replace_band: Rect,
     /// 替换输入框内的「全部替换」按钮，和查找输入框里的「过滤」按钮对齐；收起替换时尺寸为 0。
     pub replace_all: Rect,
-    /// 「排除」输入框内的「也搜索被忽略的文件」开关；收起时尺寸为 0。
+    /// 「排除」输入框内的「也搜索被忽略的文件」开关；收起或没有打开目录时宽度为 0。
     pub ignored_toggle: Rect,
-    /// 「包含」输入框内的「仅在打开的文件中搜索」开关；收起时尺寸为 0。
+    /// 「包含」输入框内的「仅在打开的文件中搜索」开关；收起或没有打开目录时宽度为 0。
     pub open_toggle: Rect,
     /// 查找输入框最右端的「过滤」按钮：展开或收起「包含」「排除」。
     pub details: Rect,
@@ -136,13 +136,15 @@ impl PanelParts {
     /// `panel` 为侧栏中顶栏以下的区域；`replace_shown` 为替换行展开的比例（0 为收起，1 为完全
     /// 展开），`details_shown` 为「包含」「排除」两行展开的比例；`summary` 表示结果统计行是否有
     /// 内容。展开途中各行只占比例对应的高度，下方的行随之移动；输入框尺寸不变，从上一行下方滑出。
-    /// `heights` 是查找、替换输入框的高度，文字折成多行时大于 [`PANEL_FIELD`]。
+    /// `heights` 是查找、替换输入框的高度，文字折成多行时大于 [`PANEL_FIELD`]。`folder` 为
+    /// `false`（没有打开目录）时「包含」「排除」里没有开关：只能搜打开的文件。
     pub fn new(
         panel: Rect,
         replace_shown: f32,
         details_shown: f32,
         summary: bool,
         heights: (f32, f32),
+        folder: bool,
     ) -> PanelParts {
         let header = Rect::new(panel.x, panel.y, panel.w, SIDEBAR_HEADER);
         let right = header.right() - 8.0;
@@ -202,8 +204,14 @@ impl PanelParts {
             let (area, shift) = band(&mut y, details_shown, 2.0 * row);
             let include = Rect::new(left, area.y + shift + PANEL_GAP, width, PANEL_FIELD);
             let exclude = Rect::new(left, include.bottom() + PANEL_GAP, width, PANEL_FIELD);
-            let open = toggle(include.right() - inset, include.y);
-            let ignored = toggle(exclude.right() - inset, exclude.y);
+            let (mut open, mut ignored) = (
+                toggle(include.right() - inset, include.y),
+                toggle(exclude.right() - inset, exclude.y),
+            );
+            if !folder {
+                // 留在原处、宽度为 0：输入框的文字区域照常以它的左边缘为界。
+                (open.x, open.w, ignored.x, ignored.w) = (open.right(), 0.0, ignored.right(), 0.0);
+            }
             (include, exclude, area, (open, ignored))
         } else {
             Default::default()

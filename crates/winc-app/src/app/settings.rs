@@ -6,6 +6,7 @@
 mod adopt;
 mod card;
 mod formatters;
+mod import_theme;
 pub(super) mod shortcuts;
 mod stepper;
 mod switches;
@@ -31,6 +32,14 @@ use crate::layout::{KeyRows, KeysLayout, Listed, SettingsView, theme_tile};
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
+    /// 上次打开导入菜单时找到的 VS Code 配色主题。
+    pub(crate) theme_sources: Vec<crate::theme::vscode::Source>,
+    /// 保存前只在外观页绘制这套配色。
+    pub(crate) theme_preview: Option<Box<crate::theme::vscode::Import>>,
+    /// 预览时允许替换的同名用户主题。
+    replace_theme: Option<PathBuf>,
+    /// 关闭设置或选择另一来源后丢弃前一次读取。
+    theme_read: Option<std::sync::mpsc::Receiver<import_theme::ReadResult>>,
     /// 浮层是否打开。
     ///
     /// 打开时覆盖整个窗口，键盘和鼠标都先交给浮层。
@@ -261,6 +270,20 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
+        self.settings.theme_preview = None;
+        self.settings.replace_theme = None;
+        self.settings.theme_sources.clear();
+        self.settings.theme_read = None;
+        self.settings.listed.theme_import = None;
+        if matches!(
+            self.settings.selected,
+            Setting::ThemePreview
+                | Setting::SaveTheme
+                | Setting::ReplaceTheme
+                | Setting::CancelTheme
+        ) {
+            self.settings.selected = Setting::ImportTheme;
+        }
         self.settings.motion = self
             .clock(super::animation::DIALOG_OUT)
             .map(|clock| (false, clock));
@@ -752,6 +775,7 @@ impl App {
             | SettingControl::Choice
             | SettingControl::Search
             | SettingControl::Product
+            | SettingControl::Preview
             | SettingControl::Link
             | SettingControl::Button => {}
         }
@@ -823,6 +847,7 @@ impl App {
             | SettingControl::Choice
             | SettingControl::Button => self.settings_open_menu(setting),
             SettingControl::Product => self.settings_copy_value(setting),
+            SettingControl::Preview => {}
             SettingControl::Link => self.settings_open_link(setting),
             SettingControl::Stepper | SettingControl::Themes | SettingControl::ThemeList => {
                 self.settings_step(true)
@@ -1184,40 +1209,6 @@ impl App {
         self.save_config();
     }
 
-    /// 选中深色（`dark`）或浅色主题列表里的第 `index` 个并记住。
-    ///
-    /// 外观固定为另一种时切过去，选中后立刻生效；跟随系统时只换该外观的主题，当前不是那种外观时
-    /// 在状态栏说明它何时生效。
-    pub(super) fn set_named_theme(&mut self, dark: bool, index: usize) {
-        let Some(entry) = self.themes.list(dark).get(index) else {
-            return;
-        };
-        let id = entry.id.to_string();
-        if dark {
-            self.config.dark_theme = Some(id);
-        } else {
-            self.config.light_theme = Some(id);
-        }
-        let choice = match self.theme_choice {
-            ThemeChoice::Auto => ThemeChoice::Auto,
-            _ if dark => ThemeChoice::Dark,
-            _ => ThemeChoice::Light,
-        };
-        if choice != self.theme_choice {
-            self.config.theme = Some(choice);
-        }
-        self.apply_theme(choice);
-        if self.palette.dark != dark {
-            self.flash(if dark {
-                t!("settings-theme-used-when-dark")
-            } else {
-                t!("settings-theme-used-when-light")
-            });
-        }
-        self.save_config();
-        self.request_redraw();
-    }
-
     /// 切换主题并记住选择。
     pub(super) fn set_theme_choice(&mut self, choice: ThemeChoice) {
         if choice != self.theme_choice {
@@ -1308,6 +1299,14 @@ impl App {
     pub(in crate::app) fn set_render_whitespace(&mut self, choice: winc_config::RenderWhitespace) {
         self.vim_forget_option(Setting::RenderWhitespace);
         self.config.render_whitespace = Some(choice);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设置文件树的排序方式（`tree.sortOrder`），立即重排当前文件树并写入配置文件。
+    pub(in crate::app) fn set_tree_sort_order(&mut self, choice: winc_config::TreeSortOrder) {
+        self.config.tree_sort_order = Some(choice);
+        self.apply_tree_sort_order();
         self.save_config();
         self.request_redraw();
     }

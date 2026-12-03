@@ -122,6 +122,24 @@ impl LargeText {
         Self::open_with(file, LINE_CAP, progress)
     }
 
+    /// 打开远端的大文件 `remote`：在本机的副本 `copy`（内容已与 `remote` 相同）上建索引和按需
+    /// 读取，界面线程上的读取不等待远端（见 `winc_backend::remote::forbid_blocking`）。`modified`
+    /// 是复制时远端文件的修改时间。耗时与文件大小成正比，应在后台线程调用。
+    ///
+    /// # Errors
+    ///
+    /// 读取副本失败时返回对应的 `std::io::Error`。
+    pub(crate) fn open_mirror(
+        remote: Handle,
+        copy: std::fs::File,
+        modified: Option<Stamp>,
+    ) -> io::Result<Self> {
+        let mut text = Self::open_with(Handle::from(copy.try_clone()?), LINE_CAP, None)?;
+        text.original.mirror = Some(Mirror::new(remote, copy));
+        text.original.mtime = modified;
+        Ok(text)
+    }
+
     fn open_with(
         file: Handle,
         line_cap: usize,
@@ -187,7 +205,12 @@ impl LargeText {
     ///
     /// 片段引用原文件中的字节，原文件变化后再保存会写出错误的内容。只在末尾追加（例如日志）
     /// 时，片段引用的部分没有变化，仍然可以写出；追加的内容不在文档中，保存后被文档的内容覆盖。
+    /// 远端的原文：片段引用的是本机的副本，只有本进程能写，总是返回 `false`；远端的文件被修改
+    /// 由文档的磁盘同步发现。
     pub fn original_changed(&self) -> bool {
+        if self.original.mirror.is_some() {
+            return false;
+        }
         let Ok(metadata) = self.original.file.metadata() else {
             return true;
         };
@@ -215,7 +238,7 @@ impl LargeText {
         if !only_original || !self.added.is_empty() {
             return None;
         }
-        let metadata = self.original.file.metadata().ok()?;
+        let metadata = self.original.source().metadata().ok()?;
         let size = metadata.len;
         if size <= self.original.size {
             return None;
@@ -225,6 +248,10 @@ impl LargeText {
         let o = &self.original;
         if !o.tail_intact() {
             return None;
+        }
+        // 远端的原文：先把追加的部分取回到副本，之后的扫描都在副本上进行。
+        if let Some(mirror) = &o.mirror {
+            mirror.fetch(o.size, size).ok()?;
         }
 
         // 末尾尚未写完的多字节字符暂不接入，留到下一次。

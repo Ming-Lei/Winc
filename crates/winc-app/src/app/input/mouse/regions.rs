@@ -48,16 +48,12 @@ impl App {
         if !in_panel || on_splitter {
             return None;
         }
-        if self.panels.sidebar.view == SidebarView::Search && self.editor.workspace.is_none() {
-            let button = self.hits.search_open_folder;
-            return Some(if button.is_some_and(|rect| rect.contains(x, y)) {
-                Hover::Panel(PanelButton::OpenFolder)
-            } else {
-                Hover::None
-            });
-        }
         if !self.panel_shown() {
             return None;
+        }
+        // 没有打开目录、查找内容为空时结果列表的位置上是「打开目录」按钮。
+        if (self.hits.search_open_folder).is_some_and(|rect| rect.contains(x, y)) {
+            return Some(Hover::Panel(PanelButton::OpenFolder));
         }
 
         let parts = self.panel_parts();

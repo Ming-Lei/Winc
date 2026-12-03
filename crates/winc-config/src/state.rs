@@ -1279,6 +1279,8 @@ pub struct SessionPanes {
     pub panes: Vec<SessionPane>,
     /// 前台的窗格（`panes` 中的序号）。
     pub focused: usize,
+    /// 是否展开前台窗格（其余窗格压到最小）。
+    pub expanded: bool,
 }
 
 /// 窗格排列的节点。
@@ -1333,10 +1335,13 @@ fn read_panes(value: &Json) -> Option<SessionPanes> {
         .collect::<Option<Vec<_>>>()?;
     let tree = read_node(object.get("tree")?, 0)?;
     let focused = object.get("focused").and_then(index).unwrap_or(0);
+    // 较早的 `state.json` 没有这一项，按没有展开读。
+    let expanded = object.get("expanded").and_then(Json::as_bool) == Some(true);
     Some(SessionPanes {
         tree,
         panes,
         focused,
+        expanded,
     })
 }
 
@@ -1369,11 +1374,16 @@ fn panes_json(panes: &SessionPanes) -> Json {
         }
         Json::object(items)
     };
-    Json::object(vec![
+    let mut items = vec![
         ("tree", node_json(&panes.tree)),
         ("panes", Json::Array(panes.panes.iter().map(pane).collect())),
         ("focused", Json::Number(panes.focused as f64)),
-    ])
+    ];
+    // 只在展开时写出，没有展开的现场与原来的写法相同。
+    if panes.expanded {
+        items.push(("expanded", Json::Bool(true)));
+    }
+    Json::object(items)
 }
 
 fn node_json(node: &PaneNode) -> Json {

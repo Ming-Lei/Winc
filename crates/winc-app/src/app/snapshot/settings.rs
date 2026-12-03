@@ -80,8 +80,8 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     );
     assert_eq!(app.settings.selected, Setting::License);
     assert_eq!(app.settings_layout().page, SettingsPage::About);
-    // 往回走过关于页的七行（版本、更新、更新日志和四个链接），回到快捷键页的搜索框。
-    for _ in 0..7 {
+    // 往回走过关于页的八行（版本、更新、更新日志和五个链接），回到快捷键页的搜索框。
+    for _ in 0..8 {
         app.settings_move(false);
     }
     assert_eq!(app.settings.selected, Setting::KeySearch);
@@ -135,9 +135,11 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     app.settings_step(true);
     assert_eq!(app.config.language, None);
 
-    // 浅色主题（「外观」页中模式的下一项）：外观为深色时选一个浅色主题，外观随之切换。隔着
+    // 「模式」之后依次是导入入口和浅色主题。外观为深色时选一个浅色主题，外观随之切换。隔着
     // 「新建主题」是深色主题：→ 换到下一个，外观回到深色；到头后不再变化。
     app.settings_show_page(SettingsPage::Appearance);
+    app.settings_move(true);
+    assert_eq!(app.settings.selected, Setting::ImportTheme);
     app.settings_move(true);
     assert_eq!(app.settings.selected, Setting::LightTheme);
     app.settings_step(true);

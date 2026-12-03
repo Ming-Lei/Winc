@@ -223,11 +223,7 @@ fn dropped_on_the_dock_icon_open_in_the_window_that_has_them_or_the_current_one(
     let (mut winc, a, b, dir) = two_windows("windows-dock");
     winc.settle_for_test();
     let src = winc_config::files::canonicalize(dir.join("src")).unwrap();
-    let target = |path: &Path| crate::cli::Target {
-        path: path.to_path_buf(),
-        line: None,
-        col: None,
-    };
+    let target = |path: &Path| crate::cli::Target::path(path.to_path_buf());
 
     // 开着它所在目录的窗口收下。
     assert_eq!(winc.window_for_test(&[target(&src.join("main.rs"))]), Ok(a));
@@ -263,11 +259,7 @@ fn local_files_skip_windows_on_a_remote_host() {
     let _abort = remote.begin_connection_for_test();
     let c = winc.add_detached(remote);
     winc.settle_for_test();
-    let target = |path: &Path| crate::cli::Target {
-        path: path.to_path_buf(),
-        line: None,
-        col: None,
-    };
+    let target = |path: &Path| crate::cli::Target::path(path.to_path_buf());
     let file = winc_config::files::canonicalize(&dir)
         .unwrap()
         .join("a.txt");
@@ -725,4 +717,61 @@ fn tree_items_dragged_onto_another_window_s_editor_are_not_dropped() {
     );
     let _ = std::fs::remove_dir_all(&from);
     let _ = std::fs::remove_dir_all(&into);
+}
+
+/// 「移到新窗口」把选中的标签整个交出去：本窗口不再有它们，也不记入最近关闭的标签；新窗口里
+/// 是同一份内容，未保存的修改、撤销记录和光标都在，未命名的文档同样移过去。
+#[test]
+fn tabs_moved_to_a_new_window_keep_unsaved_changes_and_undo() {
+    let (mut winc, a, _, dir) = two_windows("windows-tab-move");
+    let app = winc.app(a);
+    let main = app.editor.active().unwrap().id;
+    app.select(0, 0);
+    app.run(Command::Insert("// 还没存\n".into()));
+    app.new_file();
+    app.run(Command::Insert("草稿".into()));
+    let draft = app.editor.active().unwrap().id;
+    app.tabs.marked = vec![main, draft];
+    app.open_context_menu(MenuTarget::Tab(draft), (0.0, 0.0));
+    assert!(menu_commands(app).contains(&(MenuCommand::MoveToNewWindow, true)));
+    app.run_menu_command(MenuCommand::MoveToNewWindow);
+
+    let (requests, _) = winc.settle_for_test();
+    let [Request::MoveToNewWindow(from, handoff)] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(*from, a);
+    let source = winc.app(a);
+    assert!(source.editor.document(main).is_none() && source.editor.document(draft).is_none());
+    assert!(source.history.closed.is_empty());
+
+    let c = winc.add_detached(blank_app(false));
+    winc.app(c).adopt_documents(handoff.take());
+    let app = winc.app(c);
+    let texts: Vec<String> = (app.editor.tabs().iter())
+        .map(|d| d.text_range(0, usize::MAX).unwrap())
+        .collect();
+    assert!(texts[0].starts_with("// 还没存\nfn main"), "{texts:?}");
+    assert_eq!(texts[1], "草稿");
+    assert_eq!(
+        app.editor.tabs()[0].path.as_deref(),
+        Some(dir.join("src/main.rs").as_path())
+    );
+    assert!(app.editor.tabs().iter().all(|d| d.is_dirty()));
+    assert_eq!(
+        app.editor
+            .active()
+            .map(|d| d.text_range(0, usize::MAX).unwrap()),
+        Some("草稿".into())
+    );
+    app.run(Command::Undo);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text_range(0, usize::MAX)
+            .unwrap(),
+        ""
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -64,12 +64,6 @@ impl App {
             // 分支、储藏的下标按弹出菜单时的列表解释：菜单打开期间状态刷新后，
             // 最新列表中相同下标的项可能是另一个分支。
             MenuTarget::RebaseAction(row) => self.run_rebase_action_command(row, command),
-            MenuTarget::FormBase => {
-                if let MenuCommand::FormBase(i) = command {
-                    let base = i.checked_sub(1).and_then(|i| menu.branches.get(i));
-                    self.choose_form_base(base.map(|b| b.name.clone()));
-                }
-            }
             MenuTarget::FormRemote => {
                 if let MenuCommand::FormRemote(i) = command {
                     let remote = self.git.remotes.get(i).cloned();
@@ -217,7 +211,7 @@ impl App {
                 MenuCommand::OpenRecent(i) => self.run_start_action(StartAction::Recent(i)),
                 MenuCommand::OpenRecentInNewWindow(i) => self.open_recent_in_new_window(i),
                 MenuCommand::NewWindow => self.new_window(None),
-                MenuCommand::OpenFolder => self.pick(Pick::OpenFolder),
+                MenuCommand::OpenFolder => self.choose_folder_to_open(),
                 MenuCommand::AddFolder => self.ask_add_folder(),
                 MenuCommand::RenameGroup => self.ask_rename_group(),
                 MenuCommand::SaveProjectAs | MenuCommand::SaveProject => self.ask_save_project(),
@@ -246,6 +240,15 @@ impl App {
                     self.settings_add_language(task, language);
                 }
             }
+            MenuTarget::ImportTheme => match command {
+                MenuCommand::ImportThemeFile => self.pick(Pick::ImportTheme),
+                MenuCommand::ImportTheme(i) => {
+                    if let Some(source) = self.settings.theme_sources.get(i).cloned() {
+                        self.preview_theme_import(&source.path, Some(&source));
+                    }
+                }
+                _ => {}
+            },
             MenuTarget::SkipOnSave => {
                 if let MenuCommand::SkipOnSave(i) = command
                     && let Some(&language) = winc_syntax::languages().get(i)
@@ -296,6 +299,13 @@ impl App {
                     && let Some(&choice) = winc_config::FolderDrop::ALL.get(i)
                 {
                     self.set_drop_folder(choice);
+                }
+            }
+            MenuTarget::TreeSortOrder => {
+                if let MenuCommand::TreeSortOrder(i) = command
+                    && let Some(&choice) = winc_config::TreeSortOrder::ALL.get(i)
+                {
+                    self.set_tree_sort_order(choice);
                 }
             }
             MenuTarget::AutoSave => {
@@ -476,6 +486,7 @@ impl App {
             },
             MenuTarget::ThemeFile(dark, index) => match command {
                 MenuCommand::EditTheme => self.edit_theme(dark, index),
+                MenuCommand::DeleteTheme => self.ask_delete_theme(dark, index),
                 MenuCommand::Reveal => {
                     if let Some(path) = self.theme_file(dark, index) {
                         self.reveal_in_file_manager(&path);
@@ -536,7 +547,9 @@ impl App {
             MenuTarget::CommitMore => self.run_commit_more_command(command),
             // 按弹出菜单时记下的那份储藏找：菜单开着的时候储藏的编号可能已经变了。
             MenuTarget::StashRow(_) | MenuTarget::StashList => {
-                if let MenuCommand::GitStashOp(op, i) = command
+                if command == MenuCommand::GitDropAllStashes {
+                    self.confirm_drop_all_stashes();
+                } else if let MenuCommand::GitStashOp(op, i) = command
                     && let Some(stash) = menu.stashes.get(i).cloned()
                 {
                     self.run_stash_op(op, stash);
@@ -640,6 +653,11 @@ impl App {
         }
 
         match command {
+            MenuCommand::GitAction(Action::GitShowLog) => {
+                if let Some(root) = path.as_deref().and_then(|path| self.git_root_at(path)) {
+                    self.git_show_log_for(root);
+                }
+            }
             MenuCommand::FileHistory => {
                 if let Some(path) = &path {
                     self.git_file_history(path);
@@ -822,6 +840,7 @@ impl App {
         if selection.len() > 1 && selection.contains(&id) {
             match command {
                 MenuCommand::Close => return self.close_tabs(selection),
+                MenuCommand::MoveToNewWindow => return self.move_tabs_to_new_window(&selection),
                 MenuCommand::CloseOthers => {
                     let ids = docs
                         .iter()
@@ -861,6 +880,7 @@ impl App {
                 }
             }
             MenuCommand::Close => self.close_tab(index),
+            MenuCommand::MoveToNewWindow => self.move_tabs_to_new_window(&[id]),
             MenuCommand::SplitRight | MenuCommand::SplitDown => {
                 self.activate_tab(index);
                 let down = command == MenuCommand::SplitDown;

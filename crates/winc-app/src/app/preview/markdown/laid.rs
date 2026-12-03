@@ -316,26 +316,11 @@ impl Before {
             if !moved || new[i].hash == old[j].entry.hash {
                 continue;
             }
-            let marks = |block: &LaidBlock| {
-                block
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(k, item)| match item {
-                        Item::Text { text, color, .. }
-                            if *color == muted && !text.trim().is_empty() =>
-                        {
-                            Some((k, Arc::clone(text)))
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let mut seen: HashMap<Arc<str>, usize> = HashMap::new();
-            for (_, text) in marks(&old[j].entry.block) {
+            let mut seen: HashMap<&str, usize> = HashMap::new();
+            for (_, text) in marks(&old[j].entry.block, muted) {
                 *seen.entry(text).or_default() += 1;
             }
-            let fresh: Box<[usize]> = marks(&new[i].block)
+            let fresh: Box<[usize]> = marks(&new[i].block, muted)
                 .into_iter()
                 .filter(|(_, text)| match seen.get_mut(text) {
                     Some(n) if *n > 0 => {
@@ -1405,4 +1390,18 @@ pub(crate) fn anchor_box(app: &App, anchor: &str) -> Option<(f32, f32)> {
         }?;
         Some((top + y, h))
     })
+}
+
+/// `block` 中次要色 `muted` 的非空文字项（标记）：（序号，文字）。
+fn marks(block: &LaidBlock, muted: Color) -> Vec<(usize, &str)> {
+    let mut marks = Vec::new();
+    for (k, item) in block.items.iter().enumerate() {
+        if let Item::Text { text, color, .. } = item
+            && *color == muted
+            && !text.trim().is_empty()
+        {
+            marks.push((k, &**text));
+        }
+    }
+    marks
 }

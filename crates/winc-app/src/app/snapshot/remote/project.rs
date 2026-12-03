@@ -1,8 +1,53 @@
-//! 远端目录与项目文件的测试：在同一台主机上添加目录，另存为项目，打开远端主机上的项目文件。
+//! 远端目录与项目文件的测试：在同一台主机上打开或添加目录，另存为项目，打开远端主机上的项目
+//! 文件。
 
 use std::os::unix::ffi::OsStrExt;
 
 use super::*;
+
+/// 远端目录的窗口「打开目录…」在同一台主机上浏览，从打开的目录的上级开始，最后一行可改选本机
+/// 的目录；本次运行中再浏览这台主机时从上次浏览到的目录开始，新窗口从最近打开的目录开始。
+#[test]
+fn opening_a_folder_on_a_remote_host_starts_where_browsing_left_off() {
+    let _connections = remote_test();
+    let dir = sample_folder("remote-reopen-main").canonicalize().unwrap();
+    let other = sample_folder("remote-reopen-other").canonicalize().unwrap();
+    let target = loopback("app-remote-reopen");
+    let on_host = |path: &Path| winc_backend::virtual_path(&target, path.as_os_str().as_bytes());
+    let input = |app: &App| app.overlays.picker.input.text().to_owned();
+    let mut app = blank_app(false);
+    app.config.remote_enabled = Some(true);
+    app.open_folder(&on_host(&dir));
+
+    app.run_action(Action::OpenFolder);
+    let parent = dir.parent().unwrap().display();
+    assert_eq!(input(&app), format!("{parent}/"));
+    let shown = titles(&app);
+    assert_eq!(shown.first().map(String::as_str), Some("打开此目录"));
+    assert_eq!(shown.last().map(String::as_str), Some("打开本机目录…"));
+
+    // 进入另一个目录后关闭面板：再打开、连接主机后浏览，都从那里开始。
+    typed(&mut app, "remote-reopen-other/");
+    app.close_picker();
+    app.run_action(Action::OpenFolder);
+    assert_eq!(input(&app), format!("{}/", other.display()));
+    app.close_picker();
+    app.open_remote_browser(target.clone(), "/".to_owned());
+    assert_eq!(input(&app), format!("{}/", other.display()));
+    app.overlays.picker.selected = 0;
+    app.remote_picker_accept();
+    assert_eq!(app.editor.root(), Some(on_host(&other).as_path()));
+
+    // 没有浏览过这台主机的窗口：从最近列表中这台主机上最近打开的目录开始。
+    let mut fresh = blank_app(false);
+    fresh.state.recent = vec![on_host(&dir)];
+    fresh.open_remote_browser(target.clone(), "/".to_owned());
+    assert_eq!(input(&fresh), format!("{}/", dir.display()));
+
+    for path in [&dir, &other] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
 
 /// 远端目录的窗口添加同一台主机上的目录：从打开的目录的上级开始浏览，第一行是「添加此目录」。
 /// 另存为项目后，项目文件按主机记下这些目录。
@@ -24,10 +69,8 @@ fn remote_folders_are_added_and_saved_as_a_project() {
     app.ask_add_folder();
     let parent = dir.parent().unwrap().to_string_lossy().into_owned();
     let first = &app.overlays.picker.remote.as_ref().unwrap().rows[0];
-    assert_eq!(
-        (first.title.as_str(), first.detail.as_str()),
-        ("添加此目录", parent.as_str())
-    );
+    assert_eq!(first.title, "添加此目录");
+    assert_eq!(app.overlays.picker.input.text(), format!("{parent}/"));
     app.overlays.picker.input.set_text("remote-project-other/");
     app.picker_refresh();
     app.overlays.picker.selected = 0;

@@ -25,6 +25,8 @@ pub(super) mod startup;
 pub(super) mod title_bar;
 pub(super) mod wallpaper;
 pub(super) mod window;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod window_icon;
 
 /// 帧的绘制与呈现：渲染器、下一帧的安排和测量。
 pub(crate) struct FrameState {

@@ -1,4 +1,5 @@
-//! 远程模块的测试：模块开关、经连接打开目录和文件、失败的提示，以及最近列表中的远端目录。
+//! 远程模块的测试：模块开关、经连接打开目录和文件、失败的提示，以及最近列表中的远端目录；
+//! 系统面板选不了目录时，在同一个面板中选本机的目录。
 //!
 //! 服务端在本进程内运行。关闭模块会断开所有连接，因此该检查独占连接状态。
 
@@ -55,6 +56,43 @@ fn titles(app: &App) -> Vec<String> {
     (app.overlays.picker.hits.iter())
         .map(|&row| list.rows[row].title.clone())
         .collect()
+}
+
+/// 系统的选择面板选不了目录时（门户太旧或没有门户），目录在这个面板中选，选定后交回原来的流程。
+#[test]
+fn local_folders_are_chosen_in_the_folder_panel() {
+    use crate::app::workspace::files::Pick;
+    let main = sample_folder("local-folder-main").canonicalize().unwrap();
+    let dir = sample_folder("local-folder-pick").canonicalize().unwrap();
+    let mut app = app_with(&main, false);
+
+    // 浏览的是本机，输入框右端不写主机；第一行按用途写作「添加此目录」。`Esc` 直接关闭。
+    app.browse_local_folders(Pick::AddFolder);
+    assert!(app.overlays.picker.open && app.remote_picker_host().is_none());
+    assert_eq!(titles(&app)[0], "添加此目录");
+    assert!(!app.remote_picker_back());
+
+    app.overlays.picker.input.set_text("");
+    typed(&mut app, &format!("{}/", dir.display()));
+    assert_eq!(titles(&app), ["添加此目录", "..", "src"]);
+    typed(&mut app, "src/");
+    app.picker_accept();
+    assert!(!app.overlays.picker.open);
+    assert_eq!(app.extra_folders(), [dir.join("src")]);
+
+    // 对话框会挡住面板：选位置期间收起，选定后放回，选定的目录填入。
+    app.open_clone_dialog();
+    app.browse_local_folders(Pick::WorktreeFolder);
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(titles(&app)[0], "选择此目录");
+    app.overlays.picker.input.set_text("");
+    typed(&mut app, &format!("{}/", dir.display()));
+    app.picker_accept();
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert_eq!(dialog.folder.as_deref(), Some(dir.as_path()));
+
+    let _ = std::fs::remove_dir_all(&main);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -130,8 +168,11 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     assert_eq!(titles(&app)[0], "打开此目录");
     // 输入路径：到 `/` 为止的部分是要进入的目录，之后的用来筛选。
     typed(&mut app, &format!("{}/", link.display()));
-    assert_eq!(app.overlays.picker.input.text(), "");
-    assert_eq!(titles(&app), ["打开此目录", "..", "src"]);
+    assert_eq!(
+        app.overlays.picker.input.text(),
+        format!("{}/", link.display())
+    );
+    assert_eq!(titles(&app), ["打开此目录", "..", "src", "打开本机目录…"]);
     typed(&mut app, "sr");
     assert_eq!(titles(&app), ["src"]);
     typed(&mut app, "x");
@@ -144,9 +185,21 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     // `⇥` 进入选中的目录；输入为空时 `⌫` 回到上级。以 `.` 开头的目录输入 `.` 才列出。
     use winit::keyboard::{Key, NamedKey};
     assert!(app.remote_picker_key(&Key::Named(NamedKey::Tab)));
-    assert_eq!(titles(&app), ["打开此目录", ".."]);
+    assert_eq!(
+        app.overlays.picker.input.text(),
+        format!("{}/src/", link.display())
+    );
+    assert_eq!(titles(&app), ["打开此目录", "..", "打开本机目录…"]);
+    app.edit_field(|field| {
+        field.select_all();
+        field.delete(crate::field::Unit::Char, false)
+    });
     assert!(app.remote_picker_key(&Key::Named(NamedKey::Backspace)));
-    assert_eq!(titles(&app), ["打开此目录", "..", "src"]);
+    assert_eq!(
+        app.overlays.picker.input.text(),
+        format!("{}/", link.display())
+    );
+    assert_eq!(titles(&app), ["打开此目录", "..", "src", "打开本机目录…"]);
     if repository {
         typed(&mut app, ".");
         assert_eq!(titles(&app), [".git"]);

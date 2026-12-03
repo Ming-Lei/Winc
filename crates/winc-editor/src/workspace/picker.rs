@@ -543,6 +543,37 @@ impl FileIndex {
         query: &str,
         opened: impl Iterator<Item = &'a Path>,
     ) -> Vec<usize> {
+        self.keep_opened(opened);
+        self.search_files(query, self.quick_open_len())
+    }
+
+    /// 只在 `paths`（绝对路径）中查找，返回文件表下标：工作区外的路径不列出，文件表中没有的
+    /// （被忽略的文件）同 [`Self::search_with_opened`] 一样补入。
+    ///
+    /// 打分与快速打开相同，分数高的在前，同分时保持 `paths` 中的先后；查询为空时全部按 `paths`
+    /// 的先后列出。只为这几个路径打分，不遍历文件表。
+    pub fn search_among<'a>(
+        &mut self,
+        query: &str,
+        paths: impl Iterator<Item = &'a Path> + Clone,
+    ) -> Vec<usize> {
+        self.keep_opened(paths.clone());
+        let needle: Vec<char> = normalize(query).chars().collect();
+        let mut scratch = Scratch::default();
+        let mut scored: Vec<(u32, usize)> = paths
+            .filter_map(|path| self.position_of(path))
+            .filter_map(|index| match needle.is_empty() {
+                true => Some((0, index)),
+                false => score(&needle, self.file(index)?, &mut scratch).map(|s| (s, index)),
+            })
+            .collect();
+        // 稳定排序：同分时保持原来的先后。
+        scored.sort_by_key(|&(points, _)| std::cmp::Reverse(points));
+        scored.into_iter().map(|(_, index)| index).collect()
+    }
+
+    /// 把 `opened` 中在工作区里、文件表中没有的路径记为可查找的文件（排在文件表之后）。
+    fn keep_opened<'a>(&mut self, opened: impl Iterator<Item = &'a Path>) {
         let mut missing = std::mem::take(&mut self.opened);
         missing.clear();
         missing.extend(
@@ -553,7 +584,6 @@ impl FileIndex {
         missing.sort_unstable();
         missing.dedup();
         self.opened = missing;
-        self.search_files(query, self.quick_open_len())
     }
 
     /// 快速打开可匹配的文件总数，包括索引外的已访问文件。

@@ -124,6 +124,8 @@ impl App {
         }
         let gather = (!drag.moving && drag.grouped).then_some(drag.id);
         drag.moving = true;
+        // 双击的第二下按住拖动时只是拖动标签，松开时不切换展开前台窗格。
+        self.pointer.expand_tab = None;
         if let Some(id) = gather {
             self.gather_tab_group(id);
         }

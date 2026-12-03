@@ -73,7 +73,7 @@ fn theme_reload_updates_every_window_and_retains_the_configured_id() {
 
     let reload = |winc: &mut Winc| {
         let (themes, problems) = Themes::load(Some(&dir));
-        winc.apply_theme_reload(themes, problems);
+        winc.apply_theme_reload(Instant::now(), themes, problems);
     };
     fs::write(&file, custom("123456")).unwrap();
     reload(&mut winc);
@@ -104,7 +104,19 @@ fn theme_reload_updates_every_window_and_retains_the_configured_id() {
         cpui_render::Color::hex(0x654321)
     );
 
-    fs::remove_file(&file).unwrap();
+    let edited_at = Instant::now();
+    if let Some(stale_started) = edited_at.checked_sub(Duration::from_secs(1)) {
+        let (stale_themes, stale_problems) = Themes::load(Some(&dir));
+        fs::remove_file(&file).unwrap();
+        let (fresh_themes, _) = Themes::load(Some(&dir));
+        let app = winc.app(dark);
+        app.themes_edited_at = Some(edited_at);
+        app.reload_themes(Arc::new(fresh_themes));
+        winc.apply_theme_reload(stale_started, stale_themes, stale_problems);
+        assert!(winc.app(dark).themes.index_of(true, "custom").is_none());
+    } else {
+        fs::remove_file(&file).unwrap();
+    }
     reload(&mut winc);
     let app = winc.app(dark);
     assert_eq!(app.palette, themes.list(true)[0].palette);

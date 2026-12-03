@@ -368,6 +368,7 @@ pub(in crate::view) fn draw_code_from(
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     let baseline = (area.y + (area.h - (ascent + descent)) / 2.0 + ascent).round();
     let size = app.fonts.code;
+    let italic_comments = app.italic_comments();
 
     // 先排好每个字符的位置（格），再绘制名字的底色，最后绘制字。
     let lead = usize::from(skip > 0);
@@ -434,7 +435,7 @@ pub(in crate::view) fn draw_code_from(
             c.alpha(c.a * alpha)
         };
         let at = (x_of(at), baseline);
-        let font = (token_font(kind, size), cell);
+        let font = (token_font(kind, size, italic_comments), cell);
         joined = col + draw_grid_char(frame, font, at, (&chars, col), color, area);
     }
     next

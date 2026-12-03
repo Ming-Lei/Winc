@@ -112,6 +112,45 @@ fn every_crumb_opens_the_folder_it_names() {
 }
 
 #[test]
+fn diff_crumbs_open_the_compared_files_folder() {
+    use crate::app::input::context_menu::PopupRow;
+    use winc_editor::diff_view::{DiffSide, DiffView};
+
+    let dir = search_folder("breadcrumb-diff");
+    let mut app = app_with(&dir, false);
+    let root = &app.editor.workspace.as_ref().unwrap().root;
+    let path = root.join("src/main.rs");
+    let neighbor = root.join("src/config.rs");
+    let root_file = root.join("a.txt");
+    let language = winc_syntax::detect("main.rs");
+    for (old, new) in [
+        (Some(root_file.clone()), Some(path.clone())),
+        (Some(path.clone()), None),
+    ] {
+        let view = DiffView::new(
+            DiffSide::new("old", "old\n", old, language),
+            DiffSide::new("new", "new\n", new, language),
+        );
+        app.editor.show_diff("main.rs", view);
+        assert!(app.editor.active().unwrap().path.is_none());
+        paint(&mut app);
+
+        let (rect, _) = *app.hits.crumbs.last().unwrap();
+        click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+        let menu = app.popup().expect("差异文件的路径应当打开目录菜单");
+        let rows = &menu.levels[0].rows;
+        assert!(rows.iter().any(
+            |row| matches!(row, PopupRow::Entry { path: entry, checked: true, .. } if entry == &path)
+        ));
+        assert!(rows.iter().any(
+            |row| matches!(row, PopupRow::Entry { path, dir: false, .. } if path == &neighbor)
+        ));
+        app.dismiss_popup();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn config_files_show_and_copy_the_key_under_the_caret() {
     let dir = std::env::temp_dir().join(format!("winc-keypath-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

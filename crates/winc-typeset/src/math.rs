@@ -253,9 +253,9 @@ impl Math<'_, '_, '_> {
             text_font = text_font.bold();
         }
         let frame = &mut *self.cx.frame;
-        let (mut w, mut asc, mut desc) = (0f32, 0f32, 0f32);
+        let w = frame.measure(text_font, &shown);
+        let (mut asc, mut desc) = (0f32, 0f32);
         for c in shown.chars() {
-            w += frame.advance(text_font, c);
             if let Some((top, bottom)) = frame.ink(text_font, c) {
                 asc = asc.max(top);
                 desc = desc.max(bottom);

@@ -153,8 +153,6 @@ pub enum UserEvent {
     /// 后台完成服务器查找、项目估算或进程采样。
     LspTask(Box<lsp::Background>),
 
-    /// 弹出打开或另存为面板：提示框中选了需要选择路径的按钮。
-    Pick(Pick),
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。
@@ -211,13 +209,17 @@ pub enum UserEvent {
     /// X11、Wayland 上系统的深浅色外观变了，交给每个窗口（见 `crate::color_scheme`）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     SystemThemeChanged(Theme),
-    /// 后台重新读取了用户主题目录：主题列表和读取中遇到的问题。
-    ThemesLoaded(Box<(Themes, Vec<String>)>),
+    /// 后台读取主题目录的开始时刻、主题列表和读取中遇到的问题。
+    ThemesLoaded(Instant, Box<(Themes, Vec<String>)>),
+    /// 已读取导入主题的扩展清单或配色文件。
+    ThemeImportReady,
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuCommand(isize),
     /// 删除确认框中确认了删除，参数是要删除的各个路径，以及是否不经废纸篓直接删除。
     Delete(Vec<PathBuf>, bool),
+    /// 已确认移到回收站的用户主题文件。等待确认时主题列表可能已经重新排序。
+    DeleteTheme(PathBuf),
     /// 「要保存修改吗」提示框中的一个按钮被点击。
     SaveChoice(SaveChoice),
     /// 状态栏路径的目录菜单中选中了一个文件。
@@ -414,6 +416,10 @@ pub enum UserEvent {
     Saved,
     /// 后台已读取一个刚打开的文件。
     Loaded,
+    /// 远端文件的十六进制视图在后台取回了一块。
+    HexFetched,
+    /// 远端文件的十六进制视图在后台读完了要复制的字节。
+    HexCopied,
     /// 后台已数好 Markdown 文档的字数。
     Counted,
     /// 后台已写入一批热退出备份。
@@ -785,6 +791,8 @@ pub struct App {
     // 外观
     /// 同一进程内各窗口共享的主题列表。
     pub(crate) themes: Arc<Themes>,
+    /// 最近一次在本窗口修改主题文件后重新读取目录的时刻。
+    pub(crate) themes_edited_at: Option<Instant>,
     /// 当前主题的颜色。
     pub palette: Arc<Palette>,
     /// 界面字体和等宽字体的字体、字号。
@@ -883,6 +891,8 @@ pub struct App {
     pub format: FormatState,
     /// `.http` 请求文件中正在发送的请求和各文档的请求行。
     pub(crate) http: editor::http::HttpState,
+    /// 远端文件的十六进制视图在后台读取的要复制的字节。
+    pub(crate) hex_copy: editor::hex::HexCopy,
     /// Git 模块：仓库状态、文件树装饰，以及提交、日志、追溯、分支、合并各视图的状态。
     ///
     /// 模块关闭时为空。
@@ -1033,6 +1043,7 @@ impl App {
             UserEvent::WatcherStarted => self.poll_watchers(),
             UserEvent::FormatPlanned => self.poll_formatting(),
             UserEvent::ToolsPlanned => self.poll_tool_plans(),
+            UserEvent::ThemeImportReady => self.finish_theme_import(),
             UserEvent::FileWorked => self.poll_file_work(),
             UserEvent::GitMergeSides => self.poll_merge_sides(),
             UserEvent::GitLog => self.poll_log(),
@@ -1044,6 +1055,7 @@ impl App {
             UserEvent::TabsPrepared => self.poll_prepared_tabs(),
             UserEvent::Saved => self.poll_saves(),
             UserEvent::Loaded => self.poll_loads(),
+            UserEvent::HexCopied => self.poll_hex_copy(),
             UserEvent::Counted => self.poll_words(),
             UserEvent::BackedUp => self.collect_backups(false),
             UserEvent::Replaced => self.poll_replace_all(),
@@ -1148,6 +1160,8 @@ impl App {
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;
+        self.pointer.expand_tab = None;
+        self.end_pane_hold_after_press();
     }
 
     fn reset_blink(&mut self) {

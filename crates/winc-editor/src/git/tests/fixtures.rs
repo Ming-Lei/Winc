@@ -103,17 +103,23 @@ pub(in crate::git) fn copy_template(root: &Path, template: Template, build: impl
 
 /// 构造模板用的本地 Git 命令。关闭自动维护，使子进程退出后仓库不再被后台任务改写。
 pub(in crate::git) fn fixture_command(root: &Path) -> Command {
-    static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
-    let program = PROGRAM.get_or_init(|| {
-        super::real_git()
-            .map(|git| git.program)
-            .unwrap_or_else(|| PathBuf::from("git"))
+    static PROGRAM: LazyLock<(PathBuf, bool)> = LazyLock::new(|| {
+        super::real_git().map_or_else(
+            || (PathBuf::from("git"), false),
+            |git| (git.program, git.msys),
+        )
     });
+    let (program, msys) = &*PROGRAM;
     let mut command = Command::new(program);
     command
         .arg("-C")
         .arg(root)
         .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]);
+    // 和被测的命令一样：依赖 MSYS2 运行时的 `git` 关掉参数展开。
+    if *msys {
+        let inherited = std::env::var_os("MSYS");
+        command.env("MSYS", super::super::msys::options(inherited.as_deref()));
+    }
     command
 }
 

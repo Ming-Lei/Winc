@@ -27,10 +27,10 @@ fn auto_pair_switches_round_trip_independently() {
         }
     }
 
-    let (config, problems) = Config::parse(r#"{"editor":{"autoPairParentheses":"false"}}"#);
+    let (config, problems) = Config::parse(r#"{"editor":{"autoPairBrackets":"false"}}"#);
     assert_eq!(config, Config::default());
     assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains(AutoPair::Parentheses.key()));
+    assert!(problems[0].contains(AutoPair::Brackets.key()));
 }
 
 /// `editor.autoSave` 读三个取值，也读早先版本的开关。
@@ -71,6 +71,34 @@ fn smooth_caret_movement_reads_its_values() {
     let (config, problems) = Config::parse(r#"{"editor":{"smoothCaretMovement":"smooth"}}"#);
     assert_eq!(config.smooth_caret_movement, None);
     assert!(!problems.is_empty());
+}
+
+/// `tree.sortOrder` 读 `name` 和 `modified`，缺省为默认（`Name`），其他值报告问题并忽略。
+#[test]
+fn tree_sort_order_reads_its_values_and_defaults_to_name() {
+    let (empty, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(empty.tree_sort_order, None);
+    assert_eq!(
+        empty.tree_sort_order.unwrap_or_default(),
+        TreeSortOrder::Name
+    );
+
+    for (value, expected) in [
+        ("name", TreeSortOrder::Name),
+        ("modified", TreeSortOrder::Modified),
+    ] {
+        let text = format!(r#"{{"tree":{{"sortOrder":"{value}"}}}}"#);
+        let (config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.tree_sort_order, Some(expected));
+        assert_eq!(Config::parse(&config.to_json()), (config, Vec::new()));
+    }
+
+    let (config, problems) = Config::parse(r#"{"tree":{"sortOrder":"size"}}"#);
+    assert_eq!(config.tree_sort_order, None);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("tree.sortOrder"), "{problems:?}");
 }
 
 /// `editor.findInFiles` 读 `sidebar` 和 `dialog`，其他值报告问题并忽略。
@@ -424,6 +452,7 @@ fn round_trips_through_json() {
         editor_line_height: Some(1.6),
         editor_font_weight: Some(500),
         editor_font_ligatures: Some(true),
+        editor_italic_comments: Some(false),
         editor_rulers: vec![80, 120],
         render_line_endings: Some(true),
         cursor_style: Some(CursorStyle::Underline),
@@ -468,6 +497,7 @@ fn round_trips_through_json() {
         line_numbers: Some(false),
         status_bar: Some(false),
         full_tab_names: Some(false),
+        close_tab_on_double_click: Some(true),
         restore_window: Some(false),
         theme: Some(ThemeChoice::Dark),
         light_theme: Some("paper".to_string()),
@@ -492,6 +522,7 @@ fn round_trips_through_json() {
         compact_folders: Some(false),
         preview_on_click: Some(true),
         tree_auto_reveal: Some(false),
+        tree_sort_order: Some(TreeSortOrder::Modified),
         external_terminal: Some("test-terminal".to_string()),
         vim_enabled: Some(true),
         vim_clipboard: Some(VimClipboard::Always),

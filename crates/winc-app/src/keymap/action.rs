@@ -33,6 +33,8 @@ pub enum Action {
 
     NewFile,
     NewWindow,
+    /// 从磁盘重新加载：重新扫描打开的目录，按磁盘核对已打开的文档，重启中断的监视。
+    ReloadFromDisk,
     OpenFile,
     OpenFolder,
     /// 把一个目录加为窗口的附加目录。
@@ -44,6 +46,8 @@ pub enum Action {
     RemoteConnect,
     RemoteDisconnect,
     OpenRecent,
+    /// 列出本窗口在当前目录中最近打开过的文件。
+    OpenRecentFile,
     Save,
     SaveAs,
     CloseTab,
@@ -69,9 +73,13 @@ pub enum Action {
     SplitDown,
     MoveToSplitRight,
     MoveToSplitDown,
+    /// 把当前标签（多选时为选中的各个）连同未保存的修改移到新窗口。
+    MoveToNewWindow,
     Unsplit,
     NextPane,
     PreviousPane,
+    /// 切换是否展开前台窗格（见 `App::toggle_expanded_pane`）。
+    ToggleExpandedPane,
     CloseFolder,
     CloseWindow,
     CopyPath,
@@ -88,6 +96,8 @@ pub enum Action {
     RevealActiveFile,
     RevealActiveInTree,
     OpenInTerminal,
+    /// 退出后再次启动，恢复上次的目录、标签和未保存的内容。
+    Restart,
     Quit,
 
     Undo,
@@ -538,6 +548,7 @@ impl Action {
             RecordKeys => t!("cmd-record-keys"),
             NewFile => t!("cmd-new-file"),
             NewWindow => t!("cmd-new-window"),
+            ReloadFromDisk => t!("cmd-reload-from-disk"),
             OpenFile => t!("cmd-open-file"),
             OpenFolder => t!("cmd-open-folder"),
             AddFolder => t!("cmd-add-folder"),
@@ -546,6 +557,7 @@ impl Action {
             RemoteConnect => t!("cmd-remote-connect"),
             RemoteDisconnect => t!("cmd-remote-disconnect"),
             OpenRecent => t!("cmd-open-recent"),
+            OpenRecentFile => t!("cmd-open-recent-file"),
             Save => t!("cmd-save"),
             SaveAs => t!("cmd-save-as"),
             CloseTab => t!("cmd-close-tab"),
@@ -569,9 +581,11 @@ impl Action {
             SplitDown => t!("cmd-split-down"),
             MoveToSplitRight => t!("cmd-move-to-split-right"),
             MoveToSplitDown => t!("cmd-move-to-split-down"),
+            MoveToNewWindow => t!("cmd-move-to-new-window"),
             Unsplit => t!("cmd-unsplit"),
             NextPane => t!("cmd-next-pane"),
             PreviousPane => t!("cmd-previous-pane"),
+            ToggleExpandedPane => t!("cmd-toggle-expanded-pane"),
             CloseFolder => t!("cmd-close-folder"),
             CloseWindow => t!("cmd-close-window"),
             CopyPath => t!("cmd-copy-path"),
@@ -592,6 +606,7 @@ impl Action {
                 }
             }
             RevealActiveInTree => t!("cmd-reveal-active-file-in-tree"),
+            Restart => t!("cmd-restart"),
             Quit => t!("cmd-quit"),
             Undo => t!("cmd-undo"),
             Redo => t!("cmd-redo"),
@@ -915,7 +930,13 @@ impl Action {
             | CopyKeyPath | RevealActiveFile | RevealActiveInTree | OpenInTerminal | Quit => {
                 Group::File
             }
-            NewWindow | OpenRecent | CopyReference | CopyAbsoluteReference => Group::File,
+            NewWindow
+            | ReloadFromDisk
+            | Restart
+            | OpenRecent
+            | OpenRecentFile
+            | CopyReference
+            | CopyAbsoluteReference => Group::File,
             Undo
             | Redo
             | Cut
@@ -1168,9 +1189,11 @@ impl Action {
             | SplitDown
             | MoveToSplitRight
             | MoveToSplitDown
+            | MoveToNewWindow
             | Unsplit
             | NextPane
-            | PreviousPane => Group::View,
+            | PreviousPane
+            | ToggleExpandedPane => Group::View,
         }
     }
 

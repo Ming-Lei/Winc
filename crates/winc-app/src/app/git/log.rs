@@ -21,7 +21,7 @@ mod tree;
 use arrive::LOG_SEEK_LIMIT;
 pub(in crate::app) use arrive::SeekGoal;
 use file_diff::local_diff;
-pub(in crate::app) use file_diff::{commit_diff, revision_text, worktree_text};
+pub(in crate::app) use file_diff::{commit_diff, commit_diffs, revision_text, worktree_text};
 pub(crate) use frame::LogFrame;
 pub(crate) use tree::FILES_TITLE;
 
@@ -376,6 +376,8 @@ pub enum LogConfirmed {
     ///
     /// 使用 `Box`：储藏包含父提交、时间和说明，直接内联会增大发往事件循环的每个事件的大小。
     DropStash(Box<winc_editor::git::Stash>),
+    /// 删除指定仓库中已确认的储藏提交。
+    DropStashes(Box<(PathBuf, Vec<String>)>),
     /// 删除一个本地分支；第二项为真时连同未合并的提交一并删除（[`App::run_delete_branch`]）。
     DeleteBranch(String, bool),
     /// 删除一个标签。
@@ -754,18 +756,37 @@ impl App {
     /// 打开日志（命令「Git：显示日志」）：在 Git 面板或编辑区的标签中，见
     /// [`App::open_log_document`]；已打开时切换到它。
     pub(in crate::app) fn git_show_log(&mut self) {
+        self.show_repository_log(false);
+    }
+
+    /// 从文件树打开指定仓库的日志。刚切换仓库或分支仍在读取时，等读到分支再按当前分支打开。
+    pub(in crate::app) fn git_show_log_for(&mut self, root: PathBuf) {
+        let changed = self.git.root.as_ref() != Some(&root);
+        self.git_set_root(Some(root));
+        self.show_repository_log(changed);
+    }
+
+    fn show_repository_log(&mut self, switched: bool) {
         if self.git.root.is_none() {
             self.flash(t!("git-not-a-repository"));
             return;
         }
+        let wait_for_branches = self.git.branches.is_empty()
+            && self.git.running.is_some()
+            && (switched || self.git.status.is_none() || self.git.refs_wanted);
         let (id, new) = self.open_log_document(log_title());
         if new {
-            // 新打开的日志默认只显示当前分支的提交；分离 `HEAD` 时显示全部分支。
+            // 新打开的日志默认只显示当前分支的提交，分离 `HEAD` 时显示全部分支。
             let (root, branches) = (self.git.root.clone(), self.current_branches());
             if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
                 view.restart(root, branches);
             }
-            self.load_log(id);
+            if wait_for_branches {
+                self.git.log.waiting_branches = true;
+                self.git.log.list_waiting = Some(Instant::now() + LOADING_DELAY);
+            } else {
+                self.load_log(id);
+            }
         }
         self.sync_log_filter();
         self.focus = self.log_focus();
@@ -882,7 +903,10 @@ impl App {
         else {
             return;
         };
-        if view.complete || view.is_loading() {
+        if view.complete
+            || view.is_loading()
+            || (self.git.log.waiting_branches && view.query.path.is_none())
+        {
             return;
         }
         // 从头读取（刚打开、刷新、修改筛选）时，`LOADING_DELAY` 内不显示「正在读取」「正在刷新」。

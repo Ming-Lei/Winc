@@ -142,7 +142,7 @@ impl Item {
             } => Item::Text {
                 x: x + dx,
                 baseline: baseline + dy,
-                text: Arc::clone(text),
+                text: text.clone(),
                 font: *font,
                 color: *color,
                 span: span.as_ref().map(|s| Span {

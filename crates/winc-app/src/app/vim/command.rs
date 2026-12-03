@@ -675,6 +675,7 @@ impl App {
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
+        self.overlays.picker.recent_files = false;
         self.overlays.picker.languages = false;
         self.overlays.picker.notices = false;
         self.overlays.picker.remote = None;

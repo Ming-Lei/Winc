@@ -244,3 +244,56 @@ fn dragging_past_the_sidebar_reaches_merged_folders_that_do_not_fit() {
     assert_eq!(app.tree_dragging().unwrap().target, None);
     app.on_mouse_up(MouseButton::Left);
 }
+
+#[test]
+fn tree_sort_order_setting_resorts_open_file_tree_and_resets_to_name() {
+    use std::time::{Duration, SystemTime};
+    use winc_config::TreeSortOrder;
+
+    let dir = sample_folder("tree-sort-order-setting");
+    let root = dir.join("project");
+    std::fs::create_dir_all(root.join("folder")).unwrap();
+    std::fs::write(root.join("a.txt"), "a").unwrap();
+    std::fs::write(root.join("b.txt"), "b").unwrap();
+    std::fs::write(root.join("c.txt"), "c").unwrap();
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for (name, offset) in [("a.txt", 10), ("b.txt", 30), ("c.txt", 20)] {
+        std::fs::File::options()
+            .write(true)
+            .open(root.join(name))
+            .unwrap()
+            .set_modified(base + Duration::from_secs(offset))
+            .unwrap();
+    }
+
+    let mut app = app_with(&root, false);
+    let names = |app: &App| -> Vec<String> {
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .iter()
+            .map(|e| e.name.clone())
+            .collect()
+    };
+    assert_eq!(names(&app), ["folder", "a.txt", "b.txt", "c.txt"]);
+
+    // 打开设置页的排序方式菜单并切换到「修改时间」：立即重排文件树并写入配置。
+    assert_eq!(Setting::TreeSortOrder.page(), SettingsPage::Files);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Files);
+    paint(&mut app);
+    app.settings_open_menu(Setting::TreeSortOrder);
+    assert!(app.menu_checked(MenuCommand::TreeSortOrder(0)));
+    app.run_menu_command(MenuCommand::TreeSortOrder(1));
+    assert_eq!(app.config.tree_sort_order, Some(TreeSortOrder::Modified));
+    assert_eq!(names(&app), ["folder", "b.txt", "c.txt", "a.txt"]);
+
+    // 恢复默认设置：退回按名称排序。
+    app.settings_reset(Setting::TreeSortOrder);
+    assert_eq!(app.config.tree_sort_order, None);
+    assert_eq!(names(&app), ["folder", "a.txt", "b.txt", "c.txt"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

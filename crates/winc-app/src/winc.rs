@@ -92,6 +92,8 @@ pub enum Request {
     NewWindow(Option<PathBuf>),
     /// 新建一个窗口并在其中打开指定文件。
     NewWindowFile(PathBuf),
+    /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
+    MoveToNewWindow(WindowKey, Handoff),
     /// 启动时为上次开着的目录新建窗口：用该目录记下的大小和位置，不相对当前窗口错开。
     RestoreWindow(PathBuf),
     /// 把这个窗口切到前台（它开着要打开的目录）。
@@ -106,6 +108,40 @@ pub enum Request {
     /// 放下（见 [`App::drop_dragged_in`]）。
     DropOn(WindowKey, Vec<PathBuf>, bool),
 }
+
+/// 从一个窗口移到另一个窗口的文档（见 [`Request::MoveToNewWindow`]）。
+///
+/// 文档不能复制：各份请求共享同一批文档，由接收的窗口取走一次。两份相等当且仅当是同一批。
+#[derive(Clone)]
+pub struct Handoff(Rc<RefCell<Vec<winc_editor::Document>>>);
+
+impl Handoff {
+    /// 交出 `documents`。
+    pub fn new(documents: Vec<winc_editor::Document>) -> Handoff {
+        Handoff(Rc::new(RefCell::new(documents)))
+    }
+
+    /// 取走交出的文档；再取时为空。
+    pub fn take(&self) -> Vec<winc_editor::Document> {
+        std::mem::take(&mut *self.0.borrow_mut())
+    }
+}
+
+impl std::fmt::Debug for Handoff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Handoff")
+            .field(&self.0.borrow().len())
+            .finish()
+    }
+}
+
+impl PartialEq for Handoff {
+    fn eq(&self, other: &Handoff) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Handoff {}
 
 /// 应用内更新的状态，设置的「关于」页显示。
 ///
@@ -756,7 +792,9 @@ impl Winc {
     /// 终止退出流程：已经同意退出的窗口保持打开，标签不关闭，备份继续写入。
     fn cancel_quit(&mut self) {
         self.quitting = None;
-        // 为完成更新而发起的退出（`updates::restart`）被取消后，之后的退出不再启动新版本。
+        // 为重新启动、完成更新而发起的退出（`relaunch::request`、`updates::restart`）被取消后，
+        // 之后的退出不再重新启动，也不再启动新版本。
+        crate::relaunch::cancel();
         #[cfg(not(target_os = "macos"))]
         crate::updates::cancel_restart();
         for slot in &mut self.windows {
@@ -843,6 +881,13 @@ impl Winc {
                             app.open_path(&file);
                         }
                     }
+                    Request::MoveToNewWindow(from, documents) => {
+                        // 不能新建窗口（临时打开）时放回原来的窗口，文档不会丢。
+                        let key = self.new_window(event_loop, None, None, true);
+                        if let Some(app) = self.by_key(key.unwrap_or(from)) {
+                            app.adopt_documents(documents.take());
+                        }
+                    }
                     Request::RestoreWindow(folder) => {
                         self.new_window(event_loop, Some(folder), None, false);
                     }
@@ -882,7 +927,13 @@ impl Winc {
             }
             return;
         }
-        self.open_targets(event_loop, &launch.targets, &launch.diffs, launch.token);
+        let crate::instance::Launch {
+            targets,
+            diffs,
+            merges,
+            token,
+        } = launch;
+        self.open_targets(event_loop, &targets, (&diffs, &merges), token);
     }
 
     /// 系统交来了要打开的 `targets`（拖到程序坞的图标上、文件管理器里的「打开方式」、`winc://`
@@ -897,29 +948,26 @@ impl Winc {
             path: crate::instance::absolute(&target.path),
             ..target.clone()
         });
-        self.open_targets(event_loop, &targets.collect::<Vec<_>>(), &[], None);
+        self.open_targets(event_loop, &targets.collect::<Vec<_>>(), (&[], &[]), None);
     }
 
     /// 把 `targets` 和要比较的文件 `diffs` 开在合适的窗口里（窗口见 [`Self::window_for`]，要比较
-    /// 的文件按右侧的文件选窗口），并把该窗口切到前台。
+    /// 的文件按右侧的文件选窗口），开始三路合并 `merges`（结果文件已在 `targets` 中），并把该窗口
+    /// 切到前台。
     ///
     /// `token` 是新启动的 winc 交来的激活令牌（见 [`App::set_activation`]）。
     fn open_targets(
         &mut self,
         event_loop: &ActiveEventLoop,
         targets: &[Target],
-        diffs: &[crate::cli::Diff],
+        (diffs, merges): (&[crate::cli::Diff], &[crate::cli::Merge]),
         mut token: Option<String>,
     ) {
         if let Some(open) = crate::cli::remote_open(targets) {
             self.open_remote(event_loop, open, token);
             return;
         }
-        let rights = diffs.iter().map(|diff| Target {
-            path: diff.right.clone(),
-            line: None,
-            col: None,
-        });
+        let rights = diffs.iter().map(|diff| Target::path(diff.right.clone()));
         let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
         let key = match self.window_for(&chosen) {
             Ok(key) => key,
@@ -936,6 +984,7 @@ impl Winc {
             app.set_activation(token);
             app.open_files(targets);
             app.open_diffs(diffs);
+            app.start_merges(merges);
         }
     }
 
@@ -1206,9 +1255,9 @@ impl ApplicationHandler<Envelope> for Winc {
             }
             // 语言服务器由各窗口共用：取出事件后在收尾时交给各窗口。
             UserEvent::Lsp(wake) => self.shared.lsp.borrow_mut().drain(Some(wake)),
-            UserEvent::ThemesLoaded(loaded) => {
+            UserEvent::ThemesLoaded(started, loaded) => {
                 let (themes, problems) = *loaded;
-                self.apply_theme_reload(themes, problems);
+                self.apply_theme_reload(started, themes, problems);
             }
             // 连接由各窗口共用，每个窗口都处理。
             UserEvent::RemoteShells => {

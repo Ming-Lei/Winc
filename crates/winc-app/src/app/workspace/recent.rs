@@ -136,6 +136,7 @@ impl App {
         self.overlays.picker.remote = None;
         self.overlays.picker.languages = false;
         self.overlays.picker.notices = false;
+        self.overlays.picker.recent_files = false;
         self.overlays.picker.folders = true;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
@@ -145,6 +146,19 @@ impl App {
         self.relayout();
         self.reset_blink();
         self.request_redraw();
+    }
+
+    /// 「打开最近的文件」：在面板中列出本窗口在当前目录中最近打开过的文件，最近的在前。
+    ///
+    /// 记录来自本窗口的 [`History::files`](crate::app::workspace::History::files)，被忽略、但在
+    /// 本窗口中打开过的文件同样列出；当前目录之外的文件不列出，它们在「打开最近的项目」中。
+    /// 列表已经打开时再执行一次选中下一条，同「打开最近的项目」。
+    pub(in crate::app) fn open_recent_files(&mut self) {
+        if self.overlays.picker.open && self.overlays.picker.recent_files {
+            self.picker_move(true);
+            return;
+        }
+        self.open_file_picker(true);
     }
 
     /// 按查询筛选最近的目录和文件，按 [`folder_rank`] 排列，同一等级内目录在前、保持最近列表的

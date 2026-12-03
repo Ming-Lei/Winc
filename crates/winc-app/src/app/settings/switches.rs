@@ -30,12 +30,14 @@ impl App {
             Setting::HighlightActiveBracketPair => self.highlight_active_bracket_pair(),
             Setting::CursorBlinking => self.config.cursor_blinking != Some(false),
             Setting::EditorLigatures => self.config.editor_font_ligatures == Some(true),
+            Setting::ItalicComments => self.italic_comments(),
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.line_numbers_shown(),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged != Some(false),
             Setting::StatusBar => self.config.status_bar != Some(false),
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
+            Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::Animations => self.animations_on(),
             Setting::SmoothScrolling => self.smooth_scrolling(),
@@ -143,12 +145,14 @@ impl App {
             }
             Setting::CursorBlinking => self.config.cursor_blinking = Some(on),
             Setting::EditorLigatures => self.config.editor_font_ligatures = Some(on),
+            Setting::ItalicComments => self.config.editor_italic_comments = Some(on),
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged = Some(on),
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
+            Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
             Setting::RestoreWindow => self.config.restore_window = Some(on),
             Setting::Animations => self.config.ui_animations = Some(on),
             Setting::SmoothScrolling => self.config.smooth_scrolling = Some(on),
@@ -161,7 +165,8 @@ impl App {
                 self.config.markdown_drag = Some(on);
                 if !on {
                     self.cancel_markdown_block_drag();
-                    self.preview.markdown.drag.hover = None;
+                    self.preview.markdown.drag.clear_hover();
+                    self.preview.markdown.drag.dismissed_at = None;
                 }
                 self.refresh_pointer_hover();
                 self.relayout();

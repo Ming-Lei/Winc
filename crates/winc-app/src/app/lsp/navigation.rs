@@ -164,7 +164,7 @@ impl App {
         if items.iter().all(|place| place.col.is_some()) {
             return self.list_lsp_places(kind, name, items);
         }
-        let origin = self.editor.active().map(|doc| (doc.id, doc.selection.head));
+        let origin = self.navigation_here();
         let Some(proxy) = self.link.proxy.clone() else {
             // 测试中没有事件循环，同步读取。
             return self.list_lsp_places(kind, name, read_previews(items));
@@ -195,8 +195,14 @@ impl App {
             }
             Err(mpsc::TryRecvError::Disconnected) => return,
         };
-        if self.editor.active().map(|doc| (doc.id, doc.selection.head)) == previews.origin {
-            self.list_lsp_places(previews.kind, previews.name, items);
+        if self.navigation_here() == previews.origin {
+            let (kind, name) = (previews.kind, previews.name);
+            if self.diff_navigation_doc().is_some() {
+                let list = |app: &mut App| app.list_lsp_places(kind, name, items);
+                self.in_active_diff(|app| app.in_diff_navigation(list));
+            } else {
+                self.list_lsp_places(kind, name, items);
+            }
             self.request_redraw();
         }
     }

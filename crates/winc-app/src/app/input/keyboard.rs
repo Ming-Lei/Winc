@@ -77,8 +77,6 @@ impl App {
             return;
         }
         self.dismiss_lsp_tooltip();
-        // 按键后不再显示格式工具栏，鼠标重新选中时再显示。
-        self.preview.markdown.toolbar = None;
 
         let m = self.pointer.modifiers;
         let cmd = if cfg!(target_os = "macos") {
@@ -90,6 +88,15 @@ impl App {
             Key::Character(s) => s.to_lowercase(),
             _ => String::new(),
         };
+        let stroke = self.stroke_of(
+            &event.logical_key,
+            &base,
+            event.physical_key,
+            event.location,
+        );
+        if !self.keeps_selection_toolbar(&event.logical_key, stroke) {
+            self.preview.markdown.toolbar = None;
+        }
 
         self.reset_blink();
         self.request_redraw();
@@ -139,6 +146,14 @@ impl App {
         }
         // 新建工作树对话框也是模态窗口。
         if self.overlays.form_dialog.is_some() {
+            if self.picker_chooses_form_base() {
+                if cmd && base == "v" {
+                    self.paste();
+                } else {
+                    self.on_key_picker(event, &base, cmd);
+                }
+                return;
+            }
             self.on_key_dialog(event, &base, cmd);
             return;
         }
@@ -170,12 +185,6 @@ impl App {
 
         // 快捷键都定义在键位表中，先查表；不是快捷键的按键（打字、方向键、回车）再交给
         // 焦点所在的部件。
-        let stroke = self.stroke_of(
-            &event.logical_key,
-            &base,
-            event.physical_key,
-            event.location,
-        );
         if let Some(stroke) = stroke
             && self.on_shortcut(stroke)
         {

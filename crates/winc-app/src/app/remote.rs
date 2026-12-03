@@ -13,6 +13,7 @@ pub(crate) mod picker;
 mod programs;
 mod shell_setup;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -138,6 +139,9 @@ pub(crate) struct RemoteState {
     stepping: bool,
     /// 选择面板在后台读好的目录。
     pub(in crate::app) listed: picker::Listings,
+    /// 本次运行中在各主机上浏览到的位置：（主目录，最后浏览的目录），再浏览该主机时从这里开始
+    /// （见 [`App::browse_host`]）。主目录未知时为空。
+    pub(in crate::app) visited: HashMap<Target, (String, String)>,
     /// 正在进行的连接成功、打开目录之后要打开的文件，及参数中写的目录（见
     /// [`App::open_remote`]）；没有时为 `None`。
     files: Option<(PathBuf, Vec<crate::cli::Target>)>,
@@ -161,6 +165,7 @@ impl Default for RemoteState {
             paused: false,
             stepping: false,
             listed: picker::Listings::default(),
+            visited: HashMap::new(),
             files: None,
             project: None,
         }

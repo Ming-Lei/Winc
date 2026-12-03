@@ -83,7 +83,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     use crate::app::animation::TipPlace;
     use crate::app::git::log::LogTarget;
     let place = match app.pointer.hover {
-        Hover::RulerChange(_) => TipPlace::Beside,
+        Hover::RulerChange(_) | Hover::MarkdownInsert(..) => TipPlace::Beside,
         // 列表的一行：提示从开始悬停时鼠标的位置开始。
         Hover::Log(LogTarget::Row(_) | LogTarget::BranchRow(_) | LogTarget::File(_)) => {
             TipPlace::Pointer
@@ -168,6 +168,19 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
                 rect,
                 crate::layout::with_key(tool.label(), Some(tool.action())),
             )
+        }
+        // Markdown 预览拖动把手上下方的插入块按钮：提示在上方或下方插入块。
+        Hover::MarkdownInsert(element, side) => {
+            let rect = app.preview.markdown.insert_rect(app, element, side)?;
+            let label = match side {
+                crate::app::preview::markdown::drag::InsertSide::Above => {
+                    t!("preview-markdown-insert-above")
+                }
+                crate::app::preview::markdown::drag::InsertSide::Below => {
+                    t!("preview-markdown-insert-below")
+                }
+            };
+            (rect, label.to_owned())
         }
         _ => return None,
     })
@@ -453,13 +466,17 @@ fn tip_rect(
     use crate::app::animation::TipPlace;
 
     if place == TipPlace::Beside {
-        // 概览标尺紧靠窗口右边缘：提示放在标尺左侧、与鼠标同高，不遮挡鼠标所指的标记。
-        Rect::new(
-            button.x - 8.0 - width,
-            button.y + button.h / 2.0 - height / 2.0,
-            width,
-            height,
-        )
+        // 默认放在目标左侧、垂直居中，不遮挡鼠标和右侧正文；左侧放不下时改到右侧。
+        let left = button.x - 8.0 - width;
+        let x = if left >= 4.0 {
+            left
+        } else {
+            let right = (app.layout.window.right() - width - 4.0).max(4.0);
+            (button.right() + 8.0).min(right)
+        };
+        let top = (app.layout.window.bottom() - height - 4.0).max(4.0);
+        let y = (button.y + button.h / 2.0 - height / 2.0).clamp(4.0, top);
+        Rect::new(x, y, width, height)
     } else {
         let (up, down) = (button.y - 6.0 - height, button.bottom() + 6.0);
         let fits_up = up >= bounds.y;
@@ -509,15 +526,17 @@ fn resolve_code_language(
 /// 按词法标记使用等宽字体绘制一段代码，返回绘制结束时的横坐标。
 fn draw_code_tokens(
     frame: &mut Frame<'_>,
-    p: &Palette,
+    app: &App,
     size: f32,
     (mut x, y): (f32, f32),
     (text, tokens, offset): (&str, &[winc_syntax::Token], usize),
     clip: Rect,
 ) -> f32 {
+    let p = &*app.palette;
     if tokens.is_empty() {
         return frame.text(Font::mono(size), (x, y), text, p.text, clip);
     }
+    let italic_comments = app.italic_comments();
     let mut token = tokens.partition_point(|item| item.end <= offset);
     let mut run_start = 0;
     let mut run_kind: Option<winc_syntax::TokenKind> = None;
@@ -534,7 +553,7 @@ fn draw_code_tokens(
             && current != kind
         {
             x = frame.text(
-                editor::token_font(current, size),
+                editor::token_font(current, size, italic_comments),
                 (x, y),
                 &text[run_start..byte],
                 p.token(current),
@@ -546,7 +565,7 @@ fn draw_code_tokens(
     }
     if let Some(kind) = run_kind {
         x = frame.text(
-            editor::token_font(kind, size),
+            editor::token_font(kind, size, italic_comments),
             (x, y),
             &text[run_start..],
             p.token(kind),
@@ -790,7 +809,7 @@ pub(in crate::view) fn draw_tip_rows(
                     frame.text(font, (end, y), after, p.text, clip);
                 } else {
                     let tokens = &layout.tokens[*line];
-                    draw_code_tokens(frame, p, size, (x, y), (text, tokens, *offset), clip);
+                    draw_code_tokens(frame, app, size, (x, y), (text, tokens, *offset), clip);
                 }
             }
             TipRow::Text { line, bytes } => {

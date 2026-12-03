@@ -267,6 +267,15 @@ pub(in crate::app) fn macos_folder_items(
 }
 
 impl App {
+    /// 返回状态栏路径所对应的文件。差异标签优先使用右侧文件，其次使用左侧文件。
+    fn crumb_path(&self) -> Option<&Path> {
+        let doc = self.editor.active()?;
+        doc.path.as_deref().or_else(|| {
+            let diff = doc.diff.as_deref()?;
+            diff.new.path.as_deref().or(diff.old.path.as_deref())
+        })
+    }
+
     /// 返回当前文件在状态栏上显示的路径段；没有活动文档时返回空列表。
     ///
     /// 文件在已打开的目录内时，从目录名开始逐级列出；不在目录内时为单独一段（主目录显示为 `~`）；
@@ -276,12 +285,7 @@ impl App {
             return Vec::new();
         };
 
-        // 差异标签没有自己的文件，按它比较的文件显示路径。
-        let compared = doc
-            .diff
-            .as_deref()
-            .and_then(|v| v.new.path.clone().or_else(|| v.old.path.clone()));
-        match (&doc.path.clone().or(compared), &self.editor.workspace) {
+        match (self.crumb_path(), &self.editor.workspace) {
             (Some(path), Some(ws)) if path.starts_with(&ws.root) => {
                 let mut at = ws.root.clone();
                 let mut crumbs = vec![Crumb {
@@ -299,7 +303,7 @@ impl App {
             }
             (Some(path), _) => vec![Crumb {
                 name: winc_editor::display_path(path, None),
-                path: Some(path.clone()),
+                path: Some(path.to_path_buf()),
             }],
             (None, _) => vec![Crumb {
                 name: doc.name().into_owned(),
@@ -391,7 +395,7 @@ impl App {
     /// 文件时打开它：系统菜单经事件循环回到 [`UserEvent::FolderItem`]，没有系统菜单时（macOS
     /// 以外的平台，以及没有窗口的测试中）在窗口中画出同样的菜单（`PopupRow::Entry`）。
     pub(in crate::app) fn open_crumb_menu(&mut self, index: usize) {
-        let Some(current) = self.editor.active().and_then(|d| d.path.clone()) else {
+        let Some(current) = self.crumb_path().map(Path::to_path_buf) else {
             return;
         };
         let Some(path) = self.crumbs().into_iter().nth(index).and_then(|c| c.path) else {
@@ -469,7 +473,7 @@ impl App {
         let (top, Some(pending)) = (listed.swap_remove(at), self.status.crumb.take()) else {
             return listed;
         };
-        let current = self.editor.active().and_then(|doc| doc.path.as_deref());
+        let current = self.crumb_path();
         let window = self.window.handle.clone();
         if let Some(window) = window.filter(|_| current == Some(pending.current.as_path())) {
             // 菜单弹出期间窗口不会重绘，因此先同步绘制一次，把这一段显示为按下状态。

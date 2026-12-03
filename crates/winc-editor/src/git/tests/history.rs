@@ -494,3 +494,117 @@ fn a_stash_knows_the_branch_it_was_made_on() {
     );
     assert_eq!(stash("autostash").branch(), None);
 }
+
+/// `cat-file --batch-check` 的输出：文件给出大小；没有该文件、名称含空格时也认得出，目录和
+/// 子模块不是文件内容。
+#[test]
+fn batch_check_lines_give_file_sizes() {
+    let output = b"aaaa blob 12\nHEAD:a b.txt missing\nbbbb tree 40\ncccc blob 0\n";
+    assert_eq!(
+        super::contents::parse_batch_check(output, 4),
+        Ok(vec![Some(12), None, None, Some(0)])
+    );
+    // 行数不够：输出被截断，不当作全部读到。
+    assert!(super::contents::parse_batch_check(b"aaaa blob 12\n", 2).is_err());
+}
+
+/// `cat-file --batch` 的输出：每个版本是一行说明和该长度的内容，内容可以含换行符和任意字节。
+#[test]
+fn batch_output_splits_into_contents() {
+    use super::contents::parse_batch;
+    let output = b"aaaa blob 4\nx\ny\n\nHEAD:gone missing\nbbbb blob 2\n\x00\xff\n";
+    assert_eq!(
+        parse_batch(output, 3),
+        Ok(vec![
+            VersionContent::Bytes(b"x\ny\n".to_vec()),
+            VersionContent::Absent,
+            VersionContent::Bytes(vec![0, 0xff]),
+        ])
+    );
+    assert!(parse_batch(b"aaaa blob 9\nshort\n", 1).is_err());
+}
+
+/// 一次读取多个版本，与逐个读取仓库中保存的内容（`git cat-file blob`）相同：改动、新增、删除、
+/// 改名（名称含空格）、二进制和检出时转换换行的文件，以及版本里没有的文件；超过限制的不读取。
+#[test]
+fn reading_many_versions_matches_reading_each() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("git-contents");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    init_repo(&root);
+    set_identity(&root, "t", "t@t");
+    let git_in = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    std::fs::write(root.join(".gitattributes"), "*.crlf text eol=crlf\n").unwrap();
+    std::fs::write(root.join("a.txt"), "1\n2\n").unwrap();
+    std::fs::write(root.join("gone.txt"), "gone\n").unwrap();
+    std::fs::write(root.join("old name.txt"), "moved\n").unwrap();
+    std::fs::write(root.join("lines.crlf"), "one\ntwo\n").unwrap();
+    git_in(&["add", "-A"]);
+    git_in(&["commit", "-q", "-m", "first"]);
+    std::fs::write(root.join("a.txt"), "1\n2\n3\n").unwrap();
+    std::fs::write(root.join("data.bin"), [0u8, 1, 2, 0xff]).unwrap();
+    std::fs::remove_file(root.join("gone.txt")).unwrap();
+    git_in(&["mv", "old name.txt", "new name.txt"]);
+    git_in(&["add", "-A"]);
+    git_in(&["commit", "-q", "-m", "second"]);
+
+    let cancel = Cancel::default();
+    let names = [
+        "a.txt",
+        "gone.txt",
+        "old name.txt",
+        "new name.txt",
+        "lines.crlf",
+    ];
+    let names = names.into_iter().chain(["data.bin", "none.txt"]);
+    let wanted: Vec<(&str, PathBuf)> = (names.map(|n| root.join(n)))
+        .flat_map(|path| [("HEAD~1", path.clone()), ("HEAD", path)])
+        .collect();
+    let wanted: Vec<(&str, &Path)> = (wanted.iter())
+        .map(|(rev, p)| (*rev, p.as_path()))
+        .collect();
+    let many = git.contents_at(&root, &wanted, u64::MAX, &cancel).unwrap();
+    for ((rev, path), got) in wanted.iter().zip(&many) {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let spec = format!("{rev}:{name}");
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["cat-file", "blob", &spec])
+            .output()
+            .unwrap();
+        let each = match out.status.success() {
+            true => VersionContent::Bytes(out.stdout),
+            false => VersionContent::Absent,
+        };
+        assert_eq!(*got, each, "{rev}:{name}");
+    }
+    // 不套用检出时的转换：换行保持仓库中的 LF。
+    let crlf = wanted
+        .iter()
+        .position(|(rev, p)| *rev == "HEAD" && p.ends_with("lines.crlf"));
+    assert_eq!(
+        many[crlf.unwrap()],
+        VersionContent::Bytes(b"one\ntwo\n".to_vec())
+    );
+
+    // 大于限制的不读取，记下大小。
+    let a = root.join("a.txt");
+    let small = git.contents_at(&root, &[("HEAD", &a)], 4, &cancel).unwrap();
+    assert_eq!(small, [VersionContent::TooLarge(6)]);
+    let _ = remove_repo(&dir);
+}

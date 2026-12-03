@@ -344,6 +344,41 @@ fn inline_blame_hover_shows_full_commit_and_click_opens_log() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 编辑区窄时当前行追溯截短，停在滚动条左侧，悬停仍落在看得见的部分上；光标所在行的行尾在
+/// 可视区以外时不写，也不响应悬停。
+#[test]
+fn inline_blame_stays_left_of_the_scrollbar_in_a_narrow_editor() {
+    let Some((mut app, root)) = git_app("git-inline-blame-narrow", false) else {
+        return;
+    };
+    let who = ("Alice Chen", "alice@example.com");
+    let text = format!("let x = 1;\nlet y = \"{}\";\n", "x".repeat(200));
+    let message = "一条足够长、窄窗口里放不下的提交说明，用来确认行尾的当前行追溯会截短";
+    dated_commit(&root, "src/narrow.rs", &text, message, who, 1);
+    app.git_refresh();
+    app.open_path(&root.join("src/narrow.rs"));
+    app.frame.renderer = Some(offscreen(&app, (640.0, 420.0), SCALE));
+    app.relayout();
+    app.select(0, 0);
+    paint(&mut app);
+
+    let (hit, line) = app.hits.inline_blame.expect("短行的行尾写出当前行追溯");
+    assert_eq!(line, 0);
+    let area = app.layout.text;
+    assert!(
+        hit.right() <= area.right() - crate::theme::SCROLLBAR_HIT,
+        "{hit:?} {area:?}"
+    );
+    let center = (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0);
+    assert_eq!(app.hover_at(center.0, center.1), Hover::InlineBlame(0));
+
+    let start = app.editor.active().unwrap().text().line_start(1);
+    app.select(start, start);
+    paint(&mut app);
+    assert_eq!(app.hits.inline_blame, None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 截图：逐行追溯（`blame-light`、`blame-dark`）。
 #[test]
 #[ignore]

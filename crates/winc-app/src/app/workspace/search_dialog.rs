@@ -207,7 +207,7 @@ impl App {
 
     /// 打开对话框：焦点在编辑区、有合适的选区（没有选区时为光标所在的词）时用它作为查询，否则
     /// 沿用上次的查询（见 [`Self::files_search_seed`]）；查询全选，焦点放进输入框。没有打开目录时
-    /// 改为弹出提示框，见 [`Self::ask_search_folder`]。
+    /// 改为在侧栏中只搜打开的文件（见 [`Self::show_global_search`]）。
     pub(in crate::app) fn open_search_dialog(&mut self) {
         let seed = self.files_search_seed();
         self.open_search_dialog_with(seed);
@@ -234,7 +234,7 @@ impl App {
     /// 打开对话框，`seed` 有值时作为查询。
     pub(in crate::app) fn open_search_dialog_with(&mut self, seed: Option<String>) {
         if self.editor.workspace.is_none() {
-            self.ask_search_folder();
+            self.show_global_search(false, seed);
             return;
         }
         let dir = (self.editor.active()).and_then(|doc| {

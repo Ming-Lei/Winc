@@ -53,6 +53,11 @@ impl App {
         self.config.line_numbers != Some(false)
     }
 
+    /// 代码注释是否以斜体显示（`editor.italicComments`），默认为是。
+    pub(crate) fn italic_comments(&self) -> bool {
+        self.config.editor_italic_comments != Some(false)
+    }
+
     /// 返回竖向括号对引导线的显示方式。
     pub(crate) fn bracket_pair_guides(&self) -> winc_config::BracketGuides {
         self.config.bracket_pair_guides.unwrap_or_default()
@@ -713,7 +718,7 @@ impl App {
             self.use_language(language);
         }
         if let Some(text) = self.markdown_paste(&content).filter(|_| rewrite) {
-            self.run(Command::Insert(text));
+            self.paste_in_live_gaps(text, |app, text| app.run(Command::Insert(text)));
             return;
         }
         let empty_selection = self
@@ -721,11 +726,27 @@ impl App {
             .active()
             .is_some_and(|d| d.selections().0.iter().all(|s| s.is_empty()));
         let whole_line = empty_selection && self.clipboard.holds_line(&content);
-        self.run(if whole_line {
-            Command::InsertLinesAbove(content)
+        if whole_line {
+            self.run(Command::InsertLinesAbove(content));
         } else {
-            Command::Paste(content)
-        });
+            self.paste_in_live_gaps(content, |app, text| app.run(Command::Paste(text)));
+        }
+    }
+
+    /// 可编辑预览中光标停在块间空行上粘贴非空白文字时，先补齐与相邻块的分隔空行再执行 `paste`，
+    /// 避免粘贴内容与下一块粘连；补行与粘贴合并为同一个撤销单元。
+    fn paste_in_live_gaps(&mut self, text: String, paste: impl FnOnce(&mut Self, String)) {
+        if !text.trim().is_empty()
+            && let Some(mut gaps) = self.live_blank_gaps()
+        {
+            gaps.leading &= !text.starts_with(['\n', '\r']);
+            gaps.trailing &= !text.ends_with(['\n', '\r']);
+            if gaps.leading || gaps.trailing {
+                self.with_live_gaps(gaps, |app| paste(app, text));
+                return;
+            }
+        }
+        paste(self, text);
     }
 
     /// 对当前文档执行编辑命令 `command`，并更新布局、滚动位置和光标闪烁状态。
@@ -762,6 +783,17 @@ impl App {
         // Vim 的插入模式记录执行的输入，供次数与点重复重放。
         let input = self.vim_input(&command);
         let history = matches!(command, Command::Undo | Command::Redo);
+        // 可编辑的预览中删空独立的一段后收回其后的分隔空行（见 `App::live_collapsible_line`）：
+        // 删除从按键、快捷键命令和 Vim 都会走到这里，不在预览中时立即返回。
+        let collapse = matches!(
+            command,
+            Command::Backspace { .. }
+                | Command::Delete { .. }
+                | Command::DeleteToLineStart
+                | Command::DeleteToLineEnd
+        )
+        .then(|| self.live_collapsible_line())
+        .flatten();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -770,6 +802,9 @@ impl App {
         // 编辑使进行中的文本拖动失效：马上结束，指针形状随之恢复（见 `end_stale_text_drag`）。
         if doc.revision != revision {
             self.end_stale_text_drag();
+            if let Some(line) = collapse {
+                self.live_collapse_emptied_gap(line);
+            }
         }
         if let Some(input) = input {
             self.vim_typed(input);

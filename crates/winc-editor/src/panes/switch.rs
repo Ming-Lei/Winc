@@ -149,6 +149,7 @@ impl Editor {
         };
         self.panes.tree.remove(gone);
         let entering = self.panes.others.remove(next);
+        self.panes.clear_expanded_if_single();
         for doc in &mut self.documents {
             doc.forget_view(gone);
         }
@@ -175,6 +176,7 @@ impl Editor {
         if other.tabs.is_empty() {
             self.panes.others.remove(at);
             self.panes.tree.remove(pane);
+            self.panes.clear_expanded_if_single();
         }
         if let Some(document) = self.documents.iter_mut().find(|d| d.id == doc) {
             document.forget_view(pane);
@@ -203,6 +205,7 @@ impl Editor {
             .openers
             .retain(|&(pane, _), _| pane == self.panes.focused);
         self.panes.tree = Node::Pane(self.panes.focused);
+        self.panes.clear_expanded_if_single();
     }
 
     /// 按窗格树和各窗格的标签恢复拆分：`panes` 中每一项是（窗格编号，标签，当前标签）。
@@ -235,6 +238,7 @@ impl Editor {
         self.panes.tree = tree;
         self.panes.openers.clear();
         self.panes.others = panes;
+        self.panes.clear_expanded_if_single();
         // 恢复时各窗格的视图状态都从开头开始。
         self.enter(entering);
         // 不属于任何窗格的文档（现场之外恢复的备份）放进前台窗格。

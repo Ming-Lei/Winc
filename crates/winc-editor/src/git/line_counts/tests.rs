@@ -25,6 +25,15 @@ fn parse_numstat_reads_renames_and_skips_binary_and_zero() {
 }
 
 #[test]
+fn parse_grep_counts_reads_names_with_line_breaks_and_skips_zero() {
+    let raw = b"a b.txt\x003\nline\nbreak.txt\x001\nempty.txt\x000\n";
+    let stats = parse_grep_counts(raw, &root());
+    assert_eq!(stats.len(), 2);
+    assert_eq!(stats.get(&root().join("a b.txt")), Some(&(3, 0)));
+    assert_eq!(stats.get(&root().join("line\nbreak.txt")), Some(&(1, 0)));
+}
+
+#[test]
 fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     let Some(git) = real_git() else {
         return;
@@ -82,12 +91,19 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     std::fs::write(&reverted, "r1\nr2\nr3\n").unwrap();
     sh(&["add", "reverted.txt"]);
     std::fs::write(&reverted, "r1\nr2\n").unwrap();
-    // 二进制与未跟踪：均为 None
+    // 二进制文件不计行数。
     std::fs::write(&binary, b"\x00\x01\x02\x04\x05").unwrap();
     // 大于 1 MB 的文件按二进制处理，不统计行数。
     std::fs::write(&big, "line\n".repeat(250_001)).unwrap();
-    let untracked = root.join("new.txt");
-    std::fs::write(&untracked, "u1\nu2\n").unwrap();
+    // 未跟踪：CRLF、空行和末尾没有换行符的一行都计入；空文件、二进制（含 `-diff` 属性）和
+    // 大于 1 MB 的文件不计。
+    let untracked = root.join("新 [1].txt");
+    std::fs::write(&untracked, "u1\r\n\r\nu3").unwrap();
+    std::fs::write(root.join("empty.txt"), "").unwrap();
+    std::fs::write(root.join("new.bin"), b"x\0y\n").unwrap();
+    std::fs::write(root.join("new.dat"), "one\ntwo\n").unwrap();
+    std::fs::write(root.join(".gitattributes"), "new.dat -diff\n").unwrap();
+    std::fs::copy(&big, root.join("new-big.txt")).unwrap();
 
     let status = git.status(&root, &Cancel::default()).unwrap();
     let counts = git.line_counts(&root, &status, &Cancel::default());
@@ -102,8 +118,45 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     assert_eq!(counts.whole_of(find(&reverted)), None);
     assert_eq!(counts.whole_of(find(&binary)), None);
     assert_eq!(counts.whole_of(find(&big)), None);
-    assert_eq!(counts.unstaged_of(find(&untracked)), None);
-    assert_eq!(counts.whole_of(find(&untracked)), None);
+    assert_eq!(counts.unstaged_of(find(&untracked)), Some((3, 0)));
+    assert_eq!(counts.whole_of(find(&untracked)), Some((3, 0)));
+    assert_eq!(counts.staged_of(find(&untracked)), None);
+    for name in ["empty.txt", "new.bin", "new.dat", "new-big.txt"] {
+        assert_eq!(counts.whole_of(find(&root.join(name))), None, "{name}");
+    }
+    // 统计未跟踪文件不改动暂存区。
+    let after = git.status(&root, &Cancel::default()).unwrap();
+    assert_eq!(after.entries, status.entries);
 
+    let _ = remove_repo(&dir);
+}
+
+/// 有变化的已跟踪文件多于上限时只是它们不统计，未跟踪文件照常统计。
+#[test]
+fn tracked_files_past_the_limit_leave_untracked_counts_alone() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("git-line-count-limit");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    init_repo(&root);
+    for i in 0..=LINE_COUNT_FILES {
+        std::fs::write(root.join(format!("staged-{i}.txt")), "x\n").unwrap();
+    }
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["add", "."])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let new = root.join("new.txt");
+    std::fs::write(&new, "a\nb\n").unwrap();
+
+    let status = git.status(&root, &Cancel::default()).unwrap();
+    let counts = git.line_counts(&root, &status, &Cancel::default());
+    assert!(counts.staged.is_empty(), "{}", counts.staged.len());
+    let new = status.entries.iter().find(|e| e.path == new).unwrap();
+    assert_eq!(counts.unstaged_of(new), Some((2, 0)));
     let _ = remove_repo(&dir);
 }

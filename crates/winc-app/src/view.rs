@@ -225,10 +225,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let rect = app.prompt_bar();
         draw_moving_card(app, frame, Card::Bar, rect, draw_goto);
     }
-    if picker_open {
+    let form_picker = app.picker_chooses_form_base();
+    if picker_open && !form_picker {
         let rect = app.layout.picker;
         draw_moving_card(app, frame, Card::Picker, rect, draw_picker);
-    } else if app.overlays.picker.open {
+    } else if app.overlays.picker.open && !form_picker {
         draw_picker(app, frame);
     } else if let Some(ghost) = &app.overlays.picker.places_out {
         editor::places::draw_ghost(app, frame, ghost);
@@ -249,6 +250,10 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     dialog::draw_ghost(app, frame);
     if dialog_open {
         dialog::draw(app, frame);
+        if form_picker {
+            let rect = app.layout.picker;
+            draw_moving_card(app, frame, Card::Picker, rect, draw_picker);
+        }
         draw_modal(app, frame);
         return;
     }

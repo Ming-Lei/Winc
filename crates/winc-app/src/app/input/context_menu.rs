@@ -178,6 +178,12 @@ pub enum MenuCommand {
     ResetAllShortcuts,
     /// 「外观」页：在编辑区打开用户主题的文件。
     EditTheme,
+    /// 「外观」页：确认后将用户主题文件移到回收站。
+    DeleteTheme,
+    /// 选择本地 VS Code 配色文件。
+    ImportThemeFile,
+    /// 扩展清单列出的第几个配色主题。
+    ImportTheme(usize),
     /// 在文件树中显示并选中该文件。
     RevealInTree,
     /// 标签列表：切换到指定标签，参数为 `documents` 的下标。
@@ -228,6 +234,8 @@ pub enum MenuCommand {
     NewWindow,
     /// 文件树菜单：在新窗口中打开所选目录或文件。
     OpenInNewWindow,
+    /// 标签菜单：把标签连同未保存的修改移到新窗口。
+    MoveToNewWindow,
     OpenFolder,
     /// 项目菜单：打开 WSL 发行版中的目录。
     OpenWslFolder(usize),
@@ -317,6 +325,9 @@ pub enum MenuCommand {
     /// 设置中「拖入目录」菜单的一项，参数为
     /// [`FolderDrop::ALL`](winc_config::FolderDrop::ALL) 中的序号（从 0 起）。
     DropFolder(usize),
+    /// 设置中文件树「排序方式」菜单的一项，参数为
+    /// [`TreeSortOrder::ALL`](winc_config::TreeSortOrder::ALL) 中的序号（从 0 起）。
+    TreeSortOrder(usize),
     /// 「在文件中查找」设置的选项：[`SearchStyle::ALL`](winc_config::SearchStyle::ALL) 中的序号。
     SearchStyle(usize),
     /// 设置中「自动保存」菜单的一项，参数为
@@ -428,8 +439,6 @@ pub enum MenuCommand {
     GitAbort,
     /// 跳过变基、拣选、还原正在处理的提交，继续处理其后的提交。
     GitSkip,
-    /// 菜单里分支一组的小标题（不能点）：`false` 本地分支，`true` 远程分支。
-    GitHeading(bool),
     /// 对分支列表里第几个分支做的事。
     GitBranch(crate::app::git::branch::BranchOp, usize),
     /// 提交视图里的文件：打开它和 `HEAD` 的差异。
@@ -458,8 +467,6 @@ pub enum MenuCommand {
     FileHistory,
     /// 状态栏的位置菜单：切换到第几个位置。
     StatusPlace(usize),
-    /// 新建工作树的起点：0 是当前分支，`i + 1` 是分支列表里第 `i` 个分支。
-    FormBase(usize),
     /// 推送对话框的远程：远程列表里第几个。
     FormRemote(usize),
     /// 日志的作者筛选：0 是全部作者，`i + 1` 是作者菜单里第 `i` 个作者。
@@ -536,6 +543,8 @@ pub enum MenuCommand {
     GitStash,
     /// 提交视图「⋯」：对第几条储藏做的事。
     GitStashOp(crate::app::git::branch::StashOp, usize),
+    /// 删除列表中的全部储藏。
+    GitDropAllStashes,
     /// 提交视图的「⋯」里的一条 Git 命令：与命令面板中的同名命令相同，标题去掉前面的「Git：」。
     GitAction(Action),
     /// 提交视图的「⋯」：提交，与提交按钮相同。
@@ -705,6 +714,7 @@ impl MenuCommand {
             MenuCommand::SplitDown => t!("cmd-split-down"),
             MenuCommand::MoveToSplitRight => t!("cmd-move-to-split-right"),
             MenuCommand::MoveToSplitDown => t!("cmd-move-to-split-down"),
+            MenuCommand::MoveToNewWindow => t!("cmd-move-to-new-window"),
             MenuCommand::CloseRight => t!("menu-close-tabs-right"),
             MenuCommand::CloseLeft => t!("menu-close-tabs-left"),
             MenuCommand::OpenFiles => t!("cmd-open-selected"),
@@ -722,7 +732,10 @@ impl MenuCommand {
             MenuCommand::ShortcutReset => t!("menu-shortcut-reset"),
             MenuCommand::KeymapPreset(preset) => preset.title(),
             MenuCommand::ResetAllShortcuts => t!("menu-shortcuts-reset-all"),
+            MenuCommand::ImportThemeFile => t!("theme-import-file"),
+            MenuCommand::ImportTheme(_) => "",
             MenuCommand::EditTheme => t!("menu-edit-theme"),
+            MenuCommand::DeleteTheme => t!("menu-delete-theme"),
             MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
             MenuCommand::RevealInTree => t!("menu-reveal-in-tree"),
             MenuCommand::RunEdit => t!("cmd-edit-run-configurations"),
@@ -896,6 +909,7 @@ impl MenuCommand {
                 _ => "",
             },
             MenuCommand::GitStashOp(op, _) => op.label(),
+            MenuCommand::GitDropAllStashes => t!("git-stash-drop-all"),
             MenuCommand::LogAuthor(0) => t!("menu-log-all-authors"),
             MenuCommand::LogSince(0) => t!("menu-log-all-dates"),
             MenuCommand::LogPath(0) => t!("menu-log-all-paths"),
@@ -903,11 +917,8 @@ impl MenuCommand {
             MenuCommand::LogAuthorMe => t!("menu-log-author-me"),
             MenuCommand::LogColumn(column) => column.label(),
             MenuCommand::LogSince(_) | MenuCommand::LogPath(_) => "",
-            MenuCommand::FormBase(0) => t!("menu-git-current-branch"),
-            MenuCommand::LogAuthor(_) | MenuCommand::FormBase(_) | MenuCommand::FormRemote(_) => "",
+            MenuCommand::LogAuthor(_) | MenuCommand::FormRemote(_) => "",
             MenuCommand::GitAbort => t!("git-operation-abort"),
-            MenuCommand::GitHeading(false) => t!("menu-git-local-branches"),
-            MenuCommand::GitHeading(true) => t!("menu-git-remote-branches"),
             MenuCommand::GitBranch(op, _) => op.label(),
             MenuCommand::Language(i) | MenuCommand::SkipOnSave(i) => {
                 winc_syntax::languages().get(i).map_or("", |l| l.name)
@@ -940,6 +951,9 @@ impl MenuCommand {
             MenuCommand::DropFolder(i) => winc_config::FolderDrop::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
+            MenuCommand::TreeSortOrder(i) => winc_config::TreeSortOrder::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::tree_sort_order_label(choice)),
             MenuCommand::AutoSave(i) => winc_config::AutoSave::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::auto_save_label(choice)),
@@ -1061,6 +1075,7 @@ impl MenuCommand {
             MenuCommand::SplitDown => Action::SplitDown,
             MenuCommand::MoveToSplitRight => Action::MoveToSplitRight,
             MenuCommand::MoveToSplitDown => Action::MoveToSplitDown,
+            MenuCommand::MoveToNewWindow => Action::MoveToNewWindow,
             MenuCommand::ReadOnly(_) => Action::ToggleReadOnly,
             MenuCommand::ReadOnlyAll(_) => Action::ToggleReadOnlyAll,
             MenuCommand::CloseAll => Action::CloseAllTabs,
@@ -1221,6 +1236,8 @@ pub enum MenuTarget {
     LogPlacement,
     /// 设置的编辑器页中的「拖入目录」。
     DropFolder,
+    /// 设置的文件页中的文件树「排序方式」。
+    TreeSortOrder,
     /// 「在文件中查找」设置的选项菜单。
     SearchStyle,
     /// 设置的编辑器页中的「自动保存」。
@@ -1271,6 +1288,8 @@ pub enum MenuTarget {
     Shortcut(Action),
     /// 「外观」页中深色（`true`）或浅色主题列表里第几个用户主题的缩略图。
     ThemeFile(bool, usize),
+    /// 外观设置中的 VS Code 配色来源菜单。
+    ImportTheme,
     /// 「快捷键」页「键位方案」一行的值。
     Keymap,
     /// 状态栏中一个文档的语言。
@@ -1309,8 +1328,6 @@ pub enum MenuTarget {
     CommitFile(PathBuf),
     /// 提交视图中一个仓库的标题行（含「没有更改的仓库」下的各行）：该仓库的根目录。
     Repository(PathBuf),
-    /// 新建工作树对话框的「基于」。
-    FormBase,
     /// 推送对话框的远程。
     FormRemote,
     /// 交互式变基列表第几行的处理方式。

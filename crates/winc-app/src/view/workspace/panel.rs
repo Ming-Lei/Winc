@@ -137,15 +137,6 @@ fn draw_change_dot(frame: &mut Frame<'_>, p: &Palette, button: Rect, ring: Color
 
 /// 绘制全局搜索面板，返回有焦点的输入框的光标矩形（供输入法候选框定位）。
 pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
-    if app.editor.workspace.is_none() {
-        let panel = app.panel_rect();
-        let top = app.layout.sidebar_header.bottom();
-        let area = Rect::new(panel.x, top, panel.w, (panel.bottom() - top).max(0.0));
-        let hovered = app.pointer.hover == Hover::Panel(PanelButton::OpenFolder);
-        app.hits.search_open_folder =
-            no_folder::draw_open_folder(app, frame, (area, sidebar_span(app)), hovered);
-        return None;
-    }
     app.sync_result_rows();
     // 查找、替换输入框随内容长高：先按框的宽度折好行（宽度和高度无关），框的高度按行数定，
     // 绘制时继续使用折好的行。
@@ -198,12 +189,13 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
     let has_results = !app.panels.global.engine.results.is_empty();
 
     for (rect, tool) in parts.tools {
-        // 没有结果时「清除」「全部折叠」置灰；显示方式随时可以切换，下次搜索沿用。
-        let always = matches!(
-            tool,
-            PanelTool::Refresh | PanelTool::OpenDialog | PanelTool::Layout
-        );
-        let enabled = always || has_results;
+        // 没有结果时「清除」「全部折叠」置灰；显示方式随时可以切换，下次搜索沿用。对话框只搜
+        // 目录，没有打开目录时置灰。
+        let enabled = match tool {
+            PanelTool::Refresh | PanelTool::Layout => true,
+            PanelTool::OpenDialog => app.editor.workspace.is_some(),
+            PanelTool::Clear | PanelTool::CollapseAll => has_results,
+        };
         let hovered = enabled && app.pointer.hover == Hover::Panel(PanelButton::Tool(tool));
         draw_button(frame, p, rect, header, hovered, false);
 
@@ -305,9 +297,9 @@ fn draw_panel_inputs(
 
     // 输入框最右端是「过滤」：展开了包含、排除，或者包含、排除不为空时用强调色。
     let button = parts.details;
+    let folder = app.editor.workspace.is_some();
     let active = g.details_open
-        || g.include_ignored
-        || g.open_only
+        || (folder && (g.include_ignored || g.open_only))
         || !g.include.text().is_empty()
         || !g.exclude.text().is_empty();
     draw_button(
@@ -401,16 +393,19 @@ fn draw_panel_inputs(
                     let c = draw_bar_field(app, frame, area, field, placeholder, focused);
                     caret = caret.or(c);
                 }
-                let button = parts.ignored_toggle;
-                let on = g.include_ignored;
-                draw_button(frame, p, button, panel, hovered(PanelButton::Ignored), on);
-                let color = if on { p.accent } else { p.text_muted };
-                icons::ignored_files(frame, center(button), color, panel);
-                let button = parts.open_toggle;
-                let on = g.open_only;
-                draw_button(frame, p, button, panel, hovered(PanelButton::OpenOnly), on);
-                let color = if on { p.accent } else { p.text_muted };
-                icons::open_files(frame, center(button), color, panel);
+                // 没有打开目录时两个开关宽度为 0，不绘制（见 `PanelParts::new`）。
+                if folder {
+                    let button = parts.ignored_toggle;
+                    let on = g.include_ignored;
+                    draw_button(frame, p, button, panel, hovered(PanelButton::Ignored), on);
+                    let color = if on { p.accent } else { p.text_muted };
+                    icons::ignored_files(frame, center(button), color, panel);
+                    let button = parts.open_toggle;
+                    let on = g.open_only;
+                    draw_button(frame, p, button, panel, hovered(PanelButton::OpenOnly), on);
+                    let color = if on { p.accent } else { p.text_muted };
+                    icons::open_files(frame, center(button), color, panel);
+                }
                 caret
             })
         });
@@ -485,6 +480,13 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 /// 显示时文件排在各级目录下面，不写所在目录。
 fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
     let area = parts.results;
+    app.hits.search_open_folder = None;
+    if app.editor.workspace.is_none() && app.panels.global.query.text().is_empty() {
+        let hovered = app.pointer.hover == Hover::Panel(PanelButton::OpenFolder);
+        app.hits.search_open_folder =
+            no_folder::draw_open_folder(app, frame, (area, sidebar_span(app)), hovered);
+        return;
+    }
     if app.no_search_results() && app.panels.global.engine.remote_failed() {
         draw_empty_state(
             app,
@@ -502,6 +504,9 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             (area, sidebar_span(app)),
             t!("workspace-search-no-results"),
             Some(match &app.panels.global {
+                _ if app.editor.workspace.is_none() => {
+                    t!("workspace-search-no-results-hint-no-folder")
+                }
                 g if g.open_only => t!("workspace-search-no-results-hint-open"),
                 g if g.include_ignored => t!("workspace-search-no-results-hint"),
                 _ => t!("workspace-search-no-results-hint-ignored"),
@@ -1203,6 +1208,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
             let count = app.git_other_changes();
             (count > 0).then(|| (rect, t!("git-tip-other-worktrees", count = count)))
+        }
+        Hover::Commit(target @ CommitTarget::StashDropAll) => {
+            let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
+            Some((rect, t!("git-stash-drop-all").to_owned()))
         }
         Hover::Commit(target @ CommitTarget::WorktreeNew) => {
             let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;

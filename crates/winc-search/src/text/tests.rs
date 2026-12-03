@@ -103,6 +103,19 @@ fn short_text_is_guessed_by_the_users_region() {
     );
 }
 
+/// 回归：猜测编码的样本截在 GBK 双字节字符中间时仍识别为 GBK，不按 Windows 1252 显示为乱码。
+#[test]
+fn a_sample_cut_inside_a_character_still_finds_gbk() {
+    // 行首一个 ASCII 字节，其后的双字节字符都从奇数位置开始：样本的最后一个字节是某个字符的
+    // 首字节。
+    let text = format!("x{}\n", "中文编码检测".repeat(DETECT_SAMPLE / 6));
+    let (bytes, _, _) = encoding_rs::GBK.encode(&text);
+    assert!(bytes.len() > DETECT_SAMPLE && bytes[DETECT_SAMPLE - 1] >= 0x81);
+    let decoded = decode_in(&bytes, None);
+    assert_eq!(decoded.encoding, Encoding::Legacy(encoding_rs::GB18030));
+    assert_eq!(decoded.text, text);
+}
+
 #[test]
 fn regions_come_from_the_system_language() {
     for (language, region) in [

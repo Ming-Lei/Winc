@@ -135,6 +135,40 @@ fn go_to_definition_tries_this_file_then_the_project() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 后接代码块的 C 宏调用跳到头文件中的 `#define`；从定义查找用法时列出各处调用。
+#[test]
+fn c_macro_calls_jump_to_the_header_and_remain_in_references() {
+    let dir = sample_folder("c-macro-navigation");
+    let file = dir.join("main.c");
+    let main = "#include \"loop.h\"\n\nint sum_indexes(void) {\n    int sum = 0;\n\
+                    each_index(i, 3) {\n        sum += i;\n    }\n\
+                    each_index(i, 2) {\n        sum += i;\n    }\n    return sum;\n}\n";
+    std::fs::write(&file, main).unwrap();
+    std::fs::write(
+        dir.join("loop.h"),
+        "#define each_index(i, n) for (int i = 0; i < (n); ++i)\n",
+    )
+    .unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+
+    caret_on(&mut app, "each_index", 0);
+    app.go_to_definition();
+    assert_eq!(active_name(&app), "loop.h");
+    assert_eq!(selected_text(&app), "each_index");
+
+    app.go_to_definition();
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    assert_eq!(places.kind, PlacesKind::Usages);
+    let listed: Vec<_> = places
+        .items
+        .iter()
+        .map(|p| (p.relative.as_str(), p.line))
+        .collect();
+    assert_eq!(listed, [("main.c", 4), ("main.c", 7)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 转到定义和查找用法一并搜索附加的目录，其中的文件和快速打开一样以目录名开头。
 #[test]
 fn definitions_and_usages_reach_added_folders() {
@@ -357,7 +391,8 @@ fn command_palette_runs_commands_and_remembers_them() {
         use crate::keymap::Action::{
             DiffCopyToLeft, DiffCopyToRight, InstallShellCommand, MoveToSplitDown,
             MoveToSplitRight, NextPane, PreviousPane, SendHttpRequest, ShowPreviewOnly,
-            ShowPreviewSource, ShowPreviewSplit, UninstallShellCommand, Unsplit,
+            ShowPreviewSource, ShowPreviewSplit, ToggleExpandedPane, UninstallShellCommand,
+            Unsplit,
         };
         // 窗格、HTTP 请求和复制改动的命令按当前标签和界面状态显示。
         !a.markdown_only()
@@ -368,6 +403,7 @@ fn command_palette_runs_commands_and_remembers_them() {
                     | Unsplit
                     | NextPane
                     | PreviousPane
+                    | ToggleExpandedPane
                     | MoveToSplitRight
                     | MoveToSplitDown
                     | SendHttpRequest
@@ -916,5 +952,45 @@ fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
         ]
     );
     app.close_picker();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 「转到行」：输入时预览目标行，取消或输入无法解析时回到原来的位置、光标不动；范围选中后光标
+/// 停在起点，负数行号从末尾倒数。
+#[test]
+fn go_to_line_previews_selects_ranges_and_restores_on_cancel() {
+    let dir = sample_folder("goto-line-ranges");
+    let long: String = (1..=300).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(dir.join("long.txt"), long).unwrap();
+    let mut app = app_with(&dir.join("long.txt"), false);
+    let scroll = |app: &App| app.editor.active().unwrap().scroll_line;
+    let lines = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        let line = |pos| doc.text().line_of(pos);
+        (line(doc.selection.anchor), line(doc.selection.head))
+    };
+    let typed = |app: &mut App, text: &str| {
+        app.open_goto();
+        app.edit_field(|field| {
+            field.set_text(text);
+            true
+        });
+    };
+
+    typed(&mut app, "200");
+    assert!(scroll(&app) > 150.0, "{}", scroll(&app));
+    app.close_prompt();
+    assert_eq!((scroll(&app), lines(&app)), (0.0, (0, 0)));
+
+    typed(&mut app, "x");
+    app.submit_prompt();
+    assert_eq!((scroll(&app), lines(&app)), (0.0, (0, 0)));
+
+    let cases = [("10-12", (11, 9)), ("10:3-5", (9, 9)), ("-2", (299, 299))];
+    for (input, expected) in cases {
+        typed(&mut app, input);
+        app.submit_prompt();
+        assert_eq!(lines(&app), expected, "{input}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

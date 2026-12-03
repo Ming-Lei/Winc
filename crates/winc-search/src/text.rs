@@ -281,7 +281,10 @@ fn decode_in<'a>(bytes: &'a [u8], region: Option<&str>) -> Decoded<'a> {
     }
 
     let mut detector = chardetng::EncodingDetector::new();
-    detector.feed(detection_sample(bytes), true);
+    let (sample, last) = detection_sample(bytes);
+    // 样本截在文件中间时，末尾可能是不完整的多字节字符：只在样本到达文件末尾时告知输入已
+    // 结束，否则正确的编码会因末尾的半个字符被排除。
+    detector.feed(sample, last);
     let guess = detector.guess(region.map(str::as_bytes), false);
     // `encoding_rs` 的 GBK 解码器与 GB18030 相同（识别四字节扩展），编码器却只能写出 GBK 的
     // 两字节形式：猜成 GBK 的文件含四字节字符（emoji、生僻字）时保存会被拒绝，记成 GB18030
@@ -307,15 +310,16 @@ fn decode_in<'a>(bytes: &'a [u8], region: Option<&str>) -> Decoded<'a> {
 /// 结果不随样本长度改变。
 const DETECT_SAMPLE: usize = 64 << 10;
 
-/// 返回交给 `chardetng` 猜测编码的一段字节：从第一个非 ASCII 字节所在行的行首起，最多
-/// [`DETECT_SAMPLE`] 字节。
+/// 返回（交给 `chardetng` 猜测编码的一段字节，这段字节是否到达文件末尾）：从第一个非 ASCII
+/// 字节所在行的行首起，最多 [`DETECT_SAMPLE`] 字节。
 ///
 /// 纯 ASCII 的部分不提供区分编码的信息，跳过；保留所在行的行首，使非 ASCII 字符前后的拉丁字母
 /// 仍参与判断。
-fn detection_sample(bytes: &[u8]) -> &[u8] {
+fn detection_sample(bytes: &[u8]) -> (&[u8], bool) {
     let first = bytes.iter().position(|b| !b.is_ascii()).unwrap_or(0);
     let start = memchr::memrchr(b'\n', &bytes[..first]).map_or(0, |i| i + 1);
-    &bytes[start..bytes.len().min(start + DETECT_SAMPLE)]
+    let end = bytes.len().min(start + DETECT_SAMPLE);
+    (&bytes[start..end], end == bytes.len())
 }
 
 /// 是否大体是 UTF-8：合法的非 ASCII 字符数不少于损坏处（非法字节序列）个数的 8 倍。

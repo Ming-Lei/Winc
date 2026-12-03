@@ -388,6 +388,7 @@ impl App {
             details,
             summary,
             g.field_heights(),
+            self.editor.workspace.is_some(),
         )
     }
 
@@ -435,11 +436,9 @@ impl App {
             && g.engine.error().is_none()
     }
 
-    /// 搜索控件是否正在显示：已打开目录，且侧栏正在显示搜索视图。
+    /// 搜索控件是否正在显示：侧栏正在显示搜索视图。
     pub(crate) fn panel_shown(&self) -> bool {
-        self.editor.workspace.is_some()
-            && self.panels.sidebar.view == SidebarView::Search
-            && self.layout.sidebar.right() > 0.0
+        self.panels.sidebar.view == SidebarView::Search && self.layout.sidebar.right() > 0.0
     }
 
     /// 把侧栏切换到视图 `view`（文件树或搜索）。
@@ -485,7 +484,7 @@ impl App {
     ///
     /// 焦点在编辑区、有合适的选区（没有选区时为光标所在的词）时，用它作为查找内容（见
     /// [`Self::files_search_seed`]）。`replace` 为 `true` 时同时展开替换行；此时如果已有查找内容，
-    /// 焦点放进替换输入框。没有打开目录时搜索面板显示打开目录的提示，焦点不动。
+    /// 焦点放进替换输入框。没有打开目录时只在打开的文件中搜索。
     pub(in crate::app) fn open_global_search(&mut self, replace: bool) {
         let seed = self.files_search_seed();
         self.show_global_search(replace, seed);
@@ -499,9 +498,6 @@ impl App {
 
         if !self.panels.sidebar.visible {
             self.set_sidebar(true);
-        }
-        if self.editor.workspace.is_none() {
-            return;
         }
 
         if let Some(seed) = seed
@@ -544,13 +540,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按输入框中的条件从头搜索整个目录。
+    /// 按输入框中的条件从头搜索整个目录，或只搜打开的文件（见 [`Self::searches_open_only`]）。
     pub(in crate::app) fn run_global_search(&mut self) {
         self.panels.global.due = None;
 
-        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
-            return;
-        };
+        let root = self.editor.root().map(Path::to_path_buf);
         let query = self.panels.global.current_query();
 
         // 有未保存修改的文档按内存中的内容搜索。
@@ -564,11 +558,11 @@ impl App {
         };
 
         (self.panels.global.engine).set_extra_folders(self.extra_folders());
-        if self.panels.global.open_only {
+        if self.searches_open_only() {
             let (files, untitled) = self.open_search_documents();
             let engine = &mut self.panels.global.engine;
-            engine.start_in_open(&root, &query, files, untitled, wake);
-        } else {
+            engine.start_in_open(root.as_deref(), &query, files, untitled, wake);
+        } else if let Some(root) = root {
             self.panels.global.engine.start(&root, &query, dirty, wake);
         }
         self.panels.global.scroll = 0.0;
@@ -677,7 +671,11 @@ impl App {
 
         match button {
             PanelButton::OpenFolder => self.pick_search_folder(),
-            _ if self.editor.workspace.is_none() => return,
+            // 没有打开目录时这些按钮不显示或置灰：只能搜打开的文件，也没有对话框的范围。
+            PanelButton::Ignored
+            | PanelButton::OpenOnly
+            | PanelButton::Tool(PanelTool::OpenDialog)
+                if self.editor.workspace.is_none() => {}
             PanelButton::Tool(PanelTool::Refresh) => self.run_global_search(),
             PanelButton::Tool(PanelTool::Clear) => {
                 g.engine.clear();

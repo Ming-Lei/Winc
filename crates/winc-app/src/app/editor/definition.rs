@@ -231,7 +231,12 @@ impl App {
     /// 时取第一处；没有定义时在项目中后台搜索，只有一处就直接跳转，有多处则列出供选择。光标原本就在
     /// 定义上时改为列出用法：局部变量只在当前文件中找（见 [`Self::show_local_usages`]），其余在项目
     /// 中找（见 [`Self::show_usages`]）；重新赋值（之前已有同名的定义）时不算在定义上。
+    ///
+    /// 在差异中时按光标所在的一侧查找（见 [`App::navigate_in_diff`]）。
     pub(in crate::app) fn go_to_definition(&mut self) {
+        if self.navigate_in_diff(false) {
+            return;
+        }
         if !self.lsp_navigate(false) {
             self.text_definition();
         }
@@ -318,18 +323,42 @@ impl App {
             return;
         }
 
-        let Some(root) = root else {
-            return self.no_definition(&name, !here.is_empty());
+        let at_caret = !here.is_empty();
+        let from = path.unwrap_or_default();
+        self.search_definition((name, language, filter), from, at_caret, receiver);
+    }
+
+    /// 在项目中查找名字 `name` 的定义，不看当前文件（差异中只读的一侧没有对应的文档）；
+    /// `language` 决定声明的写法。
+    pub(in crate::app) fn definition_by_name(&mut self, name: String, language: &'static Language) {
+        let Some(filter) = Filter::new(&name, language) else {
+            return;
         };
-        let query = definition::query(&name, ignore_case);
+        self.search_definition((name, language, filter), PathBuf::new(), false, None);
+    }
+
+    /// 在项目中后台查找名字 `name`（语言 `language`，判断器 `filter`）的定义：`from` 是发起查找的
+    /// 文件，`at_caret` 为该文件中是否有这个名字的定义，`receiver` 见
+    /// [`DefinitionSearch::receiver`]。没有打开目录时提示没有定义。
+    fn search_definition(
+        &mut self,
+        (name, language, filter): (String, &'static Language, Filter),
+        from: PathBuf,
+        at_caret: bool,
+        receiver: Option<(String, Option<Place>)>,
+    ) {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            return self.no_definition(&name, at_caret);
+        };
+        let query = definition::query(&name, filter.ignore_case());
         let search = DefinitionSearch {
             engine: ProjectSearch::default(),
             name,
             filter: Arc::new(filter),
             filtering: None,
             language,
-            from: path.unwrap_or_default(),
-            at_caret: !here.is_empty(),
+            from,
+            at_caret,
             usages_of: None,
             receiver,
             origin: None,
@@ -450,7 +479,7 @@ impl App {
             false => search.engine.start(root, query, dirty, wake),
         }
         search.scope = Some((root.to_path_buf(), query.clone()));
-        search.origin = self.editor.active().map(|d| (d.id, d.selection.head));
+        search.origin = self.navigation_here();
         self.jumps.definitions = Some(search);
         // 测试中没有事件循环，同步等待搜索结束。
         if self.link.proxy.is_none()
@@ -508,8 +537,14 @@ impl App {
 
     /// 列出搜索并剔除后的结果，或跳转、提示，见 [`Self::poll_definitions`]。
     fn finish_place_search(&mut self, search: DefinitionSearch) {
-        let here = self.editor.active().map(|d| (d.id, d.selection.head));
-        if here != search.origin {
+        if self.navigation_here() != search.origin {
+            return;
+        }
+        // 从差异右侧的文件发起：结果在该文件的文档中处理，见 `App::in_diff_navigation`。
+        if self.diff_navigation_doc().is_some() {
+            self.in_active_diff(|app| {
+                app.in_diff_navigation(|app| app.finish_place_search(search))
+            });
             return;
         }
 
@@ -640,7 +675,17 @@ impl App {
     }
 
     /// 打开 `place` 所在的文件，并选中其中的名字 `name`；服务器给出的范围跨行时只放光标。
+    ///
+    /// 当前是差异、`place` 在其右侧的文件中时，光标移到该处，差异随之滚动，不离开差异。
     pub(in crate::app) fn open_place(&mut self, place: &Place, name: &str) {
+        if self.diff_shows(&place.path) {
+            let (here, name) = (place.clone(), name.to_owned());
+            let moved = self
+                .in_active_diff(|app| app.in_diff_navigation(|app| app.open_place(&here, &name)));
+            if moved.flatten().is_some() {
+                return;
+            }
+        }
         if let Some((encoding, range)) = place.protocol_range {
             self.open_path_then(&place.path, move |app| {
                 let Some(rope) = app.editor.active().and_then(|doc| doc.text().rope()) else {
@@ -685,6 +730,17 @@ impl App {
         self.when_loaded(move |app| app.go_to(line, col, len));
     }
 
+    /// 选中 `target` 指定的位置或范围，并滚动到可见（见 [`App::go_to_target`]）。
+    ///
+    /// 当前标签刚打开、还在读时，焦点马上给编辑区，读好再跳（[`App::when_loaded`]）。
+    pub(in crate::app) fn jump_to_target(&mut self, target: winc_editor::goto::TargetPos) {
+        if self.editor.active().is_none() {
+            return;
+        }
+        self.focus = Focus::Editor;
+        self.when_loaded(move |app| app.go_to_target(target));
+    }
+
     /// 在挂在光标所在名字下方的浮窗中列出 `items`，直接打字可以筛选。
     pub(in crate::app) fn show_places(
         &mut self,
@@ -708,6 +764,7 @@ impl App {
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
+        self.overlays.picker.recent_files = false;
         self.overlays.picker.languages = false;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
@@ -772,7 +829,12 @@ impl App {
     /// 查找引用（`⇧F12`）：对光标所在的名字做全字匹配、区分大小写的全局搜索。
     ///
     /// 结果显示在侧栏的搜索面板中。没有打开目录时在状态栏提示。
+    ///
+    /// 在差异中时按光标所在的一侧查找（见 [`App::navigate_in_diff`]）。
     pub(in crate::app) fn find_references(&mut self) {
+        if self.navigate_in_diff(true) {
+            return;
+        }
         if !self.lsp_navigate(true) {
             self.text_references();
         }
@@ -784,15 +846,22 @@ impl App {
             self.flash(t!("editor-open-folder-first"));
             return;
         }
-        let Some(name) = self.name_at_caret() else {
-            return;
-        };
+        if let Some(name) = self.name_at_caret() {
+            self.references_of(&name);
+        }
+    }
 
+    /// 在侧栏的搜索面板中全字匹配、区分大小写地查找名字 `name`；没有打开目录时提示。
+    pub(in crate::app) fn references_of(&mut self, name: &str) {
+        if self.editor.workspace.is_none() {
+            self.flash(t!("editor-open-folder-first"));
+            return;
+        }
         self.panels.global.case_sensitive = true;
         self.panels.global.whole_word = true;
         self.panels.global.regex = false;
         self.panels.global.query.remember();
-        self.panels.global.query.set_text(&name);
+        self.panels.global.query.set_text(name);
         self.set_sidebar_view(SidebarView::Search);
         if !self.panels.sidebar.visible {
             self.set_sidebar(true);

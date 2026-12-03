@@ -18,6 +18,7 @@ cmd-keyboard-shortcuts = 快捷键
 cmd-record-keys = 录制按键
 cmd-new-file = 新建文件
 cmd-new-window = 新建窗口
+cmd-reload-from-disk = 从磁盘重新加载
 cmd-open-file = 打开…
 cmd-open-folder = 打开目录…
 cmd-add-folder = 添加目录到项目…
@@ -26,6 +27,7 @@ cmd-open-project = 打开项目…
 cmd-remote-connect = 远程：连接到 SSH 主机…
 cmd-remote-disconnect = 远程：断开连接
 cmd-open-recent = 打开最近的项目…
+cmd-open-recent-file = 打开最近的文件…
 cmd-open-wsl-folder = 打开 WSL 目录
 cmd-save = 保存
 cmd-save-as = 另存为…
@@ -37,9 +39,11 @@ cmd-split-right = 向右拆分
 cmd-split-down = 向下拆分
 cmd-move-to-split-right = 移到右侧新窗格
 cmd-move-to-split-down = 移到下方新窗格
+cmd-move-to-new-window = 移到新窗口
 cmd-unsplit = 合并全部窗格
 cmd-next-pane = 下一个窗格
 cmd-previous-pane = 上一个窗格
+cmd-toggle-expanded-pane = 切换展开当前窗格
 cmd-split-terminal = 拆分终端
 cmd-move-terminal-to-group = 终端：移到新分栏
 cmd-move-terminal-to-other-dock = 终端：移到另一侧面板
@@ -74,6 +78,7 @@ cmd-reveal-active-file-in-finder = 在访达中显示当前文件
 cmd-reveal-active-file-in-folder = 在目录中显示当前文件
 cmd-reveal-active-file-in-tree = 在文件树中定位当前文件
 cmd-open-in-terminal = 在外部终端中打开
+cmd-restart = 重新启动
 cmd-quit = 退出
 cmd-undo = 撤销
 cmd-redo = 重做
@@ -355,13 +360,17 @@ cmd-cli-usage =
 
       winc                  恢复上次打开的目录
       winc .                打开当前目录
-      winc 文件:行[:列]     打开文件并转到指定行
+      winc 文件:行[:列]     打开文件并转到指定行，也可写范围（文件:10-20）
       winc 新文件           打开尚不存在的文件，保存时创建
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       winc -                读取标准输入（例如 cargo build 2>&1 | winc -）
+      -g, --goto 文件:行[:列]
+                            与直接写「文件:行[:列]」相同，供以此写法调用编辑器的工具使用
       -d, --diff 文件1 文件2
                             并排比较两个文件，可多次给出（例如 git difftool：winc -w -d "$LOCAL" "$REMOTE"）
+      -m, --merge 当前 对方 共同祖先 结果
+                            三路合并，在结果文件中解决冲突（例如 git mergetool：winc -w -m "$LOCAL" "$REMOTE" "$BASE" "$MERGED"）
       -w, --wait            文件的标签页全部关闭后再退出（例如 git config core.editor "winc -w"）
       -n, --new-instance    不复用正在运行的 Winc，启动新进程（例如在 Winc 的终端中运行开发版本）
       -h, --help            显示帮助
@@ -375,6 +384,8 @@ cmd-cli-ssh-folders = ssh:// 参数中只能有一个目录，其余应为其中
 cmd-cli-wait-needs-file = --wait 需要指定文件
 cmd-cli-diff-needs-files = --diff 需要指定两个文件
 cmd-cli-diff-not-file = 「{ $path }」不存在或不是文件，--diff 只能比较已有的文件
+cmd-cli-merge-needs-files = --merge 需要依次指定当前、对方、共同祖先和结果四个文件
+cmd-cli-merge-not-file = 「{ $path }」不存在或不是文件，--merge 只能合并已有的文件
 cmd-cli-wsl-needs-name = --wsl 需要指定发行版名称
 cmd-cli-wait-needs-openable-file = --wait 需要至少一个可打开的文件
 cmd-cli-wait-folder = 「{ $path }」是目录，--wait 只能打开文件

@@ -186,6 +186,7 @@ fn terminal_only_split_panes_keep_the_tree_focus_and_each_active_marker() {
                 3
             ],
             focused: 2,
+            expanded: false,
         }),
         terminal: Some(terminal_session(
             vec![
@@ -230,6 +231,7 @@ fn an_inactive_marker_does_not_override_the_active_file_fallback() {
                 active: None,
             }],
             focused: 0,
+            expanded: false,
         }),
         terminal: Some(terminal_session(
             vec![editor_group(0, 0, false)],

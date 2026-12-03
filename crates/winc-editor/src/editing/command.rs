@@ -677,12 +677,8 @@ const CJK_PAIRS: [(char, char); 7] = [
 /// 返回字符所属的自动配对组，左右两侧使用同一个开关。
 fn auto_pair_group(c: char) -> Option<AutoPair> {
     Some(match c {
-        '(' | ')' => AutoPair::Parentheses,
-        '[' | ']' => AutoPair::SquareBrackets,
-        '{' | '}' => AutoPair::Braces,
-        '"' => AutoPair::DoubleQuotes,
-        '\'' => AutoPair::SingleQuotes,
-        '`' => AutoPair::Backticks,
+        '(' | ')' | '[' | ']' | '{' | '}' => AutoPair::Brackets,
+        '"' | '\'' | '`' => AutoPair::Quotes,
         _ if CJK_PAIRS
             .iter()
             .any(|&(open, close)| c == open || c == close) =>

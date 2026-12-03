@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::ops::{ControlFlow, Range};
+use std::path::MAIN_SEPARATOR;
 use std::sync::atomic::AtomicBool;
 
 use winc_core::Lines;
@@ -1130,7 +1131,7 @@ fn open_files_and_untitled_documents_are_searched_alone() {
     ];
     let run = |q: &Query| {
         let mut search = ProjectSearch::default();
-        search.start_in_open(&dir, q, open.clone(), untitled.clone(), || {});
+        search.start_in_open(Some(&dir), q, open.clone(), untitled.clone(), || {});
         search.wait();
         search
     };
@@ -1176,6 +1177,18 @@ fn open_files_and_untitled_documents_are_searched_alone() {
     );
     found.refresh_file(&key, Some(&Rope::from_str("gone\n")));
     assert!(found.results.iter().all(|f| f.path != key));
+
+    // 没有打开目录：文件以完整路径显示，「包含」「排除」同样生效。
+    let mut alone = ProjectSearch::default();
+    let rs = Query {
+        include: "*.rs".into(),
+        ..query("needle")
+    };
+    alone.start_in_open(None, &rs, open.clone(), Vec::new(), || {});
+    alone.wait();
+    let label =
+        |name: &str| crate::display_path(&dir.join(name), None).replace(MAIN_SEPARATOR, "/");
+    assert_eq!(files(&alone), [label("src/lib.rs"), label("src/main.rs")]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

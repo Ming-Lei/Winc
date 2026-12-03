@@ -36,19 +36,32 @@ impl App {
 
     /// 选择要添加的目录：本机目录用系统面板，远端目录在同一主机上从打开目录的上级开始浏览。
     pub(in crate::app) fn ask_add_folder(&mut self) {
-        let Some(root) = self.editor.root() else {
+        if self.editor.root().is_none() {
             self.flash(t!("workspace-add-folder-none"));
             return;
-        };
-        match winc_backend::locate(root) {
-            Some(at) => {
-                let path = String::from_utf8_lossy(&at.path).into_owned();
-                let parent = path.rsplit_once('/').map_or("/", |(up, _)| up);
-                let dir = if parent.is_empty() { "/" } else { parent };
-                self.browse_remote_to_add(at.target, dir.to_owned());
-            }
+        }
+        match self.remote_root_parent() {
+            Some((target, dir)) => self.browse_remote_to_add(target, dir),
             None => self.pick(Pick::AddFolder),
         }
+    }
+
+    /// 选择要打开的目录：打开着远端目录时在同一主机上从它的上级开始浏览，选定后按现有的规则
+    /// 在本窗口或新窗口打开；否则用系统面板。
+    pub(in crate::app) fn choose_folder_to_open(&mut self) {
+        match self.remote_root_parent() {
+            Some((target, dir)) => self.browse_remote_to_open(target, dir),
+            None => self.pick(Pick::OpenFolder),
+        }
+    }
+
+    /// 打开着的目录在远端时，返回其主机和上级目录（远端的路径）。
+    fn remote_root_parent(&self) -> Option<(winc_backend::Target, String)> {
+        let at = winc_backend::locate(self.editor.root()?)?;
+        let path = String::from_utf8_lossy(&at.path).into_owned();
+        let parent = path.rsplit_once('/').map_or("/", |(up, _)| up);
+        let dir = if parent.is_empty() { "/" } else { parent };
+        Some((at.target, dir.to_owned()))
     }
 
     /// 把目录 `path` 加为附加的目录；不能添加时说明原因。

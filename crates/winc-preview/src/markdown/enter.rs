@@ -390,6 +390,11 @@ pub fn renumber_from<'a>(line: &str, above: impl Iterator<Item = &'a str>) -> Ve
     found
 }
 
+/// `line` 去掉开头的引用标记（`>`）和缩进后，是否以列表记号及其后的空白开始。
+pub fn has_list_marker(line: &str) -> bool {
+    parse(line).marker.is_some()
+}
+
 /// 返回 `line` 开头的引用标记（`>`）和缩进的长度（字节）。
 ///
 /// 段落的续行中这一部分不显示；可编辑的预览移动光标时跳过。

@@ -189,6 +189,7 @@ fn restoring_a_session_whose_active_tab_is_outside_the_front_pane() {
                 },
             ],
             focused: 0,
+            expanded: false,
         }),
         ..Session::default()
     };
@@ -303,6 +304,7 @@ fn a_pane_that_takes_over_the_front_keeps_its_own_active_tab() {
             },
             panes: vec![pane(vec![0, 1, 2], 1), pane(vec![3], 3)],
             focused: 1,
+            expanded: false,
         }),
         ..Session::default()
     };
@@ -972,6 +974,17 @@ fn a_large_file_from_the_command_line_is_read_after_the_window_opens() {
     let head = doc.selection.head;
     assert_eq!(doc.text().line_of(head), 7);
     assert_eq!(head - doc.text().line_start(7), 2);
+
+    // 带范围的目标：冷启动和交给正在运行的窗口都选中整个范围，光标停在起点。
+    let ranged = dir.join("range.txt");
+    std::fs::write(&ranged, "abcdef\nghijkl\n").unwrap();
+    let parsed = crate::cli::parse([format!("{}#L1C2-L2C3", ranged.display()).into()]).unwrap();
+    let mut cold = Editor::default();
+    assert!(crate::open_targets(&mut cold, &parsed).problems.is_empty());
+    let selection = |doc: &winc_editor::Document| (doc.selection.anchor, doc.selection.head);
+    assert_eq!(selection(cold.active().unwrap()), (9, 1));
+    app.open_files(&parsed.targets);
+    assert_eq!(selection(app.editor.active().unwrap()), (9, 1));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

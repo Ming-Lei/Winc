@@ -1,5 +1,5 @@
 //! 最近打开的目录（`⌃R`）的测试：列出与筛选、再按一次往下选、打开、移除、已不存在的目录，
-//! 按住 `⌥` 在新窗口打开，以及同名目录的区分。
+//! 按住 `⌥` 在新窗口打开，以及同名目录的区分；本窗口最近打开的文件（「打开最近的文件」）。
 
 use super::*;
 use crate::keymap::Action;
@@ -191,11 +191,7 @@ fn recent_files_follow_the_folders_in_the_panel() {
     let mut app = app_with(&alpha, false);
     app.state.recent = vec![canonical(&alpha), canonical(&bravo)];
     let outside = canonical(&bravo.join("short.rs"));
-    let target = crate::cli::Target {
-        path: outside.clone(),
-        line: None,
-        col: None,
-    };
+    let target = crate::cli::Target::path(outside.clone());
     app.open_files(&[target]);
     app.open_path(&alpha.join("src/main.rs"));
     assert_eq!(app.state.recent_files, std::slice::from_ref(&outside));
@@ -226,4 +222,53 @@ fn recent_files_follow_the_folders_in_the_panel() {
     assert_eq!(app.notices.kind(), Some(crate::app::NoticeKind::Warning));
     let _ = std::fs::remove_dir_all(&alpha);
     let _ = std::fs::remove_dir_all(&bravo);
+}
+
+/// 「打开最近的文件」只列本窗口在当前目录中打开过的其他文件，最近的在前；查询只在其中筛选。
+#[test]
+fn recent_files_list_what_this_window_opened_in_the_folder() {
+    let dir = search_folder("recent-file-list");
+    let other = sample_folder("recent-file-other");
+    let mut app = app_with(&dir, false);
+    for path in ["src/config.rs", "Cargo.toml", "a.txt", "src/main.rs"] {
+        app.open_path(&dir.join(path));
+    }
+    app.open_path(&other.join("short.rs"));
+    app.open_path(&dir.join("src/main.rs"));
+    let listed = |app: &App| -> Vec<String> {
+        let index = &app.overlays.picker.index;
+        let files = app
+            .overlays
+            .picker
+            .hits
+            .iter()
+            .filter_map(|&i| index.file(i));
+        files.map(|file| file.path.to_owned()).collect()
+    };
+
+    // 当前文件和其他目录中的文件不列出；第一条是上一个文件。
+    app.run_action(Action::OpenRecentFile);
+    assert!(app.overlays.picker.open && app.overlays.picker.recent_files);
+    assert_eq!(listed(&app), ["a.txt", "Cargo.toml", "src/config.rs"]);
+
+    // 列表打开时再执行一次选中下一条，回车打开。
+    app.run_action(Action::OpenRecentFile);
+    assert_eq!(app.overlays.picker.selected, 1);
+    app.picker_accept();
+    assert_eq!(app.editor.active().unwrap().name(), "Cargo.toml");
+
+    // 本窗口没有打开过的 `short.rs` 同样命中查询，但不列出。
+    app.run_action(Action::OpenRecentFile);
+    app.overlays.picker.input.set_text("rs");
+    app.picker_refresh();
+    let mut found = listed(&app);
+    found.sort();
+    assert_eq!(found, ["src/config.rs", "src/main.rs"]);
+
+    // 快速打开换成整个目录的文件。
+    app.run_action(Action::QuickOpen);
+    assert!(app.overlays.picker.open && !app.overlays.picker.recent_files);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&other);
 }

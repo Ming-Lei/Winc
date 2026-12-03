@@ -181,6 +181,41 @@ fn stepping_past_the_last_change_opens_the_commits_next_file() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 回车打开提交时跳过排在前面的二进制文件，打开第一个有差异的文件；全是二进制文件时仍打开排在
+/// 最前的那个，提示不显示差异。
+#[test]
+fn opening_a_commit_skips_binary_files_to_the_first_diff() {
+    let Some((mut app, root)) = history_app("git-log-first-diff", 3, false) else {
+        return;
+    };
+    std::fs::write(root.join("a.bin"), [0u8, 1, 2, 3]).unwrap();
+    git_in(&root, &["add", "a.bin"]);
+    git_in(&root, &["commit", "-q", "-m", "二进制文件"]);
+    std::fs::write(root.join("a.bin"), [0u8, 4, 5, 6]).unwrap();
+    std::fs::write(root.join("b.txt"), "text\n").unwrap();
+    git_in(&root, &["add", "a.bin", "b.txt"]);
+    git_in(&root, &["commit", "-q", "-m", "两个文件"]);
+    app.git_refresh();
+    app.run_action(Action::GitShowLog);
+    paint(&mut app);
+    let enter = Key::Named(NamedKey::Enter);
+    app.log_key(&enter);
+    let title = |app: &App| app.editor.active().unwrap().title.clone().unwrap();
+    assert!(title(&app).starts_with("b.txt · "));
+
+    app.run_action(Action::GitShowLog);
+    app.log_key(&Key::Named(NamedKey::ArrowDown));
+    app.log_key(&enter);
+    assert!(app.log_active());
+    assert!(
+        app.status
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("a.bin"))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 点击当前差异中 `target` 的位置（按上一帧画出的位置找）。
 fn click_diff(app: &mut App, target: crate::app::DiffTarget) {
     paint(app);

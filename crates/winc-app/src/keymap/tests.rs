@@ -88,6 +88,17 @@ fn terminal_switching_uses_one_key_set_and_leaves_program_paging() {
             let stroke = Stroke { key, mods: focus };
             let found = lookup(&idea, stroke, None, Context::Terminal);
             assert_eq!(found, Lookup::Run(vec![action]), "{os:?}");
+            // 终端以外同样切换到这个终端，只有 macOS 上 VS Code 方案的 `Ctrl+数字` 切换编辑器
+            // 标签。
+            let found = lookup(&idea, stroke, None, Context::Tree);
+            assert_eq!(found, Lookup::Run(vec![action]), "{os:?}");
+            let tab = Action::TAB_FOCUS[index];
+            let expected = if os == Os::Mac { tab } else { action };
+            assert_eq!(
+                runs(os, focus, key, Context::Tree),
+                Some(expected),
+                "{os:?}"
+            );
         }
     }
 }
@@ -837,6 +848,8 @@ fn idea_key_labels_per_system() {
     assert_eq!(label(Os::Linux, Action::ZoomIn), ["Ctrl+Shift+Alt+="]);
     assert_eq!(label(Os::Windows, Action::ZoomIn), ["Shift+Alt+="]);
     assert!(label(Os::Mac, Action::OpenRecent).is_empty());
+    assert_eq!(label(Os::Mac, Action::OpenRecentFile), ["⌘E"]);
+    assert_eq!(label(Os::Windows, Action::OpenRecentFile), ["Ctrl+E"]);
     assert!(label(Os::Windows, Action::Quit).is_empty());
 
     // 编辑区里 ⌘B 跳到定义，可编辑的 Markdown 预览里 ⌘B 加粗。

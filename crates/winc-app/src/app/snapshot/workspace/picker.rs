@@ -150,7 +150,8 @@ fn picker_lists_recent_files_first_and_jumps_to_a_line() {
     // `文件:行:列`：打开文件并跳转到该位置（输入的行号、列号从 1 起）。
     app.overlays.picker.input.set_text("main.rs:2:5");
     app.picker_refresh();
-    assert_eq!(app.overlays.picker.goto.as_deref(), Some("2:5"));
+    let goto = winc_editor::goto::TargetPos::point(2, Some(5));
+    assert_eq!(app.overlays.picker.goto, Some(goto));
     assert_eq!(path(&app, 0), "src/main.rs");
     app.picker_accept();
     assert_eq!(app.focus, Focus::Editor);
@@ -176,6 +177,42 @@ fn picker_lists_recent_files_first_and_jumps_to_a_line() {
     app.picker_refresh();
     assert_eq!(path(&app, 0), "added.rs");
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 文件名后面的范围打开后选中，光标停在起点；粘贴的绝对路径和 `git diff` 的 `a/` 路径同样
+/// 找到文件。只写位置时预览目标行，关闭面板后回到原来的位置，光标不动。
+#[test]
+fn quick_open_positions_select_ranges_and_preview_lines() {
+    let dir = sample_folder("picker-positions");
+    let long: String = (1..=300).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(dir.join("long.txt"), long).unwrap();
+    let mut app = app_with(&dir, false);
+    let pasted = format!("{}/src/main.rs:2", app.editor.root().unwrap().display());
+    for query in ["main.rs:2-3", "a/src/main.rs#L2-L3", &pasted] {
+        app.open_picker();
+        app.overlays.picker.input.set_text(query);
+        app.picker_refresh();
+        app.picker_accept();
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.name(), "main.rs", "{query}");
+        assert_eq!(doc.text().line_of(doc.selection.head), 1, "{query}");
+    }
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().line_of(doc.selection.anchor), 1);
+
+    app.open_path(&dir.join("long.txt"));
+    let scroll = |app: &App| app.editor.active().unwrap().scroll_line;
+    let before = scroll(&app);
+    app.open_picker();
+    app.overlays.picker.input.set_text(":200");
+    app.picker_refresh();
+    assert!(app.overlays.picker.hits.is_empty());
+    assert!(scroll(&app) > 150.0, "{}", scroll(&app));
+    app.close_picker();
+    assert_eq!(scroll(&app), before);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().line_of(doc.selection.head), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

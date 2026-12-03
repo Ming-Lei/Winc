@@ -258,6 +258,8 @@ pub(crate) struct GitState {
     stepped: Option<(DocumentId, PathBuf)>,
     /// 最近一次预览请求的序号。
     pub(super) preview_seq: u64,
+    /// 冲突文件单击发起的预览，用于在双击打开文件时取消。
+    conflict_preview: Option<diffs::ConflictPreview>,
     /// 本次运行中已询问过是否信任的仓库配置指纹（[`git::Risks::fingerprint`]）。
     ///
     /// 用户选择不信任后本次运行不再询问，下次启动时重新询问。
@@ -368,6 +370,7 @@ impl Default for GitState {
             combined: None,
             stepped: None,
             preview_seq: 0,
+            conflict_preview: None,
             asked_trust: Vec::new(),
             trust_due: false,
             sender,
@@ -458,6 +461,7 @@ impl GitState {
             cancel.cancel();
         }
         self.again = false;
+        self.conflict_preview = None;
         self.recheck_due = None;
         self.refs_wanted = false;
         self.root = None;
@@ -746,6 +750,28 @@ impl App {
         }
         let path = self.editor.document_path(path);
         Some((owner(&path)?, path))
+    }
+
+    /// 如果 `path` 正好是已知仓库的根目录，返回仓库路径。
+    pub(in crate::app) fn git_root_at(&self, path: &Path) -> Option<PathBuf> {
+        let exact = |candidate: &Path| {
+            self.git
+                .repositories
+                .iter()
+                .chain(&self.git.root)
+                .find(|repo| repo.as_path() == candidate)
+                .cloned()
+        };
+        if let Some(root) = exact(path) {
+            return Some(root);
+        }
+        let resolved = self.editor.document_path(path);
+        exact(&resolved)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_git_running(&mut self, active: bool) {
+        self.git.running = active.then(Cancel::default);
     }
 
     /// 将当前仓库切换为 `root`；没有变化时不做任何操作。

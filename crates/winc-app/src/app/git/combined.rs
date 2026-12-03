@@ -750,7 +750,9 @@ impl App {
     /// 下一段要比较的：看得见的在前；已经有 [`RUNNING`] 段在比较时为 `None`。
     fn next_stale_section(&self) -> Option<usize> {
         let tab = self.combined_tab()?;
-        if tab.sections.iter().filter(|s| s.running).count() >= RUNNING {
+        // 提交的段按批比较，限制同时比较的批数；未提交的更改逐段比较。
+        let running = tab.sections.iter().filter(|s| s.running).count();
+        if self.commit_batches_full() || tab.source.commit().is_none() && running >= RUNNING {
             return None;
         }
         let scroll = self.combined_scroll();
@@ -768,7 +770,7 @@ impl App {
             .combined_tab()
             .is_some_and(|t| t.source.commit().is_some())
         {
-            return self.compare_commit_section(i);
+            return self.compare_commit_batch(i);
         }
         let (Some(root), Some(tab)) = (self.git.root.clone(), self.combined_tab()) else {
             return;

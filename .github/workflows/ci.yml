@@ -15,12 +15,19 @@
 #
 # "CI" collects the results. It is the check to require in the branch rules, because skipped jobs
 # do not report the names that a rule expects.
+#
+# macOS jobs run on GitHub's runner. A maintainer can move the macOS tests of a pull request to an
+# Avrea runner by adding the label "ci: macOS runner", for when GitHub's macOS runners are backed
+# up; adding or removing a label starts the checks again, so the change takes effect at once. The
+# macOS lint stays on GitHub's runner. The runner is named here rather than in a repository
+# variable: pull requests from forks receive no variables.
 
 name: CI
 
 on:
   pull_request:
     branches: [dev]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [dev]
   workflow_dispatch:
@@ -45,6 +52,10 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      # The runner for the macOS tests; see the top of this file.
+      macos: >-
+        ${{ contains(github.event.pull_request.labels.*.name, 'ci: macOS runner')
+        && 'avrea-macos-26-8-vcpu' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -134,7 +145,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-26
+            os: ${{ needs.changes.outputs.macos }}
           - name: Linux
             os: ubuntu-24.04
           - name: Windows

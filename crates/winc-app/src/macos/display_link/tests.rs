@@ -9,32 +9,68 @@ use crate::macos::tests::method_encoding;
 /// 测试中回调被调用的次数。
 pub(super) static FRAMES: AtomicUsize = AtomicUsize::new(0);
 
-#[test]
-fn a_scheduled_display_link_fires() {
-    // 加入运行循环的方式不对（例如另外创建内容为 "kCFRunLoopCommonModes" 的字符串当作模式）时，
-    // 显示链接一次也不会被调用，动画只画第一帧。这里改用屏幕的显示链接（不依赖窗口），
-    // 以与应用相同的方式加入当前线程的运行循环，运行 0.3 秒后检查回调是否被调用。
+/// 显示链接加入 `run_loop` 后运行 0.3 秒，返回回调是否被调用：`add` 负责把链接加入运行循环。
+/// 拿不到屏幕或系统不支持屏幕的显示链接时返回 `None`。
+///
+/// # Safety
+///
+/// 在有运行循环的线程上调用；`add` 收到的是有效的 `CADisplayLink` 和当前线程的 `NSRunLoop`。
+unsafe fn fires(add: unsafe fn(&AnyObject, *mut AnyObject)) -> Option<bool> {
     // SAFETY: 都是公开 API；`screen`、`link` 经判空后使用，`run_loop` 是当前线程的运行循环；
     // 显示链接用完后调用 `invalidate`。
     unsafe {
         let screen: *mut AnyObject = msg_send![class!(NSScreen), mainScreen];
-        let Some(screen) = screen.as_ref() else {
-            return;
-        };
+        let screen = screen.as_ref()?;
         if !msg_send![screen, respondsToSelector: sel!(displayLinkWithTarget:selector:)] {
-            return;
+            return None;
         }
         let target: Retained<AnyObject> = msg_send![target_class().unwrap(), new];
         let link: *mut AnyObject =
             msg_send![screen, displayLinkWithTarget: &*target, selector: sel!(wincFrame:)];
-        let link = Retained::retain(link).unwrap();
+        let link = Retained::retain(link)?;
         let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
-        schedule(&link, run_loop);
+        add(&link, run_loop);
         let before = FRAMES.load(Ordering::Relaxed);
         let until: *mut AnyObject = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.3f64];
         let _: () = msg_send![run_loop, runUntilDate: until];
         let _: () = msg_send![&*link, invalidate];
-        assert!(FRAMES.load(Ordering::Relaxed) > before, "显示链接没有被叫");
+        Some(FRAMES.load(Ordering::Relaxed) > before)
+    }
+}
+
+/// 对照：把显示链接加入运行循环的默认模式，即 `runUntilDate:` 运行的模式。
+///
+/// # Safety
+///
+/// 同 [`schedule`]。
+unsafe fn schedule_default(link: &AnyObject, run_loop: *mut AnyObject) {
+    // SAFETY: 由调用方保证 `link`、`run_loop` 有效；`NSDefaultRunLoopMode` 是 Foundation 导出的
+    // 常量，在进程内始终有效。
+    unsafe {
+        let _: () = msg_send![link, addToRunLoop: run_loop, forMode: NSDefaultRunLoopMode];
+    }
+}
+
+#[link(name = "Foundation", kind = "framework")]
+// SAFETY: `NSDefaultRunLoopMode` 是 Foundation 导出的指向 NSString 的全局变量，由框架在链接时
+// 提供，在进程整个生命周期内有效。
+unsafe extern "C" {
+    /// Foundation 导出的默认模式常量。
+    static NSDefaultRunLoopMode: &'static AnyObject;
+}
+
+#[test]
+fn a_scheduled_display_link_fires() {
+    // 加入运行循环的方式不对（例如另外创建内容为 "kCFRunLoopCommonModes" 的字符串当作模式）时，
+    // 显示链接一次也不会被调用，动画只画第一帧。用屏幕的显示链接（不依赖窗口）按应用的方式
+    // 加入当前线程的运行循环；没有被调用时，再用加入默认模式的显示链接对照：对照也没有被调用，
+    // 说明这台机器的屏幕不刷新（没有图形会话的虚拟机），无从检查。
+    // SAFETY: 测试线程有自己的运行循环；`schedule`、`schedule_default` 的前提由 `fires` 满足。
+    unsafe {
+        if fires(schedule) != Some(false) {
+            return;
+        }
+        assert_ne!(fires(schedule_default), Some(true), "显示链接没有被叫");
     }
 }
 

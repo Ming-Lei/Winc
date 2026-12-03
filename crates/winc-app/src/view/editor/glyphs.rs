@@ -21,10 +21,10 @@ pub(super) fn draw_deleted_mark(
     }
 }
 
-/// 返回代码中 `kind` 类文字的字体：字号为 `size` 的等宽字体，注释用斜体。
-pub(in crate::view) fn token_font(kind: TokenKind, size: f32) -> Font {
+/// 返回代码中 `kind` 类文字的等宽字体，按设置为注释使用斜体。
+pub(in crate::view) fn token_font(kind: TokenKind, size: f32, italic_comments: bool) -> Font {
     let mut font = Font::mono(size);
-    font.italic = kind == TokenKind::Comment;
+    font.italic = italic_comments && kind == TokenKind::Comment;
     font
 }
 
@@ -68,6 +68,7 @@ pub(super) fn draw_glyph_run(
 ) -> usize {
     let p = &*app.palette;
     let cell = app.metrics.cell;
+    let italic_comments = app.italic_comments();
     let mut cells = start;
     let mut token = tokens.partition_point(|t| t.end <= range.start);
     // emoji 序列随首字符整体绘制；`joined` 之前的字符已经绘制。
@@ -91,7 +92,7 @@ pub(super) fn draw_glyph_run(
             .get(token)
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
-        let font = (token_font(kind, app.fonts.code), cell);
+        let font = (token_font(kind, app.fonts.code, italic_comments), cell);
         let color = match fade.at(col).0 {
             true => p.text_dim,
             false => p.token(kind),
@@ -240,6 +241,7 @@ pub(in crate::view) fn draw_faded_glyphs(
     let mut fade = Fade::new(faded);
     let cell = app.metrics.cell;
     let ligatures = app.config.editor_font_ligatures == Some(true);
+    let italic_comments = app.italic_comments();
     let mut cells = 0;
     let mut token = 0;
     // emoji 序列和连字的一段随首字符整体绘制；`joined` 之前的字符已经绘制。
@@ -270,7 +272,7 @@ pub(in crate::view) fn draw_faded_glyphs(
 
         let current = tokens.get(token).filter(|t| t.start <= col);
         let kind = current.map_or(TokenKind::Text, |t| t.kind);
-        let font = (token_font(kind, app.fonts.code), cell);
+        let font = (token_font(kind, app.fonts.code, italic_comments), cell);
         let (dim, fade_end) = fade.at(col);
         let color = if dim { p.text_dim } else { p.token(kind) };
         let at = (x, baseline);

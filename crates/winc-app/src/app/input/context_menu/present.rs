@@ -72,7 +72,7 @@ impl App {
             self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
             return;
         }
-        // 用户主题的缩略图：编辑文件、在文件管理器中显示；内置主题没有文件，没有菜单。
+        // 仅用户主题提供文件管理菜单。
         if self.settings.open
             && let Some(SettingsPart::NamedTheme(dark, index)) = self.settings_part_at(x, y)
             && self.theme_file(dark, index).is_some()
@@ -102,6 +102,9 @@ impl App {
                 let at = winit::dpi::LogicalPosition::new(f64::from(x) * zoom, f64::from(y) * zoom);
                 window.show_window_menu(at);
             }
+            // 系统的窗口菜单可能收走这次按下的松开：它保持的布局到此结束；另一个键的保持不变。
+            // 只有应用绘制标题栏时才到这里，macOS 上从不如此，因此这次按下是右键。
+            self.end_pane_hold_of(winit::event::MouseButton::Right);
             return;
         }
 
@@ -382,6 +385,22 @@ impl App {
                 };
                 language_menu(task, listed)
             }
+            MenuTarget::ImportTheme => {
+                let mut entries = vec![MenuEntry::Item(MenuCommand::ImportThemeFile, true)];
+                let mut offset = 0;
+                for group in self
+                    .settings
+                    .theme_sources
+                    .chunk_by(|a, b| a.extension == b.extension)
+                {
+                    let items = (offset..offset + group.len())
+                        .map(|i| MenuEntry::Item(MenuCommand::ImportTheme(i), true))
+                        .collect();
+                    entries.push(MenuEntry::Submenu(group[0].extension.clone(), items));
+                    offset += group.len();
+                }
+                entries
+            }
             MenuTarget::SkipOnSave => skip_menu(&self.settings.listed.format),
             MenuTarget::Locale => locale_menu(),
             MenuTarget::NamedTheme(dark) => (0..self.themes.list(*dark).len())
@@ -408,6 +427,9 @@ impl App {
                 .collect(),
             MenuTarget::DropFolder => (0..winc_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
+                .collect(),
+            MenuTarget::TreeSortOrder => (0..winc_config::TreeSortOrder::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::TreeSortOrder(i), true))
                 .collect(),
             MenuTarget::AutoSave => (0..winc_config::AutoSave::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::AutoSave(i), true))
@@ -510,8 +532,17 @@ impl App {
                     ]);
                     menu.extend(self.git_change_items(path));
                 }
+                let is_repo_root = path
+                    .as_deref()
+                    .is_some_and(|p| self.git_root_at(p).is_some());
+                if is_repo_root {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::GitAction(Action::GitShowLog), true),
+                    ]);
+                }
                 let ignore = (path.as_deref()).map_or_else(Vec::new, |p| self.ignore_kinds(p));
-                if !ignore.is_empty() && file_in_repo.is_none() {
+                if !ignore.is_empty() && file_in_repo.is_none() && !is_repo_root {
                     menu.push(MenuEntry::Separator);
                 }
                 menu.extend(ignore_menus(&ignore));
@@ -761,18 +792,21 @@ impl App {
                 let path = docs[index].path.as_deref();
                 let span = self.tab_span(*id, index);
                 let selection = self.tab_selection();
-                let selected = if selection.contains(id) {
-                    selection.len()
+                let targets = if selection.contains(id) {
+                    selection
                 } else {
-                    1
+                    vec![*id]
                 };
+                let movable = (targets.iter().filter_map(|&t| self.editor.document(t)))
+                    .all(crate::app::workspace::tab_windows::movable);
                 let mut menu = tab_menu(
                     span,
-                    selected,
+                    targets.len(),
                     docs.len(),
                     path.is_some(),
                     path.is_some_and(|p| self.relative_path(p).is_some()),
                     docs.iter().any(|d| !d.is_dirty()),
+                    movable,
                 );
                 let doc = &docs[index];
                 if path.is_some_and(|path| self.can_run_script(path)) {
@@ -855,6 +889,7 @@ impl App {
             MenuTarget::ThemeFile(..) => vec![
                 MenuEntry::Item(MenuCommand::EditTheme, true),
                 MenuEntry::Item(MenuCommand::Reveal, true),
+                MenuEntry::Item(MenuCommand::DeleteTheme, true),
             ],
             &MenuTarget::Shortcut(action) => {
                 let has_keys = !self.current_keys(action).is_empty();
@@ -887,7 +922,8 @@ impl App {
                 let g = &self.panels.global;
                 let dir = m.is_none() && !g.engine.results.iter().any(|f| &f.path == path);
                 let named = winc_editor::untitled_id(path).is_none();
-                search_result_menu((m.is_none(), dir, named), g.replace_open)
+                let inside = self.relative_path(path).is_some();
+                search_result_menu((m.is_none(), dir, named, inside), g.replace_open)
             }
             MenuTarget::CommitMore => self.commit_more_menu(),
             MenuTarget::StashRow(i) => {
@@ -944,7 +980,6 @@ impl App {
             MenuTarget::RebaseAction(_) => (crate::app::git::rebase::REBASE_ACTIONS.iter())
                 .map(|&action| MenuEntry::Item(MenuCommand::RebaseAction(action), true))
                 .collect(),
-            MenuTarget::FormBase => form_base_menu(&self.git.branches),
             // 以 `-` 开头的远程名不能推送，不列出。
             MenuTarget::FormRemote => (self.git.remotes.iter().enumerate())
                 .filter(|(_, remote)| !remote.starts_with('-'))
@@ -1054,6 +1089,7 @@ impl App {
                 | MenuTarget::AiProtocol
                 | MenuTarget::LogPlacement
                 | MenuTarget::DropFolder
+                | MenuTarget::TreeSortOrder
                 | MenuTarget::SearchStyle
                 | MenuTarget::AutoSave
                 | MenuTarget::CursorStyle(_)
@@ -1084,6 +1120,7 @@ impl App {
             MenuTarget::AiProtocol => Some(Setting::AiProtocol),
             MenuTarget::LogPlacement => Some(Setting::GitLogPlacement),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
+            MenuTarget::TreeSortOrder => Some(Setting::TreeSortOrder),
             MenuTarget::SearchStyle => Some(Setting::FindInFiles),
             MenuTarget::AutoSave => Some(Setting::AutoSave),
             MenuTarget::CursorStyle(setting) => Some(setting),
@@ -1116,7 +1153,6 @@ impl App {
             MenuTarget::StashRow(_) | MenuTarget::StashList => {
                 (Vec::new(), self.git.stashes.clone())
             }
-            MenuTarget::FormBase => (self.git.branches.clone(), Vec::new()),
             _ => Default::default(),
         };
         self.overlays.context_menu = Some(ContextMenu {
@@ -1165,6 +1201,8 @@ impl App {
                 min_width: f64::from(min_width) * zoom,
             };
             crate::macos::popup_menu(&window, &items, place);
+            // 菜单关闭后才返回，系统跟踪菜单时收走了这次按下的松开：它保持的布局到此结束。
+            self.end_pane_hold_after_press();
         }
     }
 

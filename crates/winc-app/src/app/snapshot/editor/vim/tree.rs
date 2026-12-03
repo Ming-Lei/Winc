@@ -1,4 +1,5 @@
-//! 文件树中的 Vim 按键：按 netrw 的约定新建文件和目录、重命名、删除，以及在目录中查找。
+//! 文件树中的 Vim 按键：按 netrw 的约定新建文件和目录、重命名、删除，以及在目录中查找；
+//! `gg`、`G` 等跳转不带原按键的修饰键，避免 `G` 触发扩选。
 
 use super::*;
 use winc_editor::EntryKind;
@@ -54,5 +55,72 @@ fn the_file_tree_creates_renames_and_deletes_with_netrw_keys() {
     select(&mut app, "vim.txt");
     assert!(app.vim_list_key(&key("D"), "D"));
     assert!(!dir.join("vim.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn vim_capital_g_in_file_tree_jumps_without_extending_selection() {
+    let (mut app, dir) = vim_app("vim-tree-jump-end", "one\n");
+    app.show_files();
+    paint(&mut app);
+    app.focus = Focus::Tree;
+    let key = |c: &str| Key::Character(c.into());
+
+    let (first, last, count) = {
+        let ws = app.editor.workspace.as_ref().unwrap();
+        let rows = ws.rows();
+        assert!(rows.len() >= 3);
+        (
+            rows[0].path.clone(),
+            rows[rows.len() - 1].path.clone(),
+            rows.len(),
+        )
+    };
+
+    // `gg` 跳到第一行，只选中第一行。
+    assert!(app.vim_list_key(&key("g"), "g"));
+    assert!(app.vim_list_key(&key("g"), "g"));
+    {
+        let ws = app.editor.workspace.as_ref().unwrap();
+        assert_eq!(ws.selected, Some(0));
+        assert_eq!(ws.selection(), vec![first.clone()]);
+        assert!(!ws.multi_selected());
+    }
+
+    // 按住 `Shift` 键入 `G`：跳到最后一行且只选中最后一行，不扩选全部文件，并恢复原修饰键状态。
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert!(app.vim_list_key(&key("G"), "g"));
+    assert_eq!(app.pointer.modifiers, ModifiersState::SHIFT);
+    {
+        let ws = app.editor.workspace.as_ref().unwrap();
+        assert_eq!(ws.selected, Some(count - 1));
+        assert_eq!(ws.selection(), vec![last.clone()]);
+        assert!(!ws.multi_selected());
+    }
+
+    // 回到第一行后，`Shift+Down` 与 `Shift+End` 仍正常扩选。
+    app.pointer.modifiers = ModifiersState::empty();
+    assert!(app.vim_list_key(&key("g"), "g"));
+    assert!(app.vim_list_key(&key("g"), "g"));
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert!(!app.vim_list_key(&Key::Named(NamedKey::ArrowDown), ""));
+    app.on_key_tree(&Key::Named(NamedKey::ArrowDown));
+    assert_eq!(app.editor.workspace.as_ref().unwrap().selection().len(), 2);
+    assert!(!app.vim_list_key(&Key::Named(NamedKey::End), ""));
+    app.on_key_tree(&Key::Named(NamedKey::End));
+    assert_eq!(
+        app.editor.workspace.as_ref().unwrap().selection().len(),
+        count
+    );
+
+    // 已有范围多选时再按 `G`，收回为只选中最后一行。
+    assert!(app.vim_list_key(&key("G"), "g"));
+    {
+        let ws = app.editor.workspace.as_ref().unwrap();
+        assert_eq!(ws.selected, Some(count - 1));
+        assert_eq!(ws.selection(), vec![last]);
+        assert!(!ws.multi_selected());
+    }
+    app.pointer.modifiers = ModifiersState::empty();
     let _ = std::fs::remove_dir_all(&dir);
 }

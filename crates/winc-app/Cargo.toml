@@ -29,6 +29,8 @@ ropey.workspace = true
 arboard.workspace = true
 notify.workspace = true
 unicode-segmentation.workspace = true
+roxmltree.workspace = true
+tempfile = "3"
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。
 [target.'cfg(unix)'.dependencies]
@@ -52,6 +54,8 @@ wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 # X11 上拖文件进来时查询鼠标位置（`XQueryPointer`，见 x11.rs）；winit 已引入，不增加依赖。
 x11-dl = "2.21"
+# 解码窗口图标 `winc.ico` 里的 256 像素 PNG（见 `lifecycle/window_icon.rs`）；已是工作区依赖。
+png.workspace = true
 # Wayland 会话：通过 data-control 协议（ext 或 wlr）直接读写 Wayland 剪贴板。不开时 arboard 只走
 # XWayland 的 X11 剪贴板，而合成器只在 X11 窗口获得焦点时才把 Wayland 剪贴板同步过去，winc 是原生
 # Wayland 窗口，读不到其他应用复制的内容。合成器没有该协议时 arboard 自动退回 X11。
@@ -93,6 +97,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Input_Pointer",
     "Win32_UI_HiDpi",
@@ -107,7 +112,6 @@ windows-sys = { workspace = true, features = [
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 arboard = { workspace = true, features = ["image-data"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
-roxmltree.workspace = true
 
 [dev-dependencies]
 winc-backend = { workspace = true, features = ["test-support"] }

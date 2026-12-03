@@ -102,6 +102,42 @@ fn word_starts_beat_mid_word_hits() {
     assert_eq!(idx.file(hits[0]).unwrap().path, "src/my_awesome_thing.rs");
 }
 
+/// 只在给定的文件中查找：没有查询时按给定的先后列出，有查询时按快速打开的打分排列、同分时保持
+/// 给定的先后；工作区外的路径不列出，文件表中没有的（被忽略的文件）照样列出。
+#[test]
+fn searching_among_given_files_keeps_their_order_on_ties() {
+    let mut idx = index(&["a/main.rs", "b/main.rs", "notes.md", "src/m_a_i_n.rs"]);
+    let root = PathBuf::from("/tmp/winc-test");
+    let given: Vec<PathBuf> = [
+        "src/m_a_i_n.rs",
+        "notes.md",
+        "b/main.rs",
+        "a/main.rs",
+        "debug.log",
+    ]
+    .iter()
+    .map(|path| root.join(path))
+    .chain([PathBuf::from("/elsewhere/main.rs")])
+    .collect();
+    for (query, expected) in [
+        (
+            "",
+            &[
+                "src/m_a_i_n.rs",
+                "notes.md",
+                "b/main.rs",
+                "a/main.rs",
+                "debug.log",
+            ][..],
+        ),
+        ("main", &["b/main.rs", "a/main.rs", "src/m_a_i_n.rs"]),
+    ] {
+        let hits = idx.search_among(query, given.iter().map(PathBuf::as_path));
+        let found: Vec<&str> = hits.iter().map(|&i| idx.file(i).unwrap().path).collect();
+        assert_eq!(found, expected, "查询 {query:?}");
+    }
+}
+
 #[test]
 fn shorter_paths_win_on_equal_scores() {
     let mut idx = index(&["a/very/deep/nested/path/to/file.rs", "file.rs"]);

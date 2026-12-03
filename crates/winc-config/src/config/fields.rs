@@ -188,6 +188,7 @@ const EDITOR: &[Field] = &[
     },
     weight_field!(editor_font_weight),
     bool_field!("fontLigatures", editor_font_ligatures),
+    bool_field!("italicComments", editor_italic_comments),
     Field {
         key: "rulers",
         read: |config, value, name, problems| {
@@ -321,12 +322,8 @@ const EDITOR: &[Field] = &[
     },
     bool_field!("stickyScroll", sticky_scroll),
     bool_field!("dragAndDrop", drag_and_drop),
-    auto_pair_field!(Parentheses),
-    auto_pair_field!(SquareBrackets),
-    auto_pair_field!(Braces),
-    auto_pair_field!(DoubleQuotes),
-    auto_pair_field!(SingleQuotes),
-    auto_pair_field!(Backticks),
+    auto_pair_field!(Brackets),
+    auto_pair_field!(Quotes),
     auto_pair_field!(Cjk),
     bool_field!("wordWrap", word_wrap),
     bool_field!("alignColumns", align_columns),
@@ -402,6 +399,7 @@ const EDITOR: &[Field] = &[
     bool_field!("lineNumbers", line_numbers),
     bool_field!("statusBar", status_bar),
     bool_field!("fullTabNames", full_tab_names),
+    bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
     bool_field!("restoreWindow", restore_window),
 ];
 
@@ -484,6 +482,26 @@ const TREE: &[Field] = &[
     bool_field!("compactFolders", compact_folders),
     bool_field!("previewOnClick", preview_on_click),
     bool_field!("autoReveal", tree_auto_reveal),
+    Field {
+        key: "sortOrder",
+        read: |config, value, name, problems| {
+            config.tree_sort_order = match value.as_str() {
+                Some("name") => Some(TreeSortOrder::Name),
+                Some("modified") => Some(TreeSortOrder::Modified),
+                _ => {
+                    problems.push(t!("config-tree-sort-order-invalid", name = name));
+                    None
+                }
+            };
+        },
+        write: |config| {
+            let value = match config.tree_sort_order? {
+                TreeSortOrder::Name => "name",
+                TreeSortOrder::Modified => "modified",
+            };
+            Some(Json::String(value.to_owned()))
+        },
+    },
 ];
 
 /// `markdown` 一节。

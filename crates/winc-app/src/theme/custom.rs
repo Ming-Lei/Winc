@@ -54,7 +54,7 @@ const SYNTAX_KEYS: [&str; 9] = [
     "property",
 ];
 /// `colors.ansi` 的键，顺序同 `Tokens::ansi`。
-const ANSI_KEYS: [&str; 16] = [
+pub(super) const ANSI_KEYS: [&str; 16] = [
     "black",
     "red",
     "green",

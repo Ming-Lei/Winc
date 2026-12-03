@@ -39,6 +39,8 @@ pub struct Config {
     pub editor_font_weight: Option<u16>,
     /// 字体支持时把 `->`、`===` 等相邻的符号画成连写的字形，默认为否。
     pub editor_font_ligatures: Option<bool>,
+    /// 代码注释是否使用斜体，默认为是。
+    pub editor_italic_comments: Option<bool>,
     /// 界面字体（文件树、标签、状态栏）。
     pub ui_font: Option<String>,
     /// 界面字号（点）。
@@ -160,6 +162,8 @@ pub struct Config {
     /// 编辑器的标签按文件名加宽、显示完整的文件名，默认为是；关闭后标签有最大宽度，过长的文件名
     /// 截短。
     pub full_tab_names: Option<bool>,
+    /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
+    pub close_tab_on_double_click: Option<bool>,
     /// 新窗口沿用上次关闭时的大小和位置，默认为是。
     pub restore_window: Option<bool>,
     /// 配色：`auto` 跟随系统，`dark` 或 `light` 强制指定。
@@ -220,6 +224,8 @@ pub struct Config {
     pub preview_on_click: Option<bool>,
     /// 切换、打开文件时是否在文件树中展开并选中该文件；未设置时为是。
     pub tree_auto_reveal: Option<bool>,
+    /// 文件树的排序方式，默认为按名称排序。
+    pub tree_sort_order: Option<TreeSortOrder>,
     /// 「在外部终端中打开」使用的终端程序；未设置时使用系统默认的终端程序。
     pub external_terminal: Option<String>,
     /// 是否开启 Vim 模式，默认为否。
@@ -511,6 +517,21 @@ pub enum FolderDrop {
 impl FolderDrop {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
+}
+
+/// 文件树的排序方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeSortOrder {
+    /// 目录在前，同类按名称自然排序。
+    #[default]
+    Name,
+    /// 目录在前，同类按修改时间倒序（最近修改的在前），时间相同时按名称自然排序。
+    Modified,
+}
+
+impl TreeSortOrder {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
 }
 
 /// 拉取当前分支时怎样并入上游的提交。

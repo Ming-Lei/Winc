@@ -24,6 +24,7 @@ mod editor;
 #[cfg(unix)]
 mod git;
 mod git_layout;
+mod git_repository_log;
 mod input;
 #[cfg(unix)]
 mod lsp;

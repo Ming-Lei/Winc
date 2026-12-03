@@ -3,33 +3,17 @@
 /// 可独立控制自动配对的字符组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoPair {
-    /// 圆括号。
-    Parentheses,
-    /// 方括号。
-    SquareBrackets,
-    /// 花括号。
-    Braces,
-    /// 双引号。
-    DoubleQuotes,
-    /// 单引号。
-    SingleQuotes,
-    /// 反引号。
-    Backticks,
-    /// 中文括号和引号。
+    /// 括号：圆括号、方括号和花括号。
+    Brackets,
+    /// 引号：双引号、单引号和反引号。
+    Quotes,
+    /// Markdown 中的中文括号和引号。
     Cjk,
 }
 
 impl AutoPair {
     /// 全部字符组，顺序与设置页一致。
-    pub const ALL: [Self; 7] = [
-        Self::Parentheses,
-        Self::SquareBrackets,
-        Self::Braces,
-        Self::DoubleQuotes,
-        Self::SingleQuotes,
-        Self::Backticks,
-        Self::Cjk,
-    ];
+    pub const ALL: [Self; 3] = [Self::Brackets, Self::Quotes, Self::Cjk];
 
     /// 返回带节名的配置键。
     pub const fn key(self) -> &'static str {
@@ -44,12 +28,8 @@ impl AutoPair {
             };
         }
         match self {
-            Self::Parentheses => keys!("autoPairParentheses"),
-            Self::SquareBrackets => keys!("autoPairSquareBrackets"),
-            Self::Braces => keys!("autoPairBraces"),
-            Self::DoubleQuotes => keys!("autoPairDoubleQuotes"),
-            Self::SingleQuotes => keys!("autoPairSingleQuotes"),
-            Self::Backticks => keys!("autoPairBackticks"),
+            Self::Brackets => keys!("autoPairBrackets"),
+            Self::Quotes => keys!("autoPairQuotes"),
             Self::Cjk => keys!("autoPairCjk"),
         }
     }

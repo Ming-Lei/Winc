@@ -81,7 +81,7 @@ fn draw_plain(frame: &mut Frame<'_>, items: &[Item], (left, top): (f32, f32), cl
                 color,
                 ..
             } => {
-                frame.text(*font, (left + x, top + baseline), text, *color, clip);
+                text.draw(frame, *font, (left + x, top + baseline), *color, clip);
             }
             _ => {}
         }
@@ -250,6 +250,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.hold_book_place();
     // 拖动的状态在取出 `layout` 之前推进：列表项的形状按当前排版计算。
     let dragging = drag_view::prepare(app);
+    drag_view::draw_hover_highlight(app, frame, area);
     // `layout` 刚在上面放进去，取出时一定存在。
     let mut laid = app.preview.markdown.layout.take().expect("刚放进去");
 
@@ -511,17 +512,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 }
                             }
                         }
-                        frame.text(
-                            *font,
-                            (left + x, top + baseline),
-                            text,
-                            if fading.contains(&k) {
-                                color.alpha(color.a * fade)
-                            } else {
-                                *color
-                            },
-                            area,
-                        );
+                        let color = if fading.contains(&k) {
+                            color.alpha(color.a * fade)
+                        } else {
+                            *color
+                        };
+                        text.draw(frame, *font, (left + x, top + baseline), color, area);
                     }
                     // 与页面同色的填充属于页面（连线文字的底色、收起的图下沿），背景图同样透出。
                     Item::Fill {

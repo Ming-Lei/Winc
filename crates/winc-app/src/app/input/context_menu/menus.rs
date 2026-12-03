@@ -267,7 +267,8 @@ pub fn tree_selection_menu(files: usize, remote: bool) -> Vec<MenuEntry> {
 /// 个数，否则是 1），共 `count` 个。
 ///
 /// `has_path` 表示该文档有路径，`in_workspace` 表示该文档在已打开的目录内，`any_saved`
-/// 表示是否有没有未保存修改的标签。
+/// 表示是否有没有未保存修改的标签，`movable` 表示作用的标签都是文件或未命名的文档，可以移到
+/// 新窗口。
 pub fn tab_menu(
     (first, last): (usize, usize),
     selected: usize,
@@ -275,6 +276,7 @@ pub fn tab_menu(
     has_path: bool,
     in_workspace: bool,
     any_saved: bool,
+    movable: bool,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
@@ -291,6 +293,7 @@ pub fn tab_menu(
         Item(SplitDown, true),
         Item(MoveToSplitRight, count > 1),
         Item(MoveToSplitDown, count > 1),
+        Item(MoveToNewWindow, movable),
         Separator,
         Item(CopyPath, has_path),
         Item(CopyRelativePath, in_workspace),
@@ -462,26 +465,6 @@ pub fn log_file_menu(exists: bool, in_workspace: bool) -> Vec<MenuEntry> {
     ]
 }
 
-/// 新建工作树对话框「基于」的菜单项：当前分支，然后是其余的本地分支、远程分支两组。
-pub fn form_base_menu(branches: &[winc_editor::git::Branch]) -> Vec<MenuEntry> {
-    use MenuCommand::*;
-    use MenuEntry::{Item, Separator};
-
-    let mut menu = vec![Item(FormBase(0), true)];
-    for remote in [false, true] {
-        let group: Vec<usize> = (0..branches.len())
-            .filter(|&i| branches[i].remote == remote && !branches[i].current)
-            .collect();
-        if group.is_empty() {
-            continue;
-        }
-        menu.push(Separator);
-        menu.push(Item(GitHeading(remote), false));
-        menu.extend(group.into_iter().map(|i| Item(FormBase(i + 1), true)));
-    }
-    menu
-}
-
 /// 返回「加入 .gitignore」「加入 .git/info/exclude」两个子菜单，各列出范围 `kinds`；`kinds`
 /// 为空（不是未跟踪的文件或目录）时返回空。
 pub fn ignore_menus(kinds: &[crate::app::git::commit::IgnoreKind]) -> Vec<MenuEntry> {
@@ -560,10 +543,11 @@ pub fn commit_selection_menu(any_exists: bool) -> Vec<MenuEntry> {
 /// 在文件树中显示，匹配行是复制这一行的文字；最后是替换（`replace`：替换输入展开着）和从结果中
 /// 移除。
 ///
-/// `row` 是（`file`，`dir`，`named`）：`file` 表示右键点着的是目录或文件行，`dir` 表示是目录行
-/// （以树形显示时），`named` 表示这一行有路径（未命名文档的文件行没有，不列出与路径有关的项）。
-/// 有路径的结果都来自打开的文件，相对路径、在文件树中显示总是可用。
-pub fn search_result_menu((file, dir, named): (bool, bool, bool), replace: bool) -> Vec<MenuEntry> {
+/// `row` 是（`file`，`dir`，`named`，`inside`）：`file` 表示右键点着的是目录或文件行，`dir` 表示
+/// 是目录行（以树形显示时），`named` 表示这一行有路径（未命名文档的文件行没有，不列出与路径有关
+/// 的项），`inside` 表示路径在打开的目录中；不在时相对路径、在文件树中显示不可用。
+pub fn search_result_menu(row: (bool, bool, bool, bool), replace: bool) -> Vec<MenuEntry> {
+    let (file, dir, named, inside) = row;
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
@@ -574,10 +558,10 @@ pub fn search_result_menu((file, dir, named): (bool, bool, bool), replace: bool)
     match (file, named) {
         (true, true) => menu.extend([
             Item(CopyPath, true),
-            Item(CopyRelativePath, true),
+            Item(CopyRelativePath, inside),
             Item(CopyFileName, true),
             Separator,
-            Item(RevealInTree, true),
+            Item(RevealInTree, inside),
             Separator,
         ]),
         (true, false) => {}

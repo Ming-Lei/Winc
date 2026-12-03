@@ -253,6 +253,7 @@ fn draw_section_header(
         ui_text_small(frame, app, right, rect, &text, *color, clip);
         right -= STAT_GAP;
     }
+    hits.push((rect.intersect(clip), CombinedHit::Header(i)));
     // 悬停时的按钮在统计左边，统计的位置不随悬停变化。
     if active {
         let y = rect.y + (rect.h - BUTTON) / 2.0;
@@ -281,7 +282,6 @@ fn draw_section_header(
         let dir = ellipsize(frame, &dir, small, (name_clip.right() - x).max(0.0));
         ui_text_small(frame, app, x, rect, &dir, p.text_dim, name_clip);
     }
-    hits.push((rect.intersect(clip), CombinedHit::Header(i)));
 }
 
 /// 返回工具栏和段头上按钮 `hit` 的悬停提示（按钮矩形和提示文本）；段头本身没有提示。
@@ -373,10 +373,13 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
         hits.push((rect, hit));
     }
 
-    let (added, removed) = sections
-        .iter()
-        .filter_map(Section::stats)
-        .fold((0, 0), |(a, r), (x, y)| (a + x, r + y));
+    // 提交的增删行数取自 Git 列出文件时的统计，读到文件列表即为最终的数字；未提交的更改按各段的
+    // 比较结果累加，包括编辑器中尚未保存的内容。
+    let (added, removed) = match commit {
+        Some(commit) => commit.lines,
+        None => (sections.iter().filter_map(Section::stats))
+            .fold((0, 0), |(a, r), (x, y)| (a + x, r + y)),
+    };
     // 标签上已经写着「未提交的更改」或提交，这里只写文件数和增删行数（为 0 的不写），与段头的
     // 箭头左对齐。
     let files = match commit {

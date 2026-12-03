@@ -73,10 +73,11 @@ impl ThemeWatcher {
                         if let Err(error) = update_watches(&mut watcher, &dir, &mut watched) {
                             eprintln!("winc: {error}");
                         }
+                        let started = Instant::now();
                         let loaded = Box::new(Themes::load(Some(&dir)));
                         let event = Envelope {
                             to: Recipient::Active,
-                            event: UserEvent::ThemesLoaded(loaded),
+                            event: UserEvent::ThemesLoaded(started, loaded),
                         };
                         if proxy.send_event(event).is_err() || changes.recv().is_err() {
                             break;
@@ -172,15 +173,33 @@ impl Winc {
     }
 
     /// 换用重新读取的主题列表：列表有变化时交给各窗口，问题与上一次不同时在当前窗口提示。
-    pub(super) fn apply_theme_reload(&mut self, themes: Themes, mut problems: Vec<String>) {
+    pub(super) fn apply_theme_reload(
+        &mut self,
+        started: Instant,
+        themes: Themes,
+        mut problems: Vec<String>,
+    ) {
         let Some(template) = self.template.as_mut() else {
             return;
         };
+        if self
+            .windows
+            .iter()
+            .any(|slot| slot.app.themes_edited_at.is_some_and(|time| time > started))
+        {
+            if let Some(watcher) = &self.theme_watcher {
+                let _ = watcher.wake.try_send(());
+            }
+            return;
+        }
         if *template.themes != themes {
-            let themes = Arc::new(themes);
-            template.themes = Arc::clone(&themes);
-            for slot in &mut self.windows {
-                slot.app.reload_themes(Arc::clone(&themes));
+            template.themes = Arc::new(themes);
+        }
+        for slot in &mut self.windows {
+            if slot.app.themes != template.themes {
+                slot.app.reload_themes(Arc::clone(&template.themes));
+            } else {
+                slot.app.themes = Arc::clone(&template.themes);
             }
         }
 

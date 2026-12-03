@@ -9,6 +9,7 @@ fn atoms(text: &str) -> Vec<Atom> {
     for c in text.chars() {
         out.push(Atom {
             kind: AtomKind::Char(c),
+            paragraph_at: 0,
             width: 1.0,
             run: 0,
             brk: prev.is_some_and(|p| can_break(p, c)),

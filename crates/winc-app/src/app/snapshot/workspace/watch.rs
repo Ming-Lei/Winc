@@ -31,6 +31,26 @@ fn tree_names(app: &App) -> Vec<String> {
     ws.rows().iter().map(|e| e.name.clone()).collect()
 }
 
+/// 「从磁盘重新加载」补上监视没有报告的变化：新建的文件出现在文件树中，外部改过的文档重新读取。
+#[test]
+fn reloading_from_disk_picks_up_changes_the_watcher_missed() {
+    let dir = sample_folder("watch-reload");
+    let dir = winc_config::files::canonicalize(&dir).unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("short.rs"));
+    std::fs::write(dir.join("missed.rs"), "fn missed() {}\n").unwrap();
+    std::fs::write(dir.join("short.rs"), "fn changed() {}\n").unwrap();
+    touch_later(&dir.join("short.rs"));
+
+    app.run_action(Action::ReloadFromDisk);
+    assert!(tree_names(&app).contains(&"missed.rs".to_owned()));
+    let short = &app.editor.documents[app.editor.active.unwrap()];
+    assert_eq!(
+        short.text().rope().unwrap().to_string(),
+        "fn changed() {}\n"
+    );
+}
+
 #[test]
 fn outside_changes_reach_the_tree_the_index_and_open_files() {
     let dir = sample_folder("watch-outside");

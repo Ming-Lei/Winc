@@ -12,6 +12,7 @@ mod edit;
 mod files;
 mod find;
 mod fold;
+mod navigate;
 mod open;
 mod pointer;
 mod split;

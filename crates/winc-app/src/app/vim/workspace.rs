@@ -9,7 +9,7 @@ use winc_editor::DocumentId;
 use winc_i18n::t;
 use winc_vim::command::ENTRIES;
 use winc_vim::{Focusing, Kind, Mode, Support};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::shared;
 use crate::app::{App, Focus};
@@ -173,6 +173,9 @@ impl App {
             _ => return false,
         };
         let key = Key::Named(named);
+        // 换成的方向键不带原按键的修饰键（例如 `G` 带来的 `Shift` 不应扩选，
+        // `Ctrl-D` 带来的 `Ctrl` 不应算作组合键）。
+        self.pointer.modifiers = ModifiersState::empty();
         match listed {
             Listed::Tree => self.on_key_tree(&key),
             Listed::Results => self.results_key(&key),
@@ -188,6 +191,7 @@ impl App {
                 self.on_key_editor(&event, false);
             }
         }
+        self.pointer.modifiers = modifiers;
         self.request_redraw();
         true
     }

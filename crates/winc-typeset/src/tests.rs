@@ -1,7 +1,7 @@
 //! 排版的测试：折行、标题、表格、任务列表、代码块和链接排出的项。
 
 use super::*;
-use cpui_render::Renderer;
+use cpui_render::{FontSet, FontSpec, Renderer};
 
 /// 正文颜色。
 const TEXT: Color = Color::hex(0x202020);
@@ -15,17 +15,19 @@ fn lay(markdown: &str, width: f32) -> Vec<(Out, f32)> {
 
 /// 同 [`lay`]，图片按网址在 `images` 中查找。
 fn lay_with(markdown: &str, width: f32, images: &HashMap<PathBuf, ImageSlot>) -> Vec<(Out, f32)> {
-    lay_in(markdown, width, images, (0.0, 0.0))
+    let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
+    lay_in(&mut renderer, markdown, width, images, (0.0, 0.0))
 }
 
+/// 同 [`lay_with`]，用 `renderer` 的字体排版。
 fn lay_in(
+    renderer: &mut Renderer,
     markdown: &str,
     width: f32,
     images: &HashMap<PathBuf, ImageSlot>,
     bleed: (f32, f32),
 ) -> Vec<(Out, f32)> {
     let parsed = winc_preview::markdown::parse(markdown);
-    let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
     let toggled = HashSet::new();
     let mut memo = Memo::default();
     let mut laid = Vec::new();
@@ -103,6 +105,94 @@ fn paragraphs_wrap_to_the_width() {
     assert!(lines(&narrow[0].0) > 3, "{}", lines(&narrow[0].0));
     // 行数增加时高度随之增加。
     assert!(narrow[0].1 > wide[0].1 * 3.0);
+}
+
+#[test]
+fn text_items_end_where_they_are_drawn() {
+    // 测试字体中 AV 之间有字距调整，结果不随系统字体变化；其中没有的字回退到系统字体。
+    let mut fonts = FontSet::default();
+    fonts.ui.insert(
+        0,
+        FontSpec::Bytes(include_bytes!("../tests/fonts/kerning.ttf")),
+    );
+    let white = Color::hex(0xffffff);
+    let mut renderer = Renderer::offscreen_with(800.0, 600.0, 1.0, white, &fonts).unwrap();
+    // 字距、行内代码两侧、样式交界处的标点、折行和硬换行。
+    for (markdown, width) in [
+        ("AV **bold** `AV` AV", 600.0),
+        (
+            "AA 带来双重好处——不仅**单块解压时间砍半**，还能并行解压。",
+            600.0,
+        ),
+        ("他说<b>“OK</b>”，**中文**——*English*", 80.0),
+        ("中文  \n——English", 600.0),
+    ] {
+        let laid = lay_in(&mut renderer, markdown, width, &HashMap::new(), (0.0, 0.0));
+        renderer.draw(|frame| {
+            for item in &laid[0].0.items {
+                if let Item::Text {
+                    x,
+                    baseline,
+                    text,
+                    font,
+                    color,
+                    span: Some(span),
+                } = item
+                {
+                    // 下一段从量出的终点开始画：两者不同时文字重叠或留出空隙。
+                    let end = text.draw(frame, *font, (*x, *baseline), *color, frame.bounds());
+                    let measured = x + span.advances.iter().sum::<f32>();
+                    assert!(
+                        (end - measured).abs() < 0.01,
+                        "{markdown}：{text:?} 画到 {end}，量出 {measured}"
+                    );
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn punctuation_follows_the_whole_sentence_across_styles() {
+    // （Markdown，标点所在的整句）：硬换行之后的文字自成一句。
+    for (markdown, sentence) in [
+        ("**中文**——English", "中文——English"),
+        ("中文<b>——</b>English", "中文——English"),
+        ("他说<b>“OK</b>”", "他说“OK”"),
+        ("中文  \n——English", "——English"),
+    ] {
+        let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
+        let laid = lay_in(&mut renderer, markdown, 600.0, &HashMap::new(), (0.0, 0.0));
+        renderer.draw(|frame| {
+            for item in &laid[0].0.items {
+                let Item::Text {
+                    text,
+                    font,
+                    span: Some(span),
+                    ..
+                } = item
+                else {
+                    continue;
+                };
+                if !text.contains(['—', '“', '”']) {
+                    continue;
+                }
+                let at = sentence.find(&**text).unwrap();
+                let expected = frame.advances_in(*font, sentence, at..at + text.len());
+                let same = span.advances.len() == expected.len()
+                    && span
+                        .advances
+                        .iter()
+                        .zip(&expected)
+                        .all(|(a, b)| (a - b).abs() < 0.01);
+                assert!(
+                    same,
+                    "{markdown}：{text:?} {:?} != {expected:?}",
+                    span.advances
+                );
+            }
+        });
+    }
 }
 
 #[test]

@@ -88,6 +88,14 @@ impl Node {
         first.remove(pane) || second.remove(pane)
     }
 
+    /// 窗格 `pane` 是否在这棵（子）树里。
+    pub fn contains(&self, pane: PaneId) -> bool {
+        match self {
+            Node::Pane(id) => *id == pane,
+            Node::Split { first, second, .. } => first.contains(pane) || second.contains(pane),
+        }
+    }
+
     /// 返回第 `index` 个拆分（按前序遍历）的比例的可变引用。
     pub fn share_mut(&mut self, index: usize) -> Option<&mut f32> {
         let mut seen = 0;
@@ -135,6 +143,9 @@ pub struct Panes {
     pub focused: PaneId,
     /// 其余窗格。
     pub others: Vec<PaneTabs>,
+    /// 是否展开前台窗格：排版时前台窗格占最大的位置，其余窗格压到最小，`tree` 中保存的比例不变。
+    /// 只有一个窗格时总是为假。
+    pub expanded: bool,
     /// `Editor::documents` 中属于前台窗格的标签个数。
     pub(crate) shown: usize,
     /// 经链接新开的标签及其来源，仅在两者均未离开该窗格时有效。
@@ -148,6 +159,7 @@ impl Default for Panes {
             tree: Node::Pane(PaneId(0)),
             focused: PaneId(0),
             others: Vec::new(),
+            expanded: false,
             shown: 0,
             openers: HashMap::new(),
             next: 1,
@@ -159,6 +171,13 @@ impl Panes {
     /// 是否拆分过（不止一个窗格）。
     pub fn is_split(&self) -> bool {
         !self.others.is_empty()
+    }
+
+    /// 只剩一个窗格时清除 [`Self::expanded`]：没有可以压小的窗格。
+    pub(crate) fn clear_expanded_if_single(&mut self) {
+        if !self.is_split() {
+            self.expanded = false;
+        }
     }
 
     /// 取出被移除标签的来源，同时清除以它为来源的记录。

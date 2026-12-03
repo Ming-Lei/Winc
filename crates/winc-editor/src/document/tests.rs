@@ -1168,6 +1168,50 @@ fn large_files_wrap_whole_lines_in_the_background() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 远端的大文件复制到本机后按需读取：读取都在本机的副本上进行，断开连接、不允许等待远端的
+/// 线程（界面线程）上同样读得到（回归 #830：曾显示为只有行号的空白）。远端的文件只在末尾追加
+/// 时只取回追加的部分；编辑后保存写回远端，再次保存不把自己写入的修改当作原文被改写。
+#[cfg(unix)]
+#[test]
+fn a_large_remote_file_reads_from_a_local_copy() {
+    use std::io::Write as _;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = scratch("remote-large");
+    let local = dir.join("events.jsonl");
+    let line = "{\"event\":\"中文\"}\n";
+    let count = LARGE_FILE as usize / line.len() + 1;
+    fs::write(&local, line.repeat(count)).unwrap();
+    let target = crate::test_util::loopback("document-remote-large");
+    let far = winc_backend::virtual_path(&target, local.as_os_str().as_bytes());
+
+    let mut doc = Document::open(DocumentId(1), far).unwrap();
+    assert!(doc.is_large() && !doc.readonly);
+    assert_eq!(doc.text().line_count(), count + 1);
+
+    let mut file = fs::File::options().append(true).open(&local).unwrap();
+    file.write_all("尾部\n".as_bytes()).unwrap();
+    file.set_modified(SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Appended);
+    assert_eq!(doc.text().line_content(count).slice(), "尾部");
+
+    for round in ["x", "y"] {
+        doc.selection = Selection::point(0);
+        doc.execute(Command::Insert(round.into()), 10, 4);
+        doc.save().unwrap();
+        assert!(!doc.is_dirty(), "{round}");
+    }
+    // 副本分块并行取回，写回的内容逐字节与原文相同。
+    let saved = fs::read_to_string(&local).unwrap();
+    assert!(saved == format!("yx{}尾部\n", line.repeat(count)));
+
+    winc_backend::remote::disconnect(&target);
+    winc_backend::remote::forbid_blocking();
+    assert_eq!(doc.text().line_content(count - 1).slice(), line.trim_end());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 远端主机上的文档：打开、编辑、保存和外部修改的检测都经连接进行，行为与本机的文档相同。
 #[cfg(unix)]
 #[test]

@@ -347,6 +347,28 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         );
     }
     if action {
+        if matches!(
+            row.setting,
+            Setting::SaveTheme | Setting::ReplaceTheme | Setting::CancelTheme
+        ) {
+            let label = if row.setting == Setting::SaveTheme
+                && app.settings.listed.theme_import == Some(true)
+            {
+                t!("theme-import-copy")
+            } else {
+                row.setting.label()
+            };
+            ui_text(
+                frame,
+                app,
+                row.row.x + SETTINGS_INSET,
+                row.row,
+                label,
+                p.accent,
+                clip,
+            );
+            return None;
+        }
         let icon = (row.row.x + 14.0, icon_center_y(app, row.row, app.fonts.ui));
         icons::plus(frame, icon, 9.0, p.accent, clip);
         let text = row.setting.label();
@@ -365,7 +387,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
     let tall = row.row.h >= SETTINGS_ROW_TALL;
     match row.setting.control() {
         // 主题的缩略图排满整行，名称是上面的组标题。
-        SettingControl::ThemeList | SettingControl::Product => {}
+        SettingControl::ThemeList | SettingControl::Product | SettingControl::Preview => {}
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
             let end = ui_text(frame, app, x, top, row.setting.label(), p.text, clip);
@@ -470,6 +492,12 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             draw_link(app, frame, row, clip);
             None
         }
+        SettingControl::Preview => {
+            if let Some(theme) = &app.settings.theme_preview {
+                draw_import_preview(app, frame, row.row, clip, theme);
+            }
+            None
+        }
         SettingControl::Product => {
             draw_product(app, frame, row, clip);
             None
@@ -525,6 +553,75 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             draw_theme_grid(app, frame, row, clip);
             None
         }
+    }
+}
+
+/// 使用导入后实际采用的配色绘制代码、行号和选区。预览不修改窗口或编辑器的主题。
+fn draw_import_preview(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+    theme: &crate::theme::vscode::Import,
+) {
+    let p = &theme.palette;
+    let area = row.inset(SETTINGS_INSET, 4.0);
+    let title = Rect::new(area.x, area.y, area.w, 20.0);
+    ui_text(
+        frame,
+        app,
+        area.x,
+        title,
+        &theme.name,
+        app.palette.text,
+        clip,
+    );
+    let code = Rect::new(area.x, title.bottom() + 2.0, area.w, 48.0);
+    frame.rect_clipped(code, RADIUS_ROW, p.editor_bg, clip);
+    let mut line = Rect::new(code.x + 8.0, code.y + 4.0, code.w - 16.0, 20.0);
+    let font = Font::ui(app.fonts.ui_small);
+    for (i, parts) in [
+        &[("// sample", p.syntax_comment)][..],
+        &[
+            ("function ", p.syntax_keyword),
+            ("greet", p.syntax_function),
+            ("() { ", p.syntax_text),
+            ("return ", p.syntax_keyword),
+            ("\"hi\"", p.syntax_string),
+            ("; }", p.syntax_text),
+        ],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ui_text_small(
+            frame,
+            app,
+            line.x,
+            line,
+            if i == 0 { "1" } else { "2" },
+            if i == 0 {
+                p.gutter_text
+            } else {
+                p.gutter_text_current
+            },
+            clip,
+        );
+        let mut x = line.x + 24.0;
+        for &(word, color) in parts {
+            if word == "\"hi\"" {
+                let selection = Rect::new(x, line.y, frame.measure(font, word), line.h);
+                frame.rect_clipped(selection, 0.0, p.selection, clip);
+            }
+            x = ui_text_small(frame, app, x, line, word, color, clip);
+        }
+        line.y += line.h;
+    }
+    if theme.skipped > 0 {
+        let note = t!("theme-import-skipped", count = theme.skipped);
+        let at = Rect::new(area.x, code.bottom() + 2.0, area.w, 20.0);
+        let note = ellipsize(frame, &note, app.fonts.ui_small, area.w);
+        ui_text_small(frame, app, area.x, at, &note, app.palette.text_muted, clip);
     }
 }
 

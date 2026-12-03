@@ -97,7 +97,15 @@ impl App {
             return ScrollTarget::Popup;
         }
         if self.overlays.form_dialog.is_some() {
-            return ScrollTarget::Dialog;
+            return if self.picker_chooses_form_base() {
+                if l.picker.contains(x, y) {
+                    ScrollTarget::Picker
+                } else {
+                    ScrollTarget::Blocked
+                }
+            } else {
+                ScrollTarget::Dialog
+            };
         }
         let x = if self.in_merge_pane(x, y) {
             l.text.x

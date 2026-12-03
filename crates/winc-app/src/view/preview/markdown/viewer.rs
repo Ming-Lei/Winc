@@ -211,7 +211,7 @@ fn draw_items(
                 color,
                 ..
             } => {
-                frame.text(*font, (left + x, top + baseline), text, *color, clip);
+                text.draw(frame, *font, (left + x, top + baseline), *color, clip);
             }
             Item::Fill {
                 rect,

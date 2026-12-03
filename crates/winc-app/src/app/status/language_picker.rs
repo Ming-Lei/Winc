@@ -105,6 +105,7 @@ impl App {
         picker.branch_rows = None;
         picker.location_rows = None;
         picker.folders = false;
+        picker.recent_files = false;
         picker.vim_list = None;
         picker.remote = None;
         picker.languages = true;

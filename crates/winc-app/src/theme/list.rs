@@ -202,7 +202,7 @@ impl Themes {
             let message = t!("config-custom-theme-read-failed", error = error.to_string());
             format!("{}: {message}", path.display())
         };
-        let entries = match fs::read_dir(dir) {
+        let entries = match winc_config::files::canonicalize(dir).and_then(fs::read_dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return (themes, problems),
             Err(error) => return (themes, vec![read_problem(dir, error)]),
@@ -223,6 +223,7 @@ impl Themes {
             match entry.file_type() {
                 Ok(kind) if kind.is_file() => {}
                 Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     problems.push(read_problem(&path, error));
                     continue;
@@ -240,6 +241,7 @@ impl Themes {
             }
             let text = match fs::read_to_string(&path) {
                 Ok(text) => text,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     problems.push(read_problem(&path, error));
                     continue;

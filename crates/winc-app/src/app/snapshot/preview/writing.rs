@@ -545,6 +545,38 @@ fn the_format_toolbar_stays_put_while_its_buttons_are_clicked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 回归（#901）：单独按修饰键和复制键不收起格式工具栏，一些划词工具在选中文字后模拟按下复制键；
+/// 其他按键收起。
+#[test]
+fn modifier_and_copy_keys_keep_the_format_toolbar() {
+    use crate::keymap::{KeyCode, Mods, Os, Stroke};
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir) = live_doc("md-toolbar-keys", "这是一段要强调的文字。\n");
+    select_with_toolbar(&mut app, "强调");
+    let cmd = if Os::CURRENT == Os::Mac {
+        Mods::META
+    } else {
+        Mods::CTRL
+    };
+    let stroke = |mods, c| {
+        Some(Stroke {
+            mods,
+            key: KeyCode::Char(c),
+        })
+    };
+    let cases = [
+        (Key::Named(NamedKey::Shift), None, true),
+        (Key::Character("c".into()), stroke(cmd, 'c'), true),
+        (Key::Character("x".into()), stroke(cmd, 'x'), false),
+        (Key::Character("a".into()), stroke(Mods::NONE, 'a'), false),
+    ];
+    for (key, stroke, keeps) in cases {
+        assert_eq!(app.keeps_selection_toolbar(&key, stroke), keeps, "{key:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 粘贴为纯文本：选中文字后粘贴网址不写成链接，原样插入；整行复制的内容仍插入到当前行上方，
 /// 同普通的粘贴。源代码的右键菜单里「粘贴」下面就是它，写着它的快捷键。
 ///

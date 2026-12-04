@@ -922,12 +922,12 @@ impl App {
                 self.close_tabs(ids);
             }
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
-                if let Some(path) = path {
+                if let Some(path) = self.document_file_target(id).map(Path::to_owned) {
                     self.copy_path(&path, command == MenuCommand::CopyRelativePath);
                 }
             }
             MenuCommand::CopyFileName => {
-                if let Some(path) = path {
+                if let Some(path) = self.document_file_target(id).map(Path::to_owned) {
                     self.copy_file_names(&[path]);
                 }
             }
@@ -937,7 +937,7 @@ impl App {
                 }
             }
             MenuCommand::Reveal => {
-                if let Some(path) = path {
+                if let Some(path) = self.document_reveal_path(id).map(Path::to_owned) {
                     self.reveal_in_file_manager(&path);
                 }
             }

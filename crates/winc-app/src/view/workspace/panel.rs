@@ -1335,6 +1335,9 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     t!("workspace-tip-show-as-tree").to_owned()
                 }
                 DiffTarget::FilesLayout => t!("workspace-tip-show-as-list").to_owned(),
+                DiffTarget::FilesFoldAll => {
+                    crate::view::tooltip::fold_all_tip(&app.log_files_rows())
+                }
                 // 文件栏里截短或改过名的文件：完整路径；其余文件不提示。
                 DiffTarget::File(i) => app.log_diff_file_tip(i)?,
                 DiffTarget::CopyHunk(_, winc_editor::diff_view::LEFT) => {

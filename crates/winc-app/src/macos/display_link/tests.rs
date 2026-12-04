@@ -1,23 +1,21 @@
 //! `display_link` 的测试：显示链接按应用的方式加入运行循环后确实被唤醒，以及代码发出的每条
 //! `QuartzCore` 消息都存在且参数编码一致。
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::macos::tests::method_encoding;
 
-/// 测试中回调被调用的次数。
-pub(super) static FRAMES: AtomicUsize = AtomicUsize::new(0);
-
 /// 显示链接加入 `run_loop` 后运行 0.3 秒，返回回调是否被调用：`add` 负责把链接加入运行循环。
-/// 拿不到屏幕或系统不支持屏幕的显示链接时返回 `None`。
+/// 只计本链接的目标收到的回调。拿不到屏幕或系统不支持屏幕的显示链接时返回 `None`。
 ///
 /// # Safety
 ///
 /// 在有运行循环的线程上调用；`add` 收到的是有效的 `CADisplayLink` 和当前线程的 `NSRunLoop`。
 unsafe fn fires(add: unsafe fn(&AnyObject, *mut AnyObject)) -> Option<bool> {
     // SAFETY: 都是公开 API；`screen`、`link` 经判空后使用，`run_loop` 是当前线程的运行循环；
-    // 显示链接用完后调用 `invalidate`。
+    // 显示链接用完后调用 `invalidate`，登记的回调在目标释放前移除。
     unsafe {
         let screen: *mut AnyObject = msg_send![class!(NSScreen), mainScreen];
         let screen = screen.as_ref()?;
@@ -28,13 +26,23 @@ unsafe fn fires(add: unsafe fn(&AnyObject, *mut AnyObject)) -> Option<bool> {
         let link: *mut AnyObject =
             msg_send![screen, displayLinkWithTarget: &*target, selector: sel!(wincFrame:)];
         let link = Retained::retain(link)?;
+        // 回调按目标对象的地址登记：目标存活期间地址不会给别的对象，其他测试的回调不计入。
+        let key = Retained::as_ptr(&target) as usize;
+        let frames = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&frames);
+        TICKS.lock().unwrap().push((
+            key,
+            Arc::new(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }),
+        ));
         let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
         add(&link, run_loop);
-        let before = FRAMES.load(Ordering::Relaxed);
         let until: *mut AnyObject = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.3f64];
         let _: () = msg_send![run_loop, runUntilDate: until];
         let _: () = msg_send![&*link, invalidate];
-        Some(FRAMES.load(Ordering::Relaxed) > before)
+        TICKS.lock().unwrap().retain(|(target, _)| *target != key);
+        Some(frames.load(Ordering::Relaxed) > 0)
     }
 }
 

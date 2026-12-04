@@ -688,6 +688,34 @@ fn a_folder_in_a_wsl_distro_is_named_with_the_distro() {
     assert_eq!(in_distro("Debian", &root), "/ [WSL: Debian]");
 }
 
+/// 附加文件夹的边界：新建、改名限制在所在的文件夹内；文件夹本身不能改名，也不能移进另一个
+/// 文件夹；已在某个文件夹之内、包含某个文件夹的目录不能再加入；根目录不能移除。
+#[test]
+fn extra_folders_keep_their_boundaries() {
+    let base = crate::test_util::scratch("ws-folders");
+    fs::create_dir_all(base.join("main/src")).unwrap();
+    fs::create_dir_all(base.join("other")).unwrap();
+    let mut ws = Workspace::open(&base.join("main")).unwrap();
+    let main = ws.root.clone();
+    let other = ws.add_folder(&base.join("other")).unwrap();
+
+    let made = ws.create(&other, "new.txt", EntryKind::File).unwrap();
+    assert_eq!(made, other.join("new.txt"));
+    assert!(ws.rename(&made, "../escape.txt").is_err());
+    assert!(made.is_file() && !base.join("escape.txt").exists());
+
+    assert!(ws.rename(&other, "renamed").is_err() && other.is_dir());
+    assert!(ws.move_into(&main, &other).is_err() && main.is_dir());
+    assert!(ws.move_into(&other, &main.join("src")).is_err() && other.is_dir());
+
+    for dir in [main.join("src"), base.clone(), other.clone()] {
+        assert!(ws.add_folder(&dir).is_err(), "{}", dir.display());
+    }
+    assert!(!ws.remove_folder(&main));
+    assert!(ws.remove_folder(&other));
+    fs::remove_dir_all(base).unwrap();
+}
+
 /// 新建和改名的目标必须留在所在的目录之下：名字经 `join` 之后多出的各段都是普通的名字。
 #[test]
 fn created_and_renamed_entries_stay_below_their_folder() {

@@ -1,4 +1,4 @@
-//! 快速打开面板（⌘P）的测试：匹配与排序、最近打开、`文件:行:列` 跳转、选中项的移动、
+//! 快速打开面板（⌘P）的测试：匹配与排序、最近打开、选区预填、`文件:行:列` 跳转、选中项的移动、
 //! 滚动与卡片高度动画。
 
 use super::*;
@@ -254,5 +254,36 @@ fn rewalking_the_folder_keeps_listing_the_old_table() {
     app.overlays.picker.index = winc_editor::FileIndex::spawn(&dir, || {});
     assert!(app.picker_indexing());
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 编辑区有选区时，快速打开用选中的文字预填查询并全选，键入即替换；只有光标时、以及「打开
+/// 最近的文件」都不预填。
+#[test]
+fn quick_open_prefills_the_selected_text() {
+    let dir = search_folder("picker-selection");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text_range(0, usize::MAX)
+        .unwrap();
+    let from = text[..text.find("config").unwrap()].chars().count();
+    app.select(from, from + "config".len());
+    app.open_picker();
+    let picker = &app.overlays.picker;
+    assert_eq!(picker.input.text(), "config");
+    assert_eq!(picker.input.selected_text(), "config");
+    assert!(!picker.hits.is_empty());
+    app.close_picker();
+
+    app.open_recent_files();
+    assert!(app.overlays.picker.input.text().is_empty());
+    app.close_picker();
+
+    app.select(from, from);
+    app.open_picker();
+    assert!(app.overlays.picker.input.text().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

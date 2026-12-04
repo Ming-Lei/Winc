@@ -44,7 +44,7 @@ mod terminal;
 mod tooltip;
 mod workspace;
 
-pub(crate) use editor::{LineTokens, MinimapRows, RulerCache};
+pub(crate) use editor::{LineTokens, MinimapCache, RulerCache};
 use fields::*;
 use overlays::{draw_conflict, draw_goto, draw_notice_stack, draw_picker, draw_search};
 use status::draw_status;
@@ -1083,7 +1083,12 @@ fn truncate_end<'a>(frame: &mut Frame<'_>, text: &'a str, size: f32, max: f32) -
 
 /// 把字号为 `size` 的界面文本截短到 `max`（逻辑像素）以内，超出时从中间截断，保留开头和
 /// 结尾（例如文件扩展名）。
-fn ellipsize<'a>(frame: &mut Frame<'_>, text: &'a str, size: f32, max: f32) -> Cow<'a, str> {
+pub(crate) fn ellipsize<'a>(
+    frame: &mut Frame<'_>,
+    text: &'a str,
+    size: f32,
+    max: f32,
+) -> Cow<'a, str> {
     fit(frame, text, size, max, true)
 }
 

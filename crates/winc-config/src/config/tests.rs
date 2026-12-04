@@ -152,21 +152,6 @@ fn terminal_cursor_settings_round_trip_and_reject_invalid_values() {
 }
 
 #[test]
-fn terminal_application_priority_is_optional_and_round_trips() {
-    assert_eq!(Config::default().terminal_application_priority, None);
-    for enabled in [true, false] {
-        let text = format!(r#"{{"terminal":{{"applicationPriority":{enabled}}}}}"#);
-        let (config, problems) = Config::parse(&text);
-        assert!(problems.is_empty());
-        assert_eq!(config.terminal_application_priority, Some(enabled));
-        assert_eq!(Config::parse(&config.to_json()).0, config);
-    }
-    let (config, problems) = Config::parse(r#"{"terminal":{"applicationPriority":"true"}}"#);
-    assert_eq!(config.terminal_application_priority, None);
-    assert!(!problems.is_empty());
-}
-
-#[test]
 fn empty_and_partial_configs_fall_back_to_defaults() {
     let (config, problems) = Config::parse("{}");
     assert_eq!(config, Config::default());
@@ -394,20 +379,26 @@ fn extension_languages_are_normalised_and_checked() {
 }
 
 #[test]
-fn project_configs_only_read_the_format_section() {
+fn project_configs_only_read_the_format_and_files_sections() {
     let (config, problems) = Config::parse_project(
         r#"{
                 "format": { "onSave": true, "commands": { "TypeScript": "biome format --stdin-file-path={file}" } },
+                "files": { "exclude": ["**/.vscode", 3] },
                 "editor": { "size": 30 }
             }"#,
     );
+    assert_eq!(config.files_exclude, Some(vec!["**/.vscode".to_owned()]));
     assert_eq!(config.format_on_save, Some(true));
     assert_eq!(
         config.format_commands.get("typescript").map(String::as_str),
         Some("biome format --stdin-file-path={file}")
     );
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
-    assert_eq!(problems, ["项目设置仅支持 format，已忽略 editor"]);
+    let expected = [
+        "项目设置仅支持 format 和 files，已忽略 editor",
+        "files.exclude 中的项应为字符串，已忽略",
+    ];
+    assert_eq!(problems, expected);
     assert!(!Config::parse_project("[]").1.is_empty());
 
     let dir = std::env::temp_dir().join(format!("winc-project-config-{}", std::process::id()));
@@ -596,6 +587,7 @@ fn round_trips_through_json() {
         ai_model: Some("qwen3".to_string()),
         ai_api_key: Some("sk-test".to_string()),
         ai_timeout: Some(120),
+        files_exclude: Some(vec![".git".to_string(), "!.github".to_string()]),
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
         format_commands: BTreeMap::from([(

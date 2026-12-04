@@ -852,7 +852,11 @@ fn candidates(path: &Path, folder: Option<&Path>) -> Vec<(PathBuf, String)> {
     reason = "编译只在本机进行，见 `latex::compiles_here`"
 )]
 fn read_synctex(job: &Job) -> Option<Synctex> {
-    Synctex::read(&std::fs::read(&job.synctex).ok()?, &job.dir)
+    Synctex::read(
+        &std::fs::read(&job.synctex).ok()?,
+        &job.dir,
+        winc_editor::encoding::region(),
+    )
 }
 
 /// 返回错误所在的文件名和行号。

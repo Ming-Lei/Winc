@@ -458,18 +458,27 @@ fn method_declarations_without_a_body_are_definitions() {
 }
 
 /// 不写返回类型的函数写法：C 和 Objective-C 中是后接代码块的宏调用，其他语言中是方法和函数。
+/// 返回类型单独写在上一行的 C 函数定义（`static int` 换行 `parse(…) {`）仍算定义。
 #[test]
 fn untyped_functions_are_macro_calls_in_c() {
-    let text = Rope::from_str("    each_index(i, n) {\n");
-    for (file, defined) in [
-        ("main.c", false),
-        ("loop.h", false),
-        ("main.m", false),
-        ("widget.cpp", true),
-        ("widget.js", true),
+    let call = "    each_index(i, n) {\n";
+    let split = "static int\neach_index(int i, int n) {\n";
+    for (text, file, defined) in [
+        (call, "main.c", false),
+        (call, "loop.h", false),
+        (call, "main.m", false),
+        (call, "widget.cpp", true),
+        (call, "widget.js", true),
+        (split, "main.c", true),
+        ("struct node *\neach_index(void) {\n", "list.c", true),
+        ("}\neach_index(i, n) {\n", "main.c", false),
+        ("x = f(a);\neach_index(i, n) {\n", "main.c", false),
+        ("#endif\neach_index(i, n) {\n", "main.c", false),
+        ("    int\neach_index(i, n) {\n", "main.c", false),
+        ("else\neach_index(i, n) {\n", "main.c", false),
     ] {
         let finder = Finder::new("each_index", false, false).unwrap();
-        let found = finder.in_text(&text, winc_syntax::detect(file));
-        assert_eq!(!found.is_empty(), defined, "{file}");
+        let found = finder.in_text(&Rope::from_str(text), winc_syntax::detect(file));
+        assert_eq!(!found.is_empty(), defined, "{file}: {text:?}");
     }
 }

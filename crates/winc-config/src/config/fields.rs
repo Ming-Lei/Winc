@@ -124,6 +124,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("remote", REMOTE),
     ("keyboard", KEYBOARD),
     ("format", FORMAT),
+    ("files", FILES),
     ("lsp", LSP),
 ];
 
@@ -1174,6 +1175,31 @@ const KEYBOARD: &[Field] = &[
         },
     },
 ];
+
+/// `files` 一节，用户配置和项目配置共用。
+pub(super) const FILES: &[Field] = &[Field {
+    key: "exclude",
+    read: |config, value, name, problems| {
+        let Some(items) = value.as_array() else {
+            problems.push(t!("config-not-array", name = name));
+            return;
+        };
+        let strings = items.iter().filter_map(|item| {
+            let text = item.as_str();
+            if text.is_none() {
+                problems.push(t!("config-item-not-string", name = name));
+            }
+            text.map(str::to_owned)
+        });
+        config.files_exclude = Some(strings.collect());
+    },
+    write: |config| {
+        let patterns = config.files_exclude.as_ref()?;
+        Some(Json::Array(
+            patterns.iter().cloned().map(Json::String).collect(),
+        ))
+    },
+}];
 
 /// `format` 一节，用户配置和项目配置共用。
 ///

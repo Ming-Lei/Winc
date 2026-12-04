@@ -113,6 +113,7 @@ fn descend(path: &Path, dirs: usize, entries: usize) -> (Vec<PathBuf>, bool) {
         path: at.path,
         dirs,
         entries,
+        exclude: host::Exclusion::of(path),
     };
     let exec = Exec::this_server().arg(host::DIRS).stdin(descent.encode());
     let found = winc_backend::remote::spawn(path, &exec)

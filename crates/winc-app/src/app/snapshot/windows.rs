@@ -775,3 +775,27 @@ fn tabs_moved_to_a_new_window_keep_unsaved_changes_and_undo() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 尚未读取的标签（例如恢复后从未切到的）移到新窗口后由新窗口读取，不停在「正在读取」。
+#[test]
+fn an_unread_tab_moved_to_a_new_window_is_read_there() {
+    let (mut winc, a, _, dir) = two_windows("windows-tab-move-unread");
+    let path = dir.join("notes.txt");
+    std::fs::write(&path, "笔记").unwrap();
+    let app = winc.app(a);
+    let index = app.editor.open_tab(&path);
+    let id = app.editor.documents[index].id;
+    assert!(app.editor.documents[index].is_pending());
+    app.move_tabs_to_new_window(&[id]);
+
+    let (requests, _) = winc.settle_for_test();
+    let [Request::MoveToNewWindow(_, handoff)] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    let c = winc.add_detached(blank_app(false));
+    winc.app(c).adopt_documents(handoff.take());
+    let doc = winc.app(c).editor.active().unwrap();
+    assert!(!doc.is_pending());
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "笔记");
+    let _ = std::fs::remove_dir_all(&dir);
+}

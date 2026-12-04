@@ -78,9 +78,9 @@ pub(crate) use lifecycle::title_bar::resize_cursor;
 pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
 use lifecycle::window::frame_interval;
 pub(crate) use scroll::ScrollTarget;
-pub(crate) use settings::rulers_text;
 pub(crate) use settings::shortcuts::KeyEdit;
 pub use settings::{DialogCache, SettingsState};
+pub(crate) use settings::{exclude_text, rulers_text};
 pub(crate) use status::install_extension_languages;
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
@@ -932,18 +932,6 @@ impl App {
     pub(crate) fn request_redraw(&mut self) {
         self.frame.dirty = true;
         self.fetch_tree();
-    }
-
-    /// 测试用：本帧是否有重绘请求。
-    #[cfg(test)]
-    pub(crate) fn frame_dirty(&self) -> bool {
-        self.frame.dirty
-    }
-
-    /// 测试用：清除重绘请求，便于观察后续操作是否再次请求。
-    #[cfg(test)]
-    pub(crate) fn clear_frame_dirty(&mut self) {
-        self.frame.dirty = false;
     }
 
     /// 在后台线程上执行 `job`，完成后发送事件 `done` 唤醒界面线程处理结果（[`App::finished`]）。

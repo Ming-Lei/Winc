@@ -72,31 +72,37 @@ impl App {
         }
         if self.settings.open {
             // 拖动滚动条时下方的设置项不高亮；滑块在拖动和悬停时加深颜色。
-            let dragging = match self.pointer.drag {
+            let hover = match self.pointer.drag {
                 Drag::Scrollbar {
-                    bar: Scrollbar::Settings,
+                    bar: bar @ (Scrollbar::Settings | Scrollbar::SettingsNav),
                     grab,
                 } => {
-                    self.drag_settings_scrollbar(y, grab);
-                    true
+                    self.drag_settings_scrollbar(bar, y, grab);
+                    Some(Hover::Scrollbar(bar))
                 }
                 Drag::SettingsCard { grab } => {
                     self.drag_settings_card(x, y, grab);
-                    true
+                    Some(Hover::None)
                 }
-                _ => false,
+                _ => None,
             };
-            let part = (!dragging).then(|| self.settings_part_at(x, y)).flatten();
+            let part = hover
+                .is_none()
+                .then(|| self.settings_part_at(x, y))
+                .flatten();
             if part != self.settings.hover {
                 self.settings.hover = part;
                 self.request_redraw();
             }
-            let on_bar = dragging || part.is_none() && self.settings_scrollbar_at(x, y).is_some();
-            self.set_hover(if on_bar {
-                Hover::Scrollbar(Scrollbar::Settings)
-            } else {
+            let hover = hover.unwrap_or_else(|| {
+                if part.is_none()
+                    && let Some((bar, _)) = self.settings_scrollbar_at(x, y)
+                {
+                    return Hover::Scrollbar(bar);
+                }
                 Hover::None
             });
+            self.set_hover(hover);
 
             self.update_cursor_icon();
 
@@ -497,14 +503,14 @@ impl App {
             }
             // 设置浮层打开时已在前面的分支处理，不会执行到此处。
             Drag::Scrollbar {
-                bar: Scrollbar::Settings,
+                bar: Scrollbar::Settings | Scrollbar::SettingsNav,
                 ..
             } => {}
             Drag::Minimap { from, scroll } => self.drag_minimap(y, from, scroll),
             Drag::LogText => self.drag_log_text(x, y),
             Drag::Hex => self.drag_hex(x, y),
             Drag::MarkdownText => self.drag_markdown(x, y),
-            Drag::MarkdownBlock => self.drag_markdown_block(y),
+            Drag::MarkdownBlock => self.drag_markdown_block(x, y),
             Drag::ImageResize => self.drag_image_resize(x),
             Drag::TableCells => self.drag_table(x, y),
             Drag::Field => {

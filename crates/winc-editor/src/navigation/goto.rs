@@ -149,11 +149,10 @@ pub fn split_typed(query: &str) -> (&str, Option<TargetPos>) {
     if let Some((path, pos)) = suffix(text) {
         return (unquote(path), Some(pos));
     }
-    // `a.rs#L10-`、`a.rs#L`：锚点里只有锚点用到的字符时，按写完的部分解析。
+    // `a.rs#L10-`、`a.rs#L`：`#` 之后是锚点的开头时，按写完的部分解析。`C#`、`notes#c` 中的
+    // `#` 属于名称，整段作为查询。
     if let Some((path, anchor)) = text.rsplit_once('#')
-        && anchor
-            .chars()
-            .all(|c| c.is_ascii_digit() || "LlCc-".contains(c))
+        && anchor_prefix(path, anchor)
     {
         let anchor = anchor.trim_end_matches(|c: char| !c.is_ascii_digit());
         return (unquote(path), parse_anchor(anchor));
@@ -177,6 +176,33 @@ pub fn split_typed(query: &str) -> (&str, Option<TargetPos>) {
         };
     }
     (unquote(text), None)
+}
+
+/// `anchor` 是否为输入到一半的行号锚点（见 [`parse_anchor`]），`path` 为 `#` 之前的部分。
+///
+/// `#` 之后为空时，只在 `path` 的文件名带扩展名时算作锚点的开头，`C#`、`F#` 仍是名称。
+fn anchor_prefix(path: &str, anchor: &str) -> bool {
+    // 返回（是否为一个位置的开头，是否已是完整的位置）。
+    let point = |text: &str| {
+        let text = text.strip_prefix(['L', 'l']).unwrap_or(text);
+        let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+        match text.split_once(['C', 'c']) {
+            Some((line, col)) => {
+                let prefix = !line.is_empty() && digits(line) && digits(col);
+                (prefix, prefix && !col.is_empty())
+            }
+            None => (digits(text), digits(text) && !text.is_empty()),
+        }
+    };
+    match anchor.split_once('-') {
+        Some((start, end)) => point(start).1 && point(end).0 && !end.contains('-'),
+        None if anchor.is_empty() => {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            name.rsplit_once('.')
+                .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
+        }
+        None => point(anchor).0,
+    }
 }
 
 /// 去掉 `git diff` 路径开头的 `a/`、`b/`；没有这样的前缀或去掉后为空时返回 `None`。

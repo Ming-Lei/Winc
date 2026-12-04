@@ -98,6 +98,11 @@ fn queries_typed_into_quick_open_keep_the_path_while_the_position_is_unfinished(
         ("main.rs#", "main.rs", None),
         ("main.rs#L", "main.rs", None),
         ("main.rs#L10-L", "main.rs", Some(TargetPos::line(10))),
+        ("main.rs#L10C", "main.rs", Some(TargetPos::line(10))),
+        // `#` 之后不是锚点的开头：`#` 属于名称，整段作为查询。
+        ("C#", "C#", None),
+        ("F#", "F#", None),
+        ("notes#c", "notes#c", None),
         ("main.rs(10,", "main.rs", Some(TargetPos::line(10))),
         ("\"src/a b.rs\":3", "src/a b.rs", Some(TargetPos::line(3))),
         ("'main.rs'", "main.rs", None),

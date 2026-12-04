@@ -299,6 +299,11 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 _ => return None,
             }
         }
+        // 日志详情里改动的文件一行右端的「全部折叠」「全部展开」。
+        Hover::Log(target @ crate::app::git::log::LogTarget::FilesFoldAll) => {
+            let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
+            (hit.0, fold_all_tip(&app.log_file_layout()))
+        }
         // 日志列表中延伸到右端仍放不下的提交说明：提示整句。
         Hover::Log(crate::app::git::log::LogTarget::Row(i)) if app.git.log.clipped == Some(i) => {
             let hit = app
@@ -945,4 +950,13 @@ pub(super) fn tip_lines(
         lines.extend(wrapped.into_iter().map(|line| (line, i == 0)));
     }
     lines
+}
+
+/// 文件列表标题行上「全部折叠」「全部展开」的提示，与按钮当前的作用一致（见
+/// [`crate::app::git::log::dirs_open`]）。
+pub(in crate::view) fn fold_all_tip(rows: &[crate::app::git::log::LogFileRow]) -> String {
+    match crate::app::git::log::dirs_open(rows) {
+        Some(true) => t!("menu-commit-collapse-all").to_owned(),
+        _ => t!("menu-commit-expand-all").to_owned(),
+    }
 }

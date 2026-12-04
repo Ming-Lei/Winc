@@ -234,8 +234,9 @@ impl App {
     /// 返回缩略图最上方显示的行和滑块的位置。
     fn minimap_place(&self) -> (usize, Rect) {
         let area = self.layout.minimap;
+        let row_height = self.layout.minimap_row_height;
         let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
-        let shown = (area.h / MINIMAP_ROW).ceil() as usize;
+        let shown = self.layout.minimap_visible_rows();
         let first = crate::layout::minimap_first_row(
             self.row_count(),
             shown,
@@ -244,9 +245,9 @@ impl App {
         );
         let slider = Rect::new(
             area.x,
-            area.y + (scroll - first as f64) as f32 * MINIMAP_ROW,
+            area.y + (scroll - first as f64) as f32 * row_height,
             area.w,
-            self.visible_lines() as f32 * MINIMAP_ROW,
+            self.visible_lines() as f32 * row_height,
         );
         (first, slider)
     }
@@ -261,17 +262,21 @@ impl App {
 
     /// 在缩略图上按下，开始拖动滑块。
     ///
-    /// 点在滑块外时视为按在滑块中心：滑块移到指针下方，之后按指针的位移继续拖动。
+    /// 点在滑块外时把缩略图上点到的显示行居中，再从新的滚动位置开始拖动；点在文档末尾之后的
+    /// 空白处时不滚动，也不开始拖动。
     pub(in crate::app) fn press_minimap(&mut self, y: f32) {
-        let (_, slider) = self.minimap_place();
+        let (first, slider) = self.minimap_place();
+        if y < slider.y || y >= slider.bottom() {
+            let offset = ((y - self.layout.minimap.y) / self.layout.minimap_row_height) as usize;
+            let row = first + offset;
+            if row >= self.row_count() {
+                return;
+            }
+            self.set_minimap_scroll(row as f64 + 0.5 - self.visible_lines() as f64 / 2.0);
+        }
+        self.scroll.glide = None;
         let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
-        let from = if y < slider.y || y >= slider.bottom() {
-            slider.y + slider.h / 2.0
-        } else {
-            y
-        };
-        self.pointer.drag = Drag::Minimap { from, scroll };
-        self.drag_minimap(y, from, scroll);
+        self.pointer.drag = Drag::Minimap { from: y, scroll };
     }
 
     /// 处理缩略图滑块的拖动：滚动位置从按下时的 `scroll` 起，按指针相对按下点 `from` 的位移变化，
@@ -280,10 +285,11 @@ impl App {
     /// 滑块的可移动距离等于滚动到底时滑块的位置，因此滑块与指针同步移动。
     pub(in crate::app) fn drag_minimap(&mut self, y: f32, from: f32, scroll: f64) {
         let total = self.row_count();
-        let shown = (self.layout.minimap.h / MINIMAP_ROW).ceil() as usize;
+        let row_height = self.layout.minimap_row_height;
+        let shown = self.layout.minimap_visible_rows();
         let max = self.max_scroll_line();
         let first = crate::layout::minimap_first_row(total, shown, max, max);
-        let room = (max - first as f64) as f32 * MINIMAP_ROW;
+        let room = (max - first as f64) as f32 * row_height;
         if room > 0.0 {
             self.set_minimap_scroll(scroll + f64::from((y - from) / room) * max);
         }

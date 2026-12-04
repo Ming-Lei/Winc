@@ -325,7 +325,7 @@ impl App {
         } else {
             self.results_touched(&changes.paths);
         }
-        self.git_paths_changed(&changes.paths, changes.rescan, changes.git);
+        self.git_paths_changed(&changes);
         self.overlays.picker.index.apply(changes);
 
         self.relayout();

@@ -356,6 +356,7 @@ impl App {
             return;
         };
         let (w, h) = renderer.logical_size();
+        let scale = renderer.scale();
 
         // 隐藏状态栏时留下和窗口其他三边一样的边距，卡片不贴着窗口底边。
         // Vim 模式的命令行占状态栏所在的一行：状态栏隐藏时临时显示。
@@ -393,6 +394,9 @@ impl App {
             self.gutter_width(),
             status_height,
         );
+        // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
+        // 字形才有笔画可见。
+        self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
         // 差异标签：查找条放在差异的标题栏下面，不遮住标题栏右端的按钮。
         let diff = self.editor.active().and_then(|d| d.diff.as_deref());
         if let Some(view) = diff.filter(|_| self.layout.search.h > 0.0) {
@@ -810,6 +814,10 @@ impl App {
     ///
     /// 同时让渲染器的背景图与配置一致（见 `App::sync_wallpaper`）。
     pub(in crate::app) fn declare_base(&mut self, renderer: &mut cpui_render::Renderer) {
+        self.caches
+            .minimap
+            .get_mut()
+            .sync_fonts(renderer.font_system().revision());
         self.sync_wallpaper(renderer);
         let (window, scale) = (self.layout.window, renderer.scale());
         if self.settings_reuses_base(window, scale) {

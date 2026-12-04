@@ -144,11 +144,7 @@ impl Original {
     ///
     /// 相同时认定原有内容没有变化，文件变长只是因为在末尾追加了内容。
     pub(super) fn tail_intact(&self) -> bool {
-        let check = self.len.min(4 << 10);
-        let mut now = vec![0; check as usize];
-        self.source()
-            .read_full(self.base + self.len - check, &mut now)
-            .is_ok_and(|n| n == now.len() && now == self.tail)
+        tail_intact(self.source(), self.base, self.len, &self.tail)
     }
 
     /// 打开 `file` 并按 `workers` 个线程分段扫描并建立索引（实际线程数见 [`LargeText::open`]）。
@@ -334,6 +330,14 @@ impl Original {
 
         (at.byte, at.line)
     }
+}
+
+/// 检查原文末尾是否与打开时相同。转码副本的字节位置不同，要核对原文的字节。
+pub(super) fn tail_intact(file: &Handle, base: u64, len: u64, tail: &[u8]) -> bool {
+    let check = len.min(4 << 10);
+    let mut now = vec![0; check as usize];
+    file.read_full(base + len - check, &mut now)
+        .is_ok_and(|n| n == now.len() && now == tail)
 }
 
 /// 返回各段的分界字节偏移（含起点 0 和终点 `len`）。

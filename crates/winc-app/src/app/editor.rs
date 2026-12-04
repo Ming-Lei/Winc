@@ -35,15 +35,15 @@ pub(crate) struct EditorCaches {
     pub(in crate::app) compares: editor::compare::Comparing,
     /// 长行的着色结果，跨帧复用（见 [`crate::view::LineTokens`]）。
     pub(crate) line_tokens: std::cell::RefCell<crate::view::LineTokens>,
-    /// 缩略图中各行的小块，跨帧复用（见 [`crate::view::MinimapRows`]）。
-    pub(crate) minimap_rows: std::cell::RefCell<crate::view::MinimapRows>,
+    /// 缩略图的字形与各窗格的行位图，跨帧复用。
+    pub(crate) minimap: std::cell::RefCell<crate::view::MinimapCache>,
     /// 最近一次计算的最大横向滚动量及其依据的条件（见 [`App::text_max_scroll_x`]）。
     pub(in crate::app) max_scroll_x: Option<(editor::editing::MaxScrollKey, f32)>,
     /// 各行的显示宽度，供 [`App::text_max_scroll_x`] 复用。
     pub(in crate::app) line_widths: editor::editing::LineWidths,
     /// 滚动条上标出的光标所在词的缓存。
     pub(crate) ruler_cache: Option<crate::view::RulerCache>,
-    /// 高亮状态是否尚未推算到可见区域；为真时需要再绘制一帧。
+    /// 高亮状态是否尚未推算到可见区域，或括号对尚未分析完；为真时需要再绘制一帧。
     pub highlight_pending: bool,
     /// 光标旁括号的配对结果缓存。
     pub brace_cache: Option<(BraceKey, Option<(usize, usize)>)>,

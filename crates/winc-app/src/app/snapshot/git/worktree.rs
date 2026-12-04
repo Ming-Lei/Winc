@@ -284,28 +284,6 @@ fn worktrees_are_created_removed_and_pruned() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 截图：附属工作树的徽章，浅色与深色各一张。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_worktree_badge() {
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let Some((mut app, root)) = git_app_in(&format!("worktree-shot-{theme}"), false, dark)
-        else {
-            return;
-        };
-        let linked = add_worktree(&root);
-        app.git_refresh();
-        app.run_action(Action::ShowCommit);
-        shoot(&mut app, &format!("worktree-main-{theme}"));
-        app.open_worktree(1, false);
-        app.git_refresh();
-        shoot(&mut app, &format!("worktree-badge-{theme}"));
-        let _ = std::fs::remove_dir_all(&linked);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
-
 /// 同一个仓库的工作树之间切换时读过的状态留着，换到别的仓库时不留。
 #[test]
 fn only_worktrees_of_the_repository_share_its_state() {
@@ -510,47 +488,6 @@ fn the_new_worktree_dialog_builds_what_it_shows() {
 
     let _ = std::fs::remove_dir_all(&folder);
     let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 截图：新建工作树对话框的多种状态及新建分支失败时的对话框，浅色与深色各一张。
-///
-/// 状态包括空白、已填写、选中当前分支（错误色且「基于」不可选）和键盘焦点位于选项上。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_worktree_dialog() {
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let Some((mut app, root)) = git_app_in(&format!("worktree-dialog-{theme}"), false, dark)
-        else {
-            return;
-        };
-        app.config.git_worktree_copy = vec![".env*".to_owned(), "config/local.toml".to_owned()];
-        app.open_worktree_dialog();
-        shoot(&mut app, &format!("worktree-dialog-empty-{theme}"));
-        app.edit_field(|f| f.insert("feat/login-page"));
-        shoot(&mut app, &format!("worktree-dialog-{theme}"));
-        // 当前分支不能再签出：状态行是错误色，「创建」灰显，「基于」不可选。
-        app.edit_field(|f| {
-            f.set_text("main");
-            true
-        });
-        app.overlays.form_dialog.as_mut().unwrap().new_window = false;
-        shoot(&mut app, &format!("worktree-dialog-error-{theme}"));
-        // 键盘焦点位于「在新窗口中打开」时，勾选框外绘制一圈强调色细线。
-        app.edit_field(|f| {
-            f.set_text("feat/login-page");
-            true
-        });
-        app.overlays.form_dialog.as_mut().unwrap().focus = crate::layout::DialogPart::NewWindow;
-        shoot(&mut app, &format!("worktree-dialog-focus-{theme}"));
-        // git 拒绝名称时保留对话框，并在按钮左侧显示原因。
-        app.close_form_dialog();
-        app.open_branch_dialog(None, None);
-        app.edit_field(|f| f.insert("bad..name"));
-        app.submit_form_dialog();
-        shoot(&mut app, &format!("branch-dialog-failed-{theme}"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
 }
 
 /// 子模块的主工作树是它的目录，不是 `git` 写的 Git 目录：工作树能列出、切换，主分支不算被别的

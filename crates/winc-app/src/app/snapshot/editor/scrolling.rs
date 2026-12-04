@@ -1,5 +1,4 @@
-//! 编辑区滚动与焦点的测试：跳转时的平滑滚动、查找把远处的匹配滚到正中、拖选停在编辑区外时的
-//! 持续滚动，以及有无焦点时选区与当前行的绘制。
+//! 编辑区滚动与焦点的测试：平滑滚动途中点击的落点，以及窗口未获得焦点时按键恢复光标。
 
 use super::*;
 use crate::app::Clock;
@@ -48,73 +47,6 @@ fn input_to_an_unfocused_window_brings_back_the_caret() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 返回主修饰键：macOS 上为 `⌘`，其他系统上为 `Ctrl`。
-fn command_key() -> winit::keyboard::ModifiersState {
-    if cfg!(target_os = "macos") {
-        winit::keyboard::ModifiersState::SUPER
-    } else {
-        winit::keyboard::ModifiersState::CONTROL
-    }
-}
-
-#[test]
-fn the_wheel_with_the_command_key_steps_the_font_size() {
-    use winit::event::TouchPhase::{Moved, Started};
-    use winit::keyboard::ModifiersState;
-
-    let (mut app, dir) = long_file("wheel-font-size");
-    let size = |app: &App| ViewFonts::of(&app.config).code;
-    let notch =
-        |app: &mut App, y: f32| app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, y), Moved);
-    let text = app.layout.text;
-    app.pointer.mouse = (text.x + 40.0, text.y + 40.0);
-    let start = size(&app);
-
-    // 不按修饰键：滚动，字号不变。
-    notch(&mut app, -1.0);
-    assert!(app.editor.active().unwrap().scroll_line > 0.0);
-    assert_eq!(size(&app), start);
-
-    // 只按主修饰键：向上放大，向下缩小，不滚动。
-    let top = app.editor.active().unwrap().scroll_line;
-    app.pointer.modifiers = command_key();
-    notch(&mut app, 1.0);
-    assert_eq!(size(&app), start + 1.0);
-    notch(&mut app, -1.0);
-    assert_eq!(size(&app), start);
-    assert_eq!(app.editor.active().unwrap().scroll_line, top);
-    // 同时按着其他修饰键、鼠标不在编辑区或终端上时仍然滚动。
-    app.pointer.modifiers = command_key() | ModifiersState::SHIFT;
-    notch(&mut app, 1.0);
-    app.pointer.modifiers = command_key();
-    app.pointer.mouse = (app.layout.sidebar.x + 20.0, app.layout.sidebar.y + 80.0);
-    notch(&mut app, 1.0);
-    assert_eq!(size(&app), start);
-
-    // 触控板：累计满一档才调整，每个事件至多一档。
-    let pixels = |y: f32| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::from(y)));
-    let step = crate::app::input::mouse::ZOOM_WHEEL_PIXELS * SCALE;
-    app.pointer.mouse = (text.x + 40.0, text.y + 40.0);
-    app.on_wheel_event(pixels(step / 2.0), Started);
-    assert_eq!(size(&app), start);
-    app.on_wheel_event(pixels(step * 5.0), Moved);
-    assert_eq!(size(&app), start + 1.0);
-    // 调整途中松开修饰键：余下的滚动量丢弃，既不调整也不滚动。
-    let top = app.editor.active().unwrap().scroll_line;
-    app.pointer.modifiers = ModifiersState::empty();
-    app.on_wheel_event(pixels(-step * 5.0), Moved);
-    assert_eq!(size(&app), start + 1.0);
-    assert_eq!(app.editor.active().unwrap().scroll_line, top);
-    // 滚动途中按下修饰键：仍是滚动。
-    app.on_wheel_event(pixels(-step), Started);
-    app.pointer.modifiers = command_key();
-    app.on_wheel_event(pixels(-step * 5.0), Moved);
-    assert_eq!(size(&app), start + 1.0);
-    assert!(app.editor.active().unwrap().scroll_line > top);
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 回归：跳转的平滑滚动进行中点击编辑区，光标落在屏幕上指针下的行，而不是滚动结束后在该处的行。
 #[test]
 fn a_click_during_a_glide_lands_on_the_line_under_the_pointer() {
@@ -141,39 +73,5 @@ fn a_click_during_a_glide_lands_on_the_line_under_the_pointer() {
     let doc = app.editor.active().unwrap();
     let (line, _) = doc.text().pos_to_line_col(doc.selection.head);
     assert_eq!(line, (shown + 2.5).floor() as usize);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 触控板的一次手势只沿开始时的主方向滚动：斜向滑动时竖直与横向不交替；下一次手势重新判断。
-#[test]
-fn a_trackpad_gesture_keeps_the_axis_it_started_with() {
-    use winit::dpi::PhysicalPosition;
-    use winit::event::MouseScrollDelta::PixelDelta;
-    use winit::event::TouchPhase::{Moved, Started};
-
-    let dir = sample_folder("wheel-gesture-axis");
-    let code = format!("let x = \"{}\";\n", "long ".repeat(400)).repeat(300);
-    std::fs::write(dir.join("wide.rs"), code).unwrap();
-    let mut app = app_with(&dir.join("wide.rs"), false);
-    paint(&mut app);
-    let text = app.layout.text;
-    app.on_mouse_move(text.x + 100.0, text.y + 100.0);
-    let at = |app: &App| {
-        let doc = app.editor.active().unwrap();
-        (doc.scroll_x, doc.scroll_line)
-    };
-    let pixels = |x: f64, y: f64| PixelDelta(PhysicalPosition::new(x, y));
-
-    app.on_wheel_event(pixels(-9.0, -80.0), Started);
-    let (x, line) = at(&app);
-    assert!(x == 0.0 && line > 0.0, "{x} {line}");
-    // 同一手势中横向位移变大：仍只竖直滚动。
-    app.on_wheel_event(pixels(-80.0, -40.0), Moved);
-    let (x, next) = at(&app);
-    assert!(x == 0.0 && next > line, "{x} {next}");
-    // 新的手势以横向为主：横向滚动，竖直位置不变。
-    app.on_wheel_event(pixels(-80.0, -9.0), Started);
-    assert!(at(&app).0 > 0.0);
-    assert_eq!(at(&app).1, next);
     let _ = std::fs::remove_dir_all(&dir);
 }

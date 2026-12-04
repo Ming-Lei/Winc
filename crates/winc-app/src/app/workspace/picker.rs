@@ -118,8 +118,27 @@ impl App {
         self.open_file_picker(false);
     }
 
+    /// 返回快速打开预填的查询：焦点在编辑区且有选区时取选区的文字，Markdown 预览和只读差异视图
+    /// 中的选区也算，长度与单行的限制同 [`App::search_seed`]。只有光标时不取光标所在的词：面板
+    /// 照旧列出最近打开的文件。
+    fn picker_seed(&self) -> Option<String> {
+        if self.focus != Focus::Editor {
+            return None;
+        }
+        // Markdown 预览只取选区，没有选区时 `search_seed` 返回 `None`。
+        let selected = if self.markdown_focused() {
+            true
+        } else if let Some(view) = self.readonly_diff() {
+            view.read_selection
+                .is_some_and(|read| read.range.0 != read.range.1)
+        } else {
+            !self.editor.active()?.selection.is_empty()
+        };
+        selected.then(|| self.search_seed()).flatten()
+    }
+
     /// 打开列出文件的面板：`recent` 为真时只列出本窗口最近打开的文件（「打开最近的文件」），
-    /// 否则列出整个目录的文件。
+    /// 否则列出整个目录的文件。后者在编辑区有选区时用选区文字预填查询（见 [`Self::picker_seed`]）。
     pub(in crate::app) fn open_file_picker(&mut self, recent: bool) {
         if self.editor.root().is_none() {
             self.flash(winc_i18n::t!("workspace-open-folder-first"));
@@ -133,6 +152,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = recent;
         self.overlays.picker.languages = false;
+        self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
@@ -144,7 +164,11 @@ impl App {
             index.refresh();
         }
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
-        self.overlays.picker.input.set_text("");
+        let seed = if recent { None } else { self.picker_seed() };
+        self.overlays
+            .picker
+            .input
+            .set_text(seed.as_deref().unwrap_or_default());
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.focus = Focus::Picker;
@@ -169,6 +193,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
@@ -341,6 +366,7 @@ impl App {
             && !picker.folders
             && !picker.recent_files
             && !picker.languages
+            && picker.python.is_none()
             && !picker.notices
             && picker.vim_list.is_none()
             && picker.remote.is_none()
@@ -375,6 +401,11 @@ impl App {
         if self.overlays.picker.languages {
             self.drop_symbols();
             self.language_picker_refresh();
+            return;
+        }
+        if self.overlays.picker.python.is_some() {
+            self.drop_symbols();
+            self.python_picker_refresh();
             return;
         }
         if self.overlays.picker.notices {
@@ -560,6 +591,7 @@ impl App {
             && !self.picker_lists_locations()
             && !self.overlays.picker.folders
             && !self.overlays.picker.languages
+            && self.overlays.picker.python.is_none()
             && !self.overlays.picker.notices
             && self.overlays.picker.remote.is_none()
             && self.overlays.picker.vim_list.is_none();
@@ -660,6 +692,10 @@ impl App {
             self.language_picker_accept();
             return;
         }
+        if self.overlays.picker.python.is_some() {
+            self.python_picker_accept();
+            return;
+        }
         if self.overlays.picker.notices {
             self.notice_history_accept();
             return;
@@ -727,6 +763,7 @@ impl App {
             paths,
             rescan: false,
             git: false,
+            repository: false,
         });
     }
 
@@ -841,6 +878,8 @@ pub struct Picker {
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
     /// `status::language_picker::LanguageRow::of`。
     pub(crate) languages: bool,
+    /// 列出 Python 解释器（「选择 Python 解释器」）；为 `None` 时不是这一列表。
+    pub(crate) python: Option<crate::app::terminal::python::picker::PythonList>,
     /// 面板是否列出最近的提示；为真时 `Picker::hits` 是 `Notices::history` 中的下标。
     pub(crate) notices: bool,
     /// 面板用于连接远端主机（选主机、浏览目录）时的内容；`Picker::hits` 是其各行的下标。
@@ -893,6 +932,7 @@ impl Default for Picker {
             folders: false,
             recent_files: false,
             languages: false,
+            python: None,
             notices: false,
             remote: None,
             vim_list: None,

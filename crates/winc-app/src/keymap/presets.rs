@@ -485,6 +485,14 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(LspPreviousProblem, Editor, &["shift+f2"], &["shift+f2"]),
     row(LspRename, Editor, &["shift+f6"], &["shift+f6"]),
     row(LspCodeActions, Editor, &["alt+enter"], &["alt+enter"]),
+    // 编辑区中优先于查找条的「全部替换」（`⌥⌘↩`），焦点在查找条里时仍是全部替换。
+    row(InsertLineBelow, Editor, &["shift+enter"], &["shift+enter"]),
+    row(
+        InsertLineAbove,
+        Editor,
+        &["alt+cmd+enter"],
+        &["ctrl+alt+enter"],
+    ),
     row(GitGoToChildCommit, Editor, &["left"], &["left"]),
     row(GitGoToParentCommit, Editor, &["right"], &["right"]),
     row(GitPull, Global, &["cmd+t"], &["ctrl+t"]),
@@ -823,6 +831,13 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(GitRewordCommit, Editor, &["f2"], &["f2"]),
     row(LspRename, Editor, &["f2"], &["f2"]),
     row(LspCodeActions, Editor, &["cmd+."], &["ctrl+."]),
+    row(InsertLineBelow, Editor, &["cmd+enter"], &["ctrl+enter"]),
+    row(
+        InsertLineAbove,
+        Editor,
+        &["shift+cmd+enter"],
+        &["ctrl+shift+enter"],
+    ),
     // 本方案没有提交日志，转到子提交、父提交沿用 IDEA 方案的键。
     row(GitGoToChildCommit, Editor, &["left"], &["left"]),
     row(GitGoToParentCommit, Editor, &["right"], &["right"]),

@@ -140,7 +140,7 @@ impl App {
         client
     }
 
-    /// 前台窗格标签栏中的控件：标签、新建和列表按钮、预览切换与浏览器按钮。
+    /// 前台窗格标签栏中的控件，包括终端和日志的「移至面板」按钮。
     pub(in crate::app) fn tab_bar_controls(&self) -> Vec<cpui_render::Rect> {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
@@ -160,7 +160,7 @@ impl App {
         if self.browser_page().is_some() {
             controls.push(l.browser);
         }
-        if self.editor.active().is_some_and(|doc| doc.terminal) {
+        if l.terminal_return.w > 0.0 {
             controls.push(l.terminal_return);
         }
         controls

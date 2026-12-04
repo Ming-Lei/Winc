@@ -3,11 +3,12 @@
 use super::*;
 
 impl Setting {
-    /// 是否为填写的文本（程序路径、接口地址、模型名、密钥）：没有可选的菜单，始终绘制为输入框。
+    /// 是否为填写的文本（程序路径、列表、接口地址、模型名、密钥）：没有可选的菜单，始终绘制为
+    /// 输入框。
     pub fn is_text_field(self) -> bool {
         matches!(
             self,
-            Setting::GitPath | Setting::LatexPath | Setting::EditorRulers
+            Setting::GitPath | Setting::LatexPath | Setting::EditorRulers | Setting::FilesExclude
         ) || self.is_ai_text()
     }
 

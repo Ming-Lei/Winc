@@ -12,6 +12,7 @@ mod dfa;
 mod lang;
 mod lexer;
 
+use std::borrow::Cow;
 use std::ops::ControlFlow;
 
 /// 着色时一行最多分析的字符数，见 [`winc_core::text::MAX_LINE_CHARS`]；调用方据此跳过更长的行。
@@ -19,8 +20,8 @@ pub use winc_core::text::MAX_LINE_CHARS;
 use winc_core::text::{Lines, MAX_LINE_BYTES};
 
 pub use lang::{
-    Language, by_id, detect, detect_with_first_line, find, languages, set_extension_languages,
-    unrecognized_extension,
+    Language, by_id, detect, detect_with_first_line, fence, find, languages,
+    set_extension_languages, unrecognized_extension,
 };
 pub use lexer::{LineState, Token, TokenKind, highlight_line, highlight_text};
 
@@ -68,6 +69,45 @@ impl Highlighter {
     pub fn known_state(&self, line: usize) -> Option<LineState> {
         let near = || self.near.get(line.checked_sub(self.near_from)?);
         self.states.get(line).or_else(near).copied()
+    }
+
+    /// 判断位置 `pos` 处的引号是否结束它所在的字符串（光标在字符串内、正停在结束引号之前）。
+    ///
+    /// 所在行的行首状态按 [`Self::peek_state`] 推算，要推算的行数超过 `budget` 时、所在行超过
+    /// [`MAX_LINE_CHARS`] 个字符时返回 `false`。没有编译规则的语言只认双引号，按反斜杠转义计算。
+    pub fn closes_quote(&self, text: &impl Lines, pos: usize, budget: usize) -> bool {
+        let line = text.line_of(pos);
+        let col = pos - text.line_start(line);
+        let content = text.line_content(line);
+        let slice = content.slice();
+        if col >= slice.len_chars() || slice.len_chars() > MAX_LINE_CHARS {
+            return false;
+        }
+        let at = slice.char_to_byte(col);
+        let source = slice
+            .as_str()
+            .map_or_else(|| Cow::Owned(slice.to_string()), Cow::Borrowed);
+        let bytes = source.as_bytes();
+        if !matches!(bytes[at], b'"' | b'\'' | b'`') {
+            return false;
+        }
+        if let Some(index) = self.language.compiled {
+            let Some(state) = self.peek_state(text, line, budget) else {
+                return false;
+            };
+            return dfa::closes_quote(index, &source, state, at);
+        }
+        if bytes[at] != b'"' {
+            return false;
+        }
+        let (mut quoted, mut escaped) = (false, false);
+        for &byte in &bytes[..at] {
+            if byte == b'"' && !escaped {
+                quoted = !quoted;
+            }
+            escaped = byte == b'\\' && !escaped;
+        }
+        quoted && !escaped
     }
 
     /// 丢弃第 `line` 行之后各行行首的状态；在第 `line` 行发生编辑后调用。

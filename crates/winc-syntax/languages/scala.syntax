@@ -7,6 +7,7 @@ comment line "//"
 comment block "/*" "*/" nested
 indent-after "{(["
 editor triple-quotes
+string-prefixes s f raw
 
 keywords keyword
   abstract case catch class def derives do else enum export extends extension final finally for

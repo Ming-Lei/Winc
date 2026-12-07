@@ -345,6 +345,16 @@ impl App {
         Some((x, y))
     }
 
+    /// 返回结果列表的区域、绘制用的滚动量和全部行的高度，供滚动条使用；面板关着时返回 `None`。
+    pub(crate) fn picker_list_extent(&self) -> Option<(Rect, f32, f32)> {
+        if !self.overlays.picker.open {
+            return None;
+        }
+        let list = picker_parts(self, self.picker_rect()).list;
+        let content = self.overlays.picker.hits.len() as f32 * PICKER_ROW;
+        Some((list, self.picker_drawn_scroll(), content))
+    }
+
     /// 返回面板布局完成后的位置；动画期间高度取动画终点的高度。
     ///
     /// 滚动范围按该位置计算，不随动画逐帧变化。
@@ -752,6 +762,9 @@ impl App {
     pub(in crate::app) fn forget_recent(&mut self, gone: &[PathBuf]) {
         if !gone.is_empty() {
             (self.history.files).retain(|path| !gone.iter().any(|gone| path.starts_with(gone)));
+            self.history
+                .pending_recent
+                .retain(|(path, _)| !gone.iter().any(|gone| path.starts_with(gone)));
         }
     }
 
@@ -801,6 +814,21 @@ impl App {
         }
     }
 }
+
+/// 返回位置浮窗标题行 `bar` 右端「在底部显示」按钮的位置。
+pub(crate) fn places_dock_button(bar: Rect) -> Rect {
+    let side = crate::theme::BUTTON_SMALL;
+    Rect::new(
+        bar.right() - PLACES_BUTTON_INSET - side,
+        bar.y + (bar.h - side) / 2.0,
+        side,
+        side,
+    )
+}
+
+/// 位置浮窗标题行中按钮离卡片右边的距离（逻辑像素）：等于按钮在标题行中上下的留白，按钮离
+/// 右边与离上下边一样远。
+const PLACES_BUTTON_INSET: f32 = (crate::theme::BAR_HEIGHT - crate::theme::BUTTON_SMALL) / 2.0;
 
 /// 返回快速打开卡片（或位置浮窗）中结果列表可显示区域的高度（逻辑像素）。
 ///

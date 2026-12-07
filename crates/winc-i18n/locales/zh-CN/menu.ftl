@@ -3,6 +3,16 @@
 menu-edit = 编辑
 menu-emoji-symbols = 表情与符号
 menu-settings = 设置…
+menu-about = 关于 { $name }
+menu-services = 服务
+menu-hide = 隐藏 { $name }
+menu-hide-others = 隐藏其他
+menu-show-all = 全部显示
+menu-quit = 退出 { $name }
+menu-file = 文件
+menu-find = 查找
+menu-view = 视图
+menu-help = 帮助
 menu-install-command = 安装 winc 命令…
 menu-release-notes = 更新日志
 menu-check-updates = 检查更新
@@ -47,6 +57,7 @@ menu-copy-reference-unsaved = 文件尚未保存，无路径可复制
 menu-tool-auto-format-desc = 优先使用项目配置的工具，其次使用已安装的工具
 menu-tool-auto-fix-desc = 仅使用项目配置的修复工具
 menu-tool-not-installed = { $name }（未安装）
+menu-tool-status-unknown = { $name }（安装状态未知）
 
 ## 日志中的提交菜单
 
@@ -99,6 +110,9 @@ menu-compare-with-clipboard = 与剪贴板比较
 menu-compare-selection-with-clipboard = 所选内容与剪贴板比较
 menu-compare-with-saved = 与已保存的版本比较
 menu-compare-with-branch = 与分支比较…
+menu-compare-with-tab = 与「{ $name }」比较
+menu-compare-with-active-tab = 与当前标签比较
+menu-compare-with-other-tab = 与其他标签比较
 menu-download = 下载…
 menu-reveal-in-tree = 在文件树中显示
 menu-tree-collapse-all = 折叠所有目录
@@ -175,6 +189,8 @@ menu-log-interactive-rebase = 从此处交互式变基…
 menu-log-reword = 编辑提交说明…
 menu-log-fixup = 修正到此提交…
 menu-log-squash-into = 压缩到此提交…
+menu-log-squash-commits = 压缩提交…
+menu-log-squash-count = 压缩 { $count } 个提交…
 menu-log-drop-commit = 删除提交…
 menu-log-undo-commit = 撤销提交…
 menu-log-push-up-to = 推送此前所有提交…
@@ -211,6 +227,7 @@ menu-commit-sort-name = 按名称排序
 menu-commit-sort-status = 按状态排序
 menu-commit-view = 显示与排序
 menu-commit-discard-all = 放弃所有更改…
+menu-commit-discard-checked = 放弃已勾选的更改…
 menu-commit-check-all = 全部勾选
 menu-commit-uncheck-all = 全部取消勾选
 menu-commit-commits = 提交
@@ -250,3 +267,7 @@ menu-shortcut-reset = 恢复默认
 
 menu-hex-copy-text = 按文字复制
 menu-hex-go-to = 转到偏移…
+
+menu-clear-recent = 清空最近列表…
+menu-remove-from-recent = 从最近列表中移除
+menu-recent-rename = 重命名…

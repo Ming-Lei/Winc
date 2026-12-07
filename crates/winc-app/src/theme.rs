@@ -478,12 +478,15 @@ impl Palette {
             git_conflict: t.git[3],
             diff_modified: shade(t.git[0], t.card, dark),
             diff_added: shade(t.git[1], t.card, dark),
-            // 删除用中性灰，不随主题的 Git 状态色变红：红色留给合并冲突。
-            diff_deleted: shade(
-                if dark { DELETED_DARK } else { DELETED_LIGHT },
-                t.card,
-                dark,
-            ),
+            // 删除用中性灰，不随主题的 Git 状态色变红：红色留给合并冲突。行号栏标记直接用这种灰：
+            // 灰色没有色相，像彩色标记那样叠淡以后几乎看不出来。
+            diff_deleted: {
+                let gray = if dark { DELETED_DARK } else { DELETED_LIGHT };
+                DiffShade {
+                    mark: gray,
+                    ..shade(gray, t.card, dark)
+                }
+            },
             syntax_text: t.syntax[0],
             syntax_keyword: t.syntax[1],
             syntax_builtin: t.syntax[2],
@@ -853,8 +856,8 @@ pub const SETTINGS_DESC_LINES: usize = 3;
 
 /// 组上方标题行的高度（含与组之间的间距）。
 pub const SETTINGS_TITLE: f32 = 26.0;
-/// 组下方文字按钮（如「添加语言…」）的宽度。
-pub const SETTINGS_LINK_W: f32 = 120.0;
+/// 组下方文字按钮的最小宽度，组更窄时以组宽为准。
+pub const SETTINGS_LINK_MIN_W: f32 = 120.0;
 /// 组下方文字按钮（如「添加语言…」）的高度。
 pub const SETTINGS_LINK_H: f32 = 30.0;
 /// 控件的高度。

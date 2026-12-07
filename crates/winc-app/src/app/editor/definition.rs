@@ -56,6 +56,16 @@ pub enum PlacesKind {
 }
 
 impl PlacesKind {
+    /// 返回放进辅助栏时标签页的名字。
+    pub fn title(self) -> &'static str {
+        match self {
+            PlacesKind::Definitions => t!("editor-places-definitions"),
+            PlacesKind::Usages => t!("editor-places-usages"),
+            PlacesKind::Bookmarks => t!("editor-places-bookmarks"),
+            PlacesKind::Search => t!("workspace-search-dock-tab"),
+        }
+    }
+
     /// 返回卡片右上角显示的数量文字，`n` 为条目数。
     pub fn count(self, n: usize) -> String {
         match self {
@@ -96,6 +106,20 @@ impl Places {
             anchor: 0,
             widest_label: Default::default(),
         }
+    }
+
+    /// 返回还没有条目的书签列表，由调用方按文档的书签填入。
+    pub fn bookmarks() -> Places {
+        Places {
+            kind: PlacesKind::Bookmarks,
+            ..Places::search(String::new(), Vec::new())
+        }
+    }
+
+    /// 换成条目 `items`，其余（种类、名字、来源）不变。
+    pub fn set_items(&mut self, items: Vec<Place>) {
+        self.items = items;
+        self.widest_label = Default::default();
     }
 
     /// 返回全部条目中最宽的「文件名 + 行号」的宽度（逻辑像素），由 `measure` 量出。

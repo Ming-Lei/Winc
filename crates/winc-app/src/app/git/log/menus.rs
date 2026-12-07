@@ -75,6 +75,45 @@ impl App {
         Some(view.commits.get(row)?.oid.clone())
     }
 
+    /// 右键点在日志里选中的一段提交上：返回这一段的提交号，新的在前；点在这一段以外时返回
+    /// `None`（由 [`Self::log_context_target`] 改选被点击的提交）。
+    pub(in crate::app) fn log_range_context_target(
+        &mut self,
+        x: f32,
+        y: f32,
+    ) -> Option<Vec<String>> {
+        if !self.log_active() {
+            return None;
+        }
+        let (LogTarget::Row(row) | LogTarget::Avatar(row)) =
+            crate::layout::hit(&self.hits.log, x, y)?
+        else {
+            return None;
+        };
+        let view = self.log_view()?;
+        let (top, bottom) = view
+            .selected_range()
+            .filter(|(a, b)| (*a..=*b).contains(&row))?;
+        let oids = view.commits[top..=bottom]
+            .iter()
+            .map(|c| c.oid.clone())
+            .collect();
+        self.focus = self.log_focus();
+        Some(oids)
+    }
+
+    /// 选中的一段提交 `oids` 能否压缩：没有别的 Git 操作在进行，日志与提交视图是同一个仓库，
+    /// 而且都在当前分支上。是否在当前分支上连续，读出变基范围时再查（见
+    /// [`App::start_squash_commits`]）。
+    pub(in crate::app) fn log_commits_squashable(&self, oids: &[String]) -> bool {
+        let Some(view) = self.log_view() else {
+            return false;
+        };
+        let actions = self.log_commit_actions(oids.first().map_or("", String::as_str), true);
+        let same = self.active_log_root() == self.git.root.as_deref();
+        actions.enabled && same && oids.iter().all(|oid| view.on_head(oid) != Some(false))
+    }
+
     /// 提交号是 `oid` 的提交：`in_log` 时在显示着的日志里找，否则在提交视图的提交历史里找。
     pub(in crate::app) fn log_commit(&self, oid: &str, in_log: bool) -> Option<Commit> {
         if !in_log {

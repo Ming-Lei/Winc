@@ -1125,6 +1125,9 @@ impl Git {
 
     /// 发布当前分支：推到远程 `remote` 上同名的分支，并设为上游（`push -u`）。
     ///
+    /// `remote` 配置了对应当前分支的推送的引用（`remote.<名字>.push`，例如代码评审的
+    /// `refs/for/<分支>`）时按它推送，不设上游（见 [`Git::push_destination`]）。
+    ///
     /// # Errors
     ///
     /// `remote` 以 `-` 开头、`git` 报错（被拒绝、需要认证）时返回原因。
@@ -1135,6 +1138,10 @@ impl Git {
         if remote.starts_with('-') {
             return Err(winc_i18n::t!("git-push-no-remote").to_owned());
         }
+        if let Some(target) = self.configured_push(root, remote, &Cancel::default()) {
+            let spec = format!("HEAD:{target}");
+            return self.operate(root, &["push", "--end-of-options", remote, &spec]);
+        }
         self.operate(
             root,
             &["push", "--set-upstream", "--end-of-options", remote, "HEAD"],
@@ -1143,6 +1150,9 @@ impl Git {
 
     /// 把 `head`（`HEAD` 或一个提交号）推送到远程 `remote` 的分支 `branch`；`tags` 为真时一并
     /// 推送全部标签，`track` 为真时把它设为上游。
+    ///
+    /// `branch` 以 `refs/` 开头时是完整的引用名，按原样推送：代码评审服务以推到
+    /// `refs/for/<目标分支>` 表示提交评审。
     ///
     /// # Errors
     ///
@@ -1158,7 +1168,10 @@ impl Git {
         if remote.starts_with('-') || branch.starts_with('-') {
             return Err(winc_i18n::t!("git-push-no-remote").to_owned());
         }
-        let spec = format!("{head}:refs/heads/{branch}");
+        let spec = match branch.starts_with("refs/") {
+            true => format!("{head}:{branch}"),
+            false => format!("{head}:refs/heads/{branch}"),
+        };
         let mut args = vec!["push"];
         if tags {
             args.push("--tags");

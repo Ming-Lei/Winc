@@ -74,6 +74,8 @@ pub struct Editing {
     pub surround: String,
     /// `editor` 指令的各项。
     pub flags: Vec<String>,
+    /// 引号前可用的字符串前缀。
+    pub string_prefixes: Vec<String>,
     /// 长括号注释的前缀（`--[[`）。
     pub long_bracket_comments: Option<String>,
 }
@@ -257,6 +259,19 @@ pub fn parse_text(path: &Path, text: &str) -> Result<Def, String> {
             "indent-unit" => def.editing.indent_unit = Some(one()?),
             "surround" => def.editing.surround = one()?,
             "editor" => def.editing.flags.extend(rest.iter().cloned()),
+            "string-prefixes" => {
+                // 前缀是 ASCII 字母开头的字母和数字（`u8`），与编辑器判断引号前的单词一致。
+                let valid = |prefix: &String| {
+                    prefix.starts_with(|c: char| c.is_ascii_alphabetic())
+                        && prefix.bytes().all(|b| b.is_ascii_alphanumeric())
+                };
+                if rest.is_empty() || !rest.iter().all(valid) {
+                    return Err(format!(
+                        "{at}: expected prefixes of ASCII letters and digits"
+                    ));
+                }
+                def.editing.string_prefixes.extend(rest.iter().cloned());
+            }
             "long-bracket-comments" => def.editing.long_bracket_comments = Some(one()?),
             "comment" => match rest {
                 [kind, open] if kind == "line" => def.line_comments.push(open.clone()),

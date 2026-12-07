@@ -89,6 +89,8 @@ pub struct TabBar {
     pub revealed: Option<DocumentId>,
     /// 按住的标签的拖动状态。
     pub drag: Option<TabDrag>,
+    /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
+    pub save_into: Option<std::path::PathBuf>,
     /// 正在滑动的标签。
     pub slides: Vec<TabSlide>,
     /// 刚关掉、正在原地淡出的标签（右边的标签同时滑过来补上它的位置）。
@@ -165,14 +167,16 @@ impl App {
         self.open_file(path, false, true);
     }
 
-    /// 从窗口外打开了文件 `path`（命令行、文件管理器、程序坞、拖入、「打开」面板）：记入最近
-    /// 打开的文件；目录不记。
+    /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
+    /// `path`：立即记入最近打开的文件；目录不记。
     pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
         let path = self.editor.document_path(path);
         if self.is_folder(&path) || !self.may_be_file(&path) {
             return;
         }
-        self.update_state(move |state| state.remember_file(&path));
+        (self.history.pending_recent).retain(|(file, _)| *file != path);
+        let time = super::recent::recent_time();
+        self.update_state(move |state| state.remember_file(&path, time));
     }
 
     /// 在预览标签中打开文件 `path`。
@@ -206,6 +210,7 @@ impl App {
     pub(in crate::app) fn keep_tab(&mut self, index: usize) {
         if self.preview_index() == Some(index) {
             self.preview_tab = None;
+            self.queue_recent_file(index);
             self.request_redraw();
         }
     }
@@ -291,8 +296,12 @@ impl App {
         }
 
         let replace = self.preview_index();
-        if replace.is_none() {
-            self.preview_tab = None;
+        if replace.is_none()
+            && let Some(id) = self.preview_tab.take()
+            && let Some(index) = self.editor.index_of(id)
+            && self.editor.documents[index].history.has_changes()
+        {
+            self.queue_recent_file(index);
         }
         let startup = self.startup_file_index();
         self.auto_save_active();
@@ -322,6 +331,9 @@ impl App {
         self.make_room_for_editor();
         self.focus = Focus::Editor;
         self.note_recent_file();
+        if let Some(active) = self.editor.active {
+            self.queue_recent_file(active);
+        }
         self.relayout();
         self.auto_reveal_active();
         self.announce_readonly();
@@ -362,6 +374,10 @@ impl App {
             }
         };
         self.history.files.iter_mut().for_each(relocate);
+        self.history
+            .pending_recent
+            .iter_mut()
+            .for_each(|(path, _)| relocate(path));
         self.history
             .closed
             .iter_mut()
@@ -1035,6 +1051,7 @@ impl App {
                 self.lsp_saved(id);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
+                self.config_file_saved(id);
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
@@ -1049,7 +1066,7 @@ impl App {
                         .editor
                         .workspace
                         .as_ref()
-                        .is_some_and(|ws| ws.sort_order() == winc_config::TreeSortOrder::Modified)
+                        .is_some_and(|ws| ws.listing().metadata())
                 {
                     self.rescan_tree_paths(std::slice::from_ref(&path));
                 }

@@ -7,17 +7,12 @@ use std::ops::Range;
 use winc_preview::markdown::paragraph::{self, Kind};
 
 use super::*;
+use crate::app::preview::{PARAGRAPH_LOOK, line_text};
 
 impl App {
     /// 当前标签是否在编辑 Markdown：可以修改的 Markdown 文件，显示着源代码，或者是可编辑的预览。
     pub(crate) fn markdown_writing(&self) -> bool {
-        self.markdown_live()
-            || self.editor.active().is_some_and(|d| {
-                d.preview_kind() == Some(PreviewKind::Markdown)
-                    && d.edits_text()
-                    && d.readonly_reason().is_none()
-                    && d.preview_mode() != PreviewMode::Preview
-            })
+        self.markdown_live() || self.writes_source(PreviewKind::Markdown)
     }
 
     /// 是否淡化光标所在段落以外的文字（专注模式，`markdown.focusMode`）。
@@ -256,6 +251,9 @@ impl App {
 
 /// 光标 `at`（字符位置）所在的段落：前后到空行为止的首行和末行，各方向最多看
 /// [`PARAGRAPH_LOOK`] 行。
+///
+/// 表格的各行之间没有空行：光标在表格中时只取它所在的一行。段中有表头下面那一行（`|---|`）
+/// 即为表格，表头之前的行仍是段落；只看原文，不依赖解析结果，输入快于后台解析时也正确。
 pub(crate) fn paragraph_lines(rope: &ropey::Rope, at: usize) -> (usize, usize) {
     let line = rope.char_to_line(at.min(rope.len_chars()));
     let blank = |l: usize| line_text(rope, l).trim().is_empty();
@@ -270,7 +268,20 @@ pub(crate) fn paragraph_lines(rope: &ropey::Rope, at: usize) -> (usize, usize) {
     let last = (line + 1..lines.min(line + 1 + PARAGRAPH_LOOK))
         .find(|&l| blank(l))
         .map_or((lines - 1).min(line + PARAGRAPH_LOOK), |l| l - 1);
-    (first, last)
+    // 引用中的表格去掉行首的 `>` 再判断。
+    let delimiter = |l: usize| {
+        let text = line_text(rope, l);
+        let mut rest = text.trim_start();
+        while let Some(inner) = rest.strip_prefix('>') {
+            rest = inner.trim_start();
+        }
+        winc_preview::markdown::cells::is_delimiter(rest)
+    };
+    match (first + 1..=last).find(|&l| delimiter(l)) {
+        Some(d) if line + 1 >= d => (line, line),
+        Some(d) => (first, d - 2),
+        None => (first, last),
+    }
 }
 
 impl App {
@@ -346,15 +357,6 @@ impl App {
             doc.amend(transaction);
         }
     }
-}
-
-/// 找段落的边界时往前、往后各看多少行：很长的一段不再找下去。
-const PARAGRAPH_LOOK: usize = 500;
-
-/// 第 `line` 行的文字，不含换行符。
-pub(super) fn line_text(rope: &ropey::Rope, line: usize) -> String {
-    let text = rope.line(line).to_string();
-    text.trim_end_matches(['\n', '\r']).to_owned()
 }
 
 /// 第 `line` 行换行符之前的位置（字符）。

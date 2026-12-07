@@ -19,7 +19,7 @@ pub const MAGIC: [u8; 8] = *b"winc-pty";
 /// 协议版本号。
 ///
 /// 消息的格式每变化一次加一。
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 /// 一条消息的长度上限（字节，64 MiB）。
 ///
 /// 超过上限的消息视为对方出错并断开连接，避免一个错误的长度使对端分配数 GB 内存。
@@ -177,7 +177,8 @@ impl Marks {
 ///
 /// 宽字符的后半格和组合字符都不单独出现在 `text` 中：宽字符占两格，组合字符跟在前一个字符之后
 /// 且不占格（宽度见 [`crate::term::width::char_width`]）。非软换行的行去掉行尾默认样式的空格，
-/// 软换行的行保留全部格子，重排时逐格拼回。
+/// 软换行的行保留全部格子，重排时逐格拼回；回滚缓冲留在原处改尺寸时（见
+/// [`crate::Terminal::resize_keeping_history`]），在屏幕分界处断开的那一行只保留到最后一个字。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Line {
     /// 这一行的文字。
@@ -498,6 +499,10 @@ pub enum ToHelper {
         /// 不为空时，程序退出后辅助进程在终端里写入命令结束标记（OSC 133 `D`，带退出码），
         /// `banner` 中开始的命令块随之结束。
         banner: Vec<u8>,
+        /// 上次的输出：程序启动前先写进终端，不经过程序，也不开始命令块；为空时不写。
+        replay: Vec<u8>,
+        /// 保存最近输出的文件：收到 [`ToHelper::Record`] 或主程序退出时写入；为 `None` 时不保存。
+        record: Option<Vec<u8>>,
     },
     /// 写进伪终端的字节（按键已经编码好）。
     Input {
@@ -537,6 +542,15 @@ pub enum ToHelper {
     Clear {
         /// 标签号。
         tab: u16,
+    },
+    /// 保存终端最近的输出（`Spawn` 的 `record`）：`save` 为真时立即写进文件，终端随后关闭、以后
+    /// 恢复；为假时删掉文件，以后也不再保存（用户关掉了这个终端或关闭了保存）。没给文件时什么
+    /// 也不做。
+    Record {
+        /// 标签号。
+        tab: u16,
+        /// 写入还是删掉。
+        save: bool,
     },
     /// 关闭一个终端：挂断它的进程组。
     Close {

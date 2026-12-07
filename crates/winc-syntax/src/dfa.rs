@@ -4,6 +4,10 @@
 //! 语言首次使用时解压，不做任何编译。跨行的模式栈驻留成编号，存在 [`LineState::Compiled`] 中。
 
 pub mod format;
+mod quote;
+
+use quote::QuoteProbe;
+pub(crate) use quote::closes_quote;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -681,7 +685,7 @@ pub(crate) fn scan(index: u8, line: &str, state: LineState) -> LineState {
     if state == LineState::Normal && lang(index).is_some_and(|l| l.line_local) {
         return LineState::Normal;
     }
-    run(index, line, state, None)
+    run(index, line, state, None, None)
 }
 
 /// 对一行做词法分析，`tokens` 按字符偏移存放本行的 token。
@@ -697,7 +701,7 @@ pub(crate) fn highlight(
     }
     RAW.with_borrow_mut(|raw| {
         raw.clear();
-        let next = run(index, line, state, Some(raw));
+        let next = run(index, line, state, Some(raw), None);
         // 嵌入的代码按各自语言的角色规则推断。
         for part in raw.chunk_by_mut(|a, b| a.lang == b.lang) {
             if let Some(lang) = lang(part[0].lang) {
@@ -771,8 +775,10 @@ fn is_literal(frame: Frame) -> bool {
 struct Scan<'a, 'o> {
     /// 这一行的字节。
     bytes: &'a [u8],
-    /// 接收 token 的缓冲；为 `None` 时只推算状态。
+    /// 接收 token 的缓冲；为 `None` 时不记 token。
     out: Option<&'o mut Vec<Raw>>,
+    /// 要判断是否结束字符串的引号；为 `None` 时不判断。
+    quote: Option<&'o mut QuoteProbe>,
     /// 本行内进入的模式各自第一个 token 的下标，退出时把其间的 token 记为一组。
     groups: Vec<usize>,
     /// 前一个有意义的 token 是否为值。
@@ -806,13 +812,21 @@ fn push_raw(
     }
 }
 
-/// 分析一行，`out` 为 `None` 时只推算状态。
-fn run(index: u8, line: &str, state: LineState, out: Option<&mut Vec<Raw>>) -> LineState {
+/// 分析一行，返回下一行行首的状态；`out` 接收 token，`quote` 判断一个引号是否结束字符串，两者
+/// 都为 `None` 时只推算状态。
+fn run<'o>(
+    index: u8,
+    line: &str,
+    state: LineState,
+    out: Option<&'o mut Vec<Raw>>,
+    quote: Option<&'o mut QuoteProbe>,
+) -> LineState {
     let bytes = line.as_bytes();
     let len = bytes.len();
     let mut scan = Scan {
         bytes,
         out,
+        quote,
         groups: Vec::new(),
         value: false,
         stack: Stack::decode(index, state),
@@ -928,6 +942,13 @@ impl Scan<'_, '_> {
             &mut self.stack,
             |s, e, k| push_raw(out, (s, e), (k, false), l),
         );
+        if mode.kind == format::STRING
+            && self.stack.len < depth
+            && let Some(quote) = &mut self.quote
+        {
+            let line = mode.flags & mode_flags::DELIM_LINE != 0;
+            quote.delimiter_ended(self.bytes, (pos, limit, next), d.len(), line);
+        }
         group(
             &mut self.groups,
             self.out.as_deref_mut(),
@@ -992,9 +1013,22 @@ impl Scan<'_, '_> {
             self.update_value(rule, kind, bytes[end - 1]);
             let matched = &bytes[pos..end];
             pos = end;
+            if let Some(quote) = &mut self.quote
+                && rule.action == action::NONE
+                && kind == format::STRING
+                && mode.kind != format::STRING
+            {
+                quote.whole_string(bytes, start, end);
+            }
             if rule.action != action::NONE {
                 let depth = self.stack.len;
                 act(lang, l, rule, (matched, start), &mut self.stack);
+                if mode.kind == format::STRING
+                    && self.stack.len < depth
+                    && let Some(quote) = &mut self.quote
+                {
+                    quote.popped(start, end);
+                }
                 group(
                     &mut self.groups,
                     self.out.as_deref_mut(),

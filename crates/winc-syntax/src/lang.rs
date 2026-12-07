@@ -21,7 +21,8 @@ pub struct Language {
     pub file_names: &'static [&'static str],
     /// 按文件名开头识别的文件（例如 `Dockerfile.` 对应 `Dockerfile.dev`），区分大小写。
     ///
-    /// 优先于扩展名：`Dockerfile.dev` 的扩展名 `dev` 不对应任何语言。
+    /// 只在扩展名认不出时使用：`Dockerfile.dev` 的扩展名 `dev` 不对应任何语言，而
+    /// `Dockerfile.md` 是 Markdown 文档。
     pub name_prefixes: &'static [&'static str],
     /// 首行 `#!` 中的解释器名（例如 `python`、`bash`），用于识别没有扩展名的脚本。
     ///
@@ -43,6 +44,8 @@ pub struct Language {
     pub backtick_string: bool,
     /// 是否支持三引号字符串（文档字符串）。
     pub triple_quotes: bool,
+    /// 可以直接接起始引号的字符串前缀（`f`、`u8`）：ASCII 字母开头的字母和数字，不区分大小写。
+    pub string_prefixes: &'static [&'static str],
     /// 长注释的开头（Lua 的 `--[[`、`CMake` 的 `#[[`），用于提取符号的说明；不支持时为 `None`。
     pub long_brackets: Option<&'static str>,
     /// 是否自动配对中文标点（`「」`、`《》` 等），用于文档类语言。
@@ -223,6 +226,7 @@ const DEFAULT: Language = Language {
     single_quote_string: false,
     backtick_string: false,
     triple_quotes: false,
+    string_prefixes: &[],
     long_brackets: None,
     cjk_pairs: false,
     names_in_strings: false,
@@ -302,6 +306,13 @@ pub(crate) fn fence_language(info: &str) -> Option<u8> {
     u8::try_from(index).ok()
 }
 
+/// 返回 Markdown 代码块信息字符串 `info` 指明的语言；认不出时返回 `None`。
+///
+/// 取信息字符串的第一个单词，依次按语言 id 或名字、常用写法（如 `golang`、`pwsh`）、扩展名查找。
+pub fn fence(info: &str) -> Option<&'static Language> {
+    language_at(fence_language(info)?)
+}
+
 /// 返回 [`languages`] 中下标为 `index` 的语言；超出范围时返回 `None`。
 pub(crate) fn language_at(index: u8) -> Option<&'static Language> {
     languages().get(usize::from(index)).copied()
@@ -337,7 +348,7 @@ fn extension(file_name: &str) -> Option<String> {
     (!stem.is_empty() && !extension.is_empty()).then(|| extension.to_ascii_lowercase())
 }
 
-/// 按文件名识别语言：先按内置规则依次匹配完整文件名、文件名开头和扩展名（不区分大小写），
+/// 按文件名识别语言：先按内置规则依次匹配完整文件名、扩展名（不区分大小写）和文件名开头，
 /// 认不出时按用户为扩展名指定的语言（见 [`set_extension_languages`]）。
 ///
 /// 都认不出时返回纯文本的规则。
@@ -358,13 +369,6 @@ fn builtin(file_name: &str) -> Option<&'static Language> {
     if let Some(language) = languages()
         .iter()
         .find(|l| l.file_names.contains(&file_name))
-    {
-        return Some(language);
-    }
-
-    if let Some(language) = languages()
-        .iter()
-        .find(|l| l.name_prefixes.iter().any(|p| file_name.starts_with(p)))
     {
         return Some(language);
     }
@@ -391,7 +395,10 @@ fn builtin(file_name: &str) -> Option<&'static Language> {
         }
     }
 
-    None
+    languages()
+        .iter()
+        .copied()
+        .find(|l| l.name_prefixes.iter().any(|p| file_name.starts_with(p)))
 }
 
 /// 按文件名识别语言，认不出时再按首行 `first_line` 的 `#!` 行识别解释器（见

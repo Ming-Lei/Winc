@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
+use crate::app::git::PushPreview;
 use winc_editor::git::unique_dir;
 use winc_i18n::t;
 
@@ -49,8 +50,8 @@ pub(crate) enum FormKind {
     LogPath,
     /// 手动添加仓库：输入仓库中一个目录的路径，绝对路径或相对于打开的目录。
     AddRepository,
-    /// 给窗口中的这组目录起名。
-    RenameGroup,
+    /// 为指定的最近目录或项目设置别名。
+    RenameGroup(PathBuf),
     /// 交互式变基。
     Rebase(Box<RebaseForm>),
     /// 连接远端主机：主机、端口，见 [`crate::app::remote`]。
@@ -113,7 +114,7 @@ impl FormKind {
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
             FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
-            FormKind::RenameGroup => Some(QuestionView::rename_group()),
+            FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
@@ -197,23 +198,26 @@ impl App {
         self.open_form_dialog(FormKind::Branch { at }, from);
     }
 
-    /// 打开推送对话框：`subjects` 是待推送的提交的标题，`total` 是提交数。
+    /// 打开推送对话框，列出 `preview` 中会送出的提交。
     ///
-    /// 远程和目标分支先填上游（发布时是选出的远程和同名分支），键盘焦点在主按钮上，回车即推送。
-    pub(in crate::app) fn open_push_dialog(
-        &mut self,
-        intent: PushIntent,
-        subjects: Vec<String>,
-        total: usize,
-    ) {
+    /// 远程和目标先填实际推到的目标（远程配置了推送的引用时，例如代码评审的 `refs/for/<分支>`），
+    /// 其次是上游，发布时是选出的远程和同名分支；键盘焦点在主按钮上，回车即推送。
+    pub(in crate::app) fn open_push_dialog(&mut self, preview: PushPreview) {
         if self.overlays.form_dialog.is_some() {
             return;
         }
+        let PushPreview {
+            intent,
+            subjects,
+            total,
+            destination,
+        } = preview;
         let (branch, tracked) = self.current_tracking();
-        let (remote, target) = match (&intent, tracked) {
-            (PushIntent::Publish(remote), _) => (remote.clone(), branch.clone()),
-            (_, Some(tracked)) => tracked,
-            (_, None) => (String::new(), branch.clone()),
+        let (remote, target) = match (&intent, destination, tracked) {
+            (_, Some(destination), _) => destination,
+            (PushIntent::Publish(remote), None, _) => (remote.clone(), branch.clone()),
+            (_, None, Some(tracked)) => tracked,
+            (_, None, None) => (String::new(), branch.clone()),
         };
         let commits = Some((subjects, total));
         self.show_transfer_dialog(Direction::Push(intent), branch, (remote, target), commits);
@@ -414,7 +418,7 @@ impl App {
             Some(FormKind::Connect) => {
                 DialogLayout::connect_form(window, dialog.map_or(0.0, confirm_shown))
             }
-            Some(FormKind::Rebase(form)) if form.reword => DialogLayout::reword(window),
+            Some(FormKind::Rebase(form)) if form.message_only() => DialogLayout::reword(window),
             Some(FormKind::Rebase(form)) => {
                 DialogLayout::rebase(window, form.rows.len(), form.pushed > 0)
             }
@@ -486,7 +490,7 @@ impl App {
                     dir: None,
                 }
             }
-            FormKind::RenameGroup => FormPlan {
+            FormKind::RenameGroup(_) => FormPlan {
                 problem: None,
                 problem_in: None,
                 confirm: t!("workspace-group-rename-button"),
@@ -706,10 +710,10 @@ impl App {
             self.compare_log_with_revision(commit, revision);
             return;
         }
-        if matches!(dialog.kind, FormKind::RenameGroup) {
-            let name = dialog.name.text().to_owned();
+        if let FormKind::RenameGroup(folder) = &dialog.kind {
+            let (folder, name) = (folder.clone(), dialog.name.text().to_owned());
             self.close_form_dialog();
-            self.rename_group(&name);
+            self.rename_recent(folder, name);
             return;
         }
         if matches!(dialog.kind, FormKind::AddRepository) {
@@ -752,7 +756,7 @@ impl App {
             | FormKind::Connect
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
-            | FormKind::RenameGroup
+            | FormKind::RenameGroup(_)
             | FormKind::LogPath
             | FormKind::AddRepository => {}
             FormKind::Clone(_) => self.submit_clone(),
@@ -817,7 +821,7 @@ impl App {
         let plan = self.form_plan(dialog);
         if let FormKind::Rebase(form) = &dialog.kind {
             let mut order = Vec::new();
-            if !form.reword {
+            if !form.message_only() {
                 order.push(DialogPart::RebaseList);
             }
             if form.rewording() {

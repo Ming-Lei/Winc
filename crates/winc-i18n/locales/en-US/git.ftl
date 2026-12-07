@@ -386,7 +386,7 @@ git-commit-hint-subject = Subject { $count }/{ $limit }
 git-commit-hint-blank-line = Blank line after subject
 git-generate = Generate Commit Message
 git-generate-stop = Stop Generating
-git-generate-off = Turn on “AI Commit Messages” in Settings first
+git-generate-off = Turn on “Generate Commit Messages” on the AI page of Settings first
 git-generate-unset = Enter a model on the AI page of Settings first
 git-generate-nothing = Select the changes to commit first
 git-generate-failed = Couldn’t generate the commit message: { $error }
@@ -404,6 +404,22 @@ git-commit-reformatted = { $count ->
 git-commit-reformat-failed = { $count ->
     [one] Couldn’t reformat 1 file; committed it as is
    *[other] Couldn’t reformat { $count } files; committed them as is
+}
+git-commit-fixed = { $count ->
+    [one] Fixed 1 file before committing
+   *[other] Fixed { $count } files before committing
+}
+git-commit-fix-failed = { $count ->
+    [one] Couldn’t fix 1 file; committed it as is
+   *[other] Couldn’t fix { $count } files; committed them as is
+}
+git-commit-fixed-reformatted = { $count ->
+    [one] Fixed and reformatted 1 file before committing
+   *[other] Fixed and reformatted { $count } files before committing
+}
+git-commit-fix-reformat-failed = { $count ->
+    [one] Couldn’t fix or reformat 1 file; committed it as is
+   *[other] Couldn’t fix or reformat { $count } files; committed them as is
 }
 git-undo-commit-confirm = Undo the last commit?
 git-undo-commit-confirm-detail = The changes in “{ $subject }” stay staged, and its message returns to the commit box.
@@ -465,6 +481,7 @@ git-undo-commit-done = Undid commit { $oid }; its changes are staged
 git-undo-commit-done-in = Undid commit { $oid } in “{ $name }”
 git-undo-commit-failed = Couldn’t undo the commit: { $error }
 git-commit-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially committed
+git-discard-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially discarded
 git-rollback-nothing-unstaged = No unstaged changes to roll back
 git-stage-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially staged
 git-stage-failed = Couldn’t update the staging area: { $error }
@@ -481,6 +498,8 @@ git-rollback-confirm-detail = Tracked files are restored to the last commit, and
 git-rollback-confirm-detail-remote = Tracked files are restored to the last commit, and untracked files are deleted and can’t be restored.
 git-rollback-confirm-detail-index = Unstaged changes in tracked files are discarded and staged changes are kept; untracked files are moved to the { common-trash }.
 git-rollback-confirm-detail-index-remote = Unstaged changes in tracked files are discarded and staged changes are kept; untracked files are deleted and can’t be restored.
+git-discard-checked-detail = Checked changes are discarded and unchecked changes are kept; untracked files are moved to the { common-trash }.
+git-discard-checked-detail-remote = Checked changes are discarded and unchecked changes are kept; untracked files are deleted and can’t be restored.
 git-rollback-confirm-button = Roll Back
 git-rollback-file-failed = Couldn’t roll back “{ $name }”: { $error }
 git-rollback-done = { $count ->
@@ -636,6 +655,7 @@ git-commit-button-finish-revert = Finish Revert
 
 git-log-filter-placeholder = Filter by message or hash
 git-log-filter-placeholder-key = Filter by message or hash ({ $key })
+git-log-branch-search-placeholder = Branch or tag
 git-log-all-branches = All Branches
 git-log-local-branches = Local Branches
 git-log-remote-branches = Remote Branches
@@ -904,6 +924,12 @@ git-reword-commit = Commit
 git-reword-message = Message
 git-reword-button = Save
 git-reword-pushed-warning = This commit is already pushed; you’ll need to force push after saving
+git-squash-title = Squash Commits
+git-squash-count = { $count } commits
+git-squash-button = Squash
+git-squash-pushed-warning = Some of these commits are already pushed; you’ll need to force push after squashing
+git-squash-not-consecutive = Only consecutive commits on the current branch can be squashed
+git-op-squash = squashing commits
 git-op-reword = editing the commit message
 git-op-drop-commit = dropping commit { $commit }
 git-drop-commit-confirm = Drop “{ $subject }”?
@@ -918,6 +944,8 @@ git-merge-three-pane = Three-Way
 git-merge-panes-not-utf8 = Can’t show a three-way merge for “{ $name }”: the file isn’t UTF-8
 git-merge-close-three-pane = Exit Three-Way
 git-merge-side-result = Result
+git-merge-review-parent = Parent · { $commit }
+git-merge-review-result = Merge Result
 git-rebase-hint = ↑↓ select · { $alt }↑↓ move · P R E S F D set action
 git-merge-conflict-title = Conflict { $index } of { $count }
 git-merge-edit-conflict = Edit Manually

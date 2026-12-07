@@ -2,6 +2,7 @@
 
 use super::*;
 
+use crate::app::PICKER_ROW;
 use crate::app::scroll::{ScrollTarget, set_scroll_line};
 
 impl App {
@@ -56,6 +57,9 @@ impl App {
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
         if self.overlays.form_dialog.is_some() {
             if self.picker_chooses_form_base() {
+                if let Drag::Scrollbar { bar, grab } = self.pointer.drag {
+                    self.drag_list_scrollbar(bar, y, grab);
+                }
                 self.set_hover(self.hover_at(x, y));
                 self.update_cursor_icon();
                 if self.pointer.drag == Drag::Field
@@ -193,6 +197,18 @@ impl App {
                 }
             }
             Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
+            Drag::AuxTab { tab, from, moving } => {
+                // 拖出一小段距离后才算拖动，点击标签不受影响。
+                let far = (x - from.0).abs().max((y - from.1).abs()) > 4.0;
+                if !moving && far {
+                    self.pointer.drag = Drag::AuxTab {
+                        tab,
+                        from,
+                        moving: true,
+                    };
+                }
+                self.request_redraw();
+            }
             Drag::GitPanelDivider { start, size } => self.drag_git_panel(size - (y - start)),
             Drag::TerminalDivider { dock, start, size } => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
@@ -236,7 +252,7 @@ impl App {
                 state.maximized = was;
                 state.grow = grow;
                 if snap && !was {
-                    self.focus_terminal_dock(dock);
+                    self.focus_maximized_dock(dock);
                 }
                 self.set_terminal_maximized(dock, snap);
                 self.relayout();
@@ -245,15 +261,18 @@ impl App {
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
             Drag::TerminalGroupSplit { index } => self.drag_terminal_group_split(index, (x, y)),
-            Drag::SplitDivider {
-                start_x,
-                start_left,
-            } => {
-                // 比例按分栏前编辑区的总宽度计算，排版时再限制在两侧的最小宽度之间。
-                let total = self.layout.editor.w + self.layout.split.w + 1.0;
+            Drag::SplitDivider { start, first } => {
+                // 比例按分栏前编辑区的总宽度（上下分栏为总高度）计算，排版时再限制在两边的最小
+                // 尺寸之间。
+                let (l, vertical) = (&self.layout, self.split_position().vertical());
+                let (total, at) = if vertical {
+                    (l.editor.h + l.split.h + 1.0, y)
+                } else {
+                    (l.editor.w + l.split.w + 1.0, x)
+                };
                 if total > 0.0 {
-                    let left = start_left + (x - start_x);
-                    self.preview.split_share = Some((left / total).clamp(0.0, 1.0));
+                    let first = first + (at - start);
+                    self.preview.split_share = Some((first / total).clamp(0.0, 1.0));
                     self.relayout();
                     self.request_redraw();
                 }
@@ -324,6 +343,10 @@ impl App {
 
                 self.request_redraw();
             }
+            Drag::Scrollbar {
+                bar: bar @ (Scrollbar::Picker | Scrollbar::SearchResults),
+                grab,
+            } => self.drag_list_scrollbar(bar, y, grab),
             Drag::Scrollbar {
                 bar: Scrollbar::Panel,
                 grab,
@@ -524,6 +547,26 @@ impl App {
             // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
             Drag::None | Drag::SettingsCard { .. } => {}
         }
+    }
+
+    /// 拖动结果列表 `bar`（选择面板或「在文件中查找」）的滑块，选中项不变。
+    fn drag_list_scrollbar(&mut self, bar: Scrollbar, y: f32, grab: f32) {
+        let Some((list, _, content)) = self.list_extent(bar) else {
+            return;
+        };
+        let Some(thumb) = scrollbar_thumb(list, 0.0, content) else {
+            return;
+        };
+        let scroll = scroll_for_thumb(list.y, list.h, thumb.h, y, grab, content - list.h);
+        match bar {
+            // 位置浮窗只显示完整的行（见 `step_places`）。
+            Scrollbar::Picker if self.overlays.picker.places.is_some() => {
+                self.overlays.picker.scroll = (scroll / PICKER_ROW).round() * PICKER_ROW;
+            }
+            Scrollbar::Picker => self.overlays.picker.scroll = scroll,
+            _ => self.search_dialog.scroll = scroll,
+        }
+        self.request_redraw();
     }
 
     /// 处理拖选：鼠标拖到编辑区上下边缘之外时自动滚动。

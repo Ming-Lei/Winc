@@ -7,6 +7,7 @@ comment line "#"
 comment block "#=" "=#" nested
 indent-after "{(["
 editor triple-quotes
+string-prefixes r b raw
 
 keywords keyword
   baremodule begin break catch const continue do else elseif end export finally for function

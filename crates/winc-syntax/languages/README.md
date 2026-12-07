@@ -54,8 +54,9 @@ mode raw kind string until-delim         # 延续到动态定界符
 
 **编辑元数据**：`name-chars`、`name-sigils`、`name-suffixes`（名字中间、开头、末尾可以有的字符），
 `indent-after`（行末是这些字符时回车多缩进）、`tag-indent`（开始标签之后多缩进）、`indent-unit`，
-`surround`（包围选区的字符），`long-bracket-comments`（长注释的开头），`ignore-case`（关键字与名字
-不区分大小写），`editor` 之后列出 `single-quotes`、`backticks`、`triple-quotes`（引号的自动配对）、
+`surround`（包围选区的字符），`long-bracket-comments`（长注释的开头），`string-prefixes`（可以直接
+接起始引号的字符串前缀，如 `f`、`rb`，不区分大小写），`ignore-case`（关键字与名字不区分大小写），
+`editor` 之后列出 `single-quotes`、`backticks`、`triple-quotes`（引号的自动配对）、
 `cjk-pairs`（中文标点的自动配对）、`names-in-strings`（字符串中的名字算作用法）。
 
 **类别**：`text skip word keyword builtin type string escape number comment function decorator

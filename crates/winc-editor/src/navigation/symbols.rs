@@ -472,7 +472,7 @@ fn long_bracket_left_open(content: &str, comment: &str) -> Option<String> {
 }
 
 /// 是否是 C 系语言（C、C++、Objective-C）。
-fn is_c_family(language: &Language) -> bool {
+pub(super) fn is_c_family(language: &Language) -> bool {
     matches!(language.id, "c" | "cpp" | "objective-c" | "objective-cpp")
 }
 

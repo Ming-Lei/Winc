@@ -43,14 +43,16 @@ impl App {
             || old.status_bar != new.status_bar;
         let compact = old.compact_folders != new.compact_folders;
         let tree_sort_order = old.tree_sort_order != new.tree_sort_order;
+        let tree_details = old.tree_show_details != new.tree_show_details;
         let exclude = old.files_exclude != new.files_exclude;
         let diff_layout = old.diff_inline != new.diff_inline;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
         let staging_view = old.git_staging_area != new.git_staging_area;
         let combined_view = old.git_combined_diff != new.git_combined_diff;
+        let language = old.language != new.language;
         // 窗口字体同步。
-        let glyph_language = old.language != new.language
-            && crate::set_locale(new.language.unwrap_or_default().resolve());
+        let glyph_language =
+            language && crate::set_locale(new.language.unwrap_or_default().resolve());
         let git = old.git_enabled != new.git_enabled;
         let git_program = old.git_path != new.git_path;
         let scan_depth = old.repository_scan_depth != new.repository_scan_depth;
@@ -62,9 +64,13 @@ impl App {
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
         let stop_terminal =
             old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
+        let stop_outputs = old.terminal_restore_output != new.terminal_restore_output
+            && new.terminal_restore_output == Some(false);
         let stop_remote =
             old.remote_enabled != new.remote_enabled && new.remote_enabled != Some(true);
         let lsp_module = old.lsp_enabled != new.lsp_enabled;
+        let inlays = old.lsp_inlay_hints != new.lsp_inlay_hints;
+        let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;
         let terminal_position = old.terminal_right != new.terminal_right;
 
@@ -108,6 +114,9 @@ impl App {
         if tree_sort_order {
             self.apply_tree_sort_order();
         }
+        if tree_details {
+            self.apply_tree_details();
+        }
         if exclude {
             self.refresh_exclude();
         }
@@ -126,7 +135,14 @@ impl App {
         if old.git_log_placement != self.config.git_log_placement {
             self.apply_log_placement(false);
         }
-        winc_editor::proxy::follow_system_proxy(self.config.system_proxy != Some(false));
+        if old.ai_headers != self.config.ai_headers {
+            self.refresh_ai_header_rows();
+        }
+        if old.system_proxy != self.config.system_proxy
+            || old.network_proxy != self.config.network_proxy
+        {
+            winc_editor::proxy::configure(&self.config);
+        }
         if images {
             self.preview.markdown.forget_images();
         }
@@ -148,11 +164,20 @@ impl App {
         if stop_terminal {
             self.stop_terminal();
         }
+        if stop_outputs {
+            self.stop_terminal_outputs();
+        }
         if stop_remote {
             self.stop_remote();
         }
         if lsp_module {
             self.lsp_module_changed();
+        }
+        if inlays {
+            self.lsp_inlays_changed();
+        }
+        if lsp_servers {
+            self.lsp_servers_changed();
         }
         if terminal_position {
             self.terminal_position_changed();
@@ -167,10 +192,27 @@ impl App {
             self.sync_title_bar();
         }
         self.vim_apply_config();
+        if language {
+            self.settings_locale_changed();
+        }
         if self.settings.open {
             self.refresh_changed_settings();
         }
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 界面语言改变后更新设置浮层中预先写好的文字：格式化页和语言服务器页的各行、出错提示，
+    /// 以及含有旧文字的快照。
+    pub(in crate::app) fn settings_locale_changed(&mut self) {
+        if !self.settings.open {
+            return;
+        }
+        self.relocalize_format_rows();
+        self.relocalize_lsp_rows();
+        // 与换页时相同：输入框的出错提示在下次提交时重新写出，无法使用的字体立即按新语言说明。
+        self.settings.error = self.broken_font(self.settings.selected.page());
+        self.settings.cache = None;
+        self.settings.scroll_base = None;
     }
 }

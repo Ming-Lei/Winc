@@ -139,8 +139,10 @@ impl App {
             RemoteConnect => self.open_remote_picker(),
             RemoteDisconnect => self.remote_disconnect(),
             OpenRecent => self.open_recent_folders(),
+            ClearRecent => self.ask_clear_recent(),
             OpenRecentFile => self.open_recent_files(),
             Save => self.save_active(),
+            SaveAll => self.save_all(),
             SaveAs => {
                 if let Some(id) = self
                     .editor
@@ -297,6 +299,7 @@ impl App {
             MarkdownLink => self.markdown_link(false),
             MarkdownImage => self.markdown_link(true),
             MarkdownFocusMode => self.settings_toggle(crate::layout::Setting::MarkdownFocus),
+            LatexFocusMode => self.settings_toggle(crate::layout::Setting::LatexFocus),
             MarkdownPastePlain => self.paste_plain(),
             MarkdownTypewriterMode => {
                 self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
@@ -418,11 +421,15 @@ impl App {
             CompareWithClipboard => self.compare_with_clipboard(),
             CompareWithSaved => self.compare_with_saved(),
 
-            // 日志里 `⌘F` 是筛选输入框。
-            Find if self.log_focused() => {
+            // 日志里 `⌘F` 是提交筛选输入框，不进入分支、标签搜索。
+            Find if self.log_find_target() => {
                 self.focus = Focus::LogFilter;
                 self.git.log.filter.select_all();
                 self.request_redraw();
+            }
+            // 文件树中 `⌘F` 是文件树的过滤框。
+            Find if matches!(self.focus, Focus::Tree | Focus::TreeFilter) => {
+                self.open_tree_filter()
             }
             Find => self.open_search(false),
             Replace => self.open_search(true),
@@ -506,6 +513,7 @@ impl App {
             ZoomOut => self.step_zoom(Some(false)),
             ResetZoom => self.step_zoom(None),
             ToggleFullScreen => self.toggle_fullscreen(),
+            ToggleAlwaysOnTop => self.toggle_always_on_top(),
             ThemeAuto => self.set_theme_choice(ThemeChoice::Auto),
             ThemeLight => self.set_theme_choice(ThemeChoice::Light),
             ThemeDark => self.set_theme_choice(ThemeChoice::Dark),
@@ -575,7 +583,7 @@ impl App {
                 self.copy_file_hunk_here(side);
             }
             ToggleDiffLayout => {
-                if !self.diff_active() {
+                if !self.diff_active() && !self.combined_active() {
                     return false;
                 }
                 self.settings_toggle(crate::layout::Setting::DiffInline);
@@ -655,6 +663,11 @@ impl App {
             GitCompareWithBranch => self.git_compare_active_with_branch(),
             GitSelectionHistory => self.git_selection_history(),
             GitBlame => self.toggle_blame(),
+            GitRevertChange if self.combined_active() => {
+                if self.in_combined_current(App::revert_caret_hunk) != Some(true) {
+                    self.flash(winc_i18n::t!("git-diff-none-at-caret"));
+                }
+            }
             GitRevertChange if self.editor.active().is_some_and(|d| d.diff.is_some()) => {
                 self.revert_diff_hunk_here();
             }
@@ -788,6 +801,7 @@ impl App {
                 return false;
             }
             Action::RunConfiguration if self.editor.root().is_none() => return false,
+            Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopyAsPrompt => {
                 return self.focus == Focus::Tree
@@ -826,6 +840,13 @@ impl App {
             Action::GitRewordCommit if !self.log_focused() => return false,
             // 日志中的 F2 只编辑提交说明，不重命名符号。
             Action::LspRename if self.log_focused() => return false,
+            // 差异里没有语言服务器的问题：同一个键（Eclipse 方案的「下一处标注」）转到下一处改动。
+            Action::LspNextProblem | Action::LspPreviousProblem
+                if self.combined_active()
+                    || self.editor.active().is_some_and(|d| d.diff.is_some()) =>
+            {
+                return false;
+            }
             // 语言服务器作用于编辑区文档的命令在 Git 面板中不可用，同一个键交给面板处理。
             Action::LspNextProblem
             | Action::LspPreviousProblem
@@ -877,6 +898,9 @@ impl App {
                     return false;
                 }
             }
+            Action::LatexFocusMode if !self.writes_source(winc_editor::PreviewKind::Latex) => {
+                return false;
+            }
             action if action.markdown_only() && !self.markdown_keys() => return false,
             Action::EditRunConfigurations if self.editor.root().is_none() => return false,
             // 只在 `.http` 请求文件中可用；其余文件中同一个键执行其他命令。
@@ -927,7 +951,12 @@ impl App {
             }
             _ => {}
         }
-        match action.module() {
+        self.module_enabled(action.module())
+    }
+
+    /// 模块 `module` 是否开着；不属于任何模块（`None`）时总是开着。
+    pub(in crate::app) fn module_enabled(&self, module: Option<crate::keymap::Module>) -> bool {
+        match module {
             Some(crate::keymap::Module::Git) => self.git_enabled(),
             Some(crate::keymap::Module::Terminal) => self.terminal_enabled(),
             Some(crate::keymap::Module::Remote) => self.remote_enabled(),

@@ -1,10 +1,13 @@
-//! 内置的键位方案：IDEA 和 VS Code，取各自在三个系统上的默认快捷键。
+//! 内置的键位方案：IDEA、VS Code 和 Eclipse，取各自在三个系统上的默认快捷键。
 //!
 //! 每张表一行是一个命令在一个生效范围内的键，分 macOS 和其他系统两列，Linux 上与 Windows
-//! 不同的键另列一张表。两套方案都没有的命令（终端面板内的切换、查找条的开关等）的键写在
-//! [`COMMON`]，两套方案共用；同一范围内同一个键在方案自己的表中另有用途时，以方案为准。
+//! 不同的键另列一张表。各方案都没有的命令（终端面板内的切换、查找条的开关等）的键写在
+//! [`COMMON`]，各方案共用；同一范围内同一个键在方案自己的表中另有用途时，以方案为准。
 
 use super::*;
+
+mod eclipse;
+use eclipse::{ECLIPSE, RESERVED};
 
 /// 内置的键位方案。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -14,17 +17,20 @@ pub enum Preset {
     Idea,
     /// VS Code 的默认快捷键。
     VsCode,
+    /// Eclipse 的默认快捷键。
+    Eclipse,
 }
 
 impl Preset {
     /// 全部方案，按设置中列出的顺序。
-    pub const ALL: [Preset; 2] = [Preset::Idea, Preset::VsCode];
+    pub const ALL: [Preset; 3] = [Preset::Idea, Preset::VsCode, Preset::Eclipse];
 
     /// 返回配置文件中的写法。
     pub fn key(self) -> &'static str {
         match self {
             Preset::Idea => "idea",
             Preset::VsCode => "vscode",
+            Preset::Eclipse => "eclipse",
         }
     }
 
@@ -38,6 +44,7 @@ impl Preset {
         match self {
             Preset::Idea => "IntelliJ IDEA",
             Preset::VsCode => "VS Code",
+            Preset::Eclipse => "Eclipse",
         }
     }
 
@@ -46,11 +53,7 @@ impl Preset {
     /// [`COMMON`] 中的键在同一范围内被方案自己的表占用时不绑定，例如 VS Code 方案在 Windows、
     /// Linux 上用 `Ctrl+Shift+5` 拆分终端，共用的「聚焦第 5 个终端」不再用它。
     pub fn bindings(self, os: Os) -> Vec<Binding> {
-        let (table, linux) = match self {
-            Preset::Idea => (IDEA, IDEA_LINUX),
-            Preset::VsCode => (VSCODE, VSCODE_LINUX),
-        };
-        let own = rows_bindings(table, linux, os);
+        let own = self.own_bindings(os);
         let taken = |b: &Binding| {
             (own.iter()).any(|o| (o.first, o.second, o.when) == (b.first, b.second, b.when))
         };
@@ -59,8 +62,42 @@ impl Preset {
             .filter(|b| !taken(b))
             .collect();
         out.extend(own);
-        out.sort_by_key(|b| b.when.breadth());
+        // 同一范围内鼠标键排在按键之后：「快捷键」页和菜单里先写按键。
+        out.sort_by_key(|b| (b.when.breadth(), b.first.key.is_mouse()));
         out
+    }
+}
+
+impl Preset {
+    /// 返回方案自己的表在 `os` 上的绑定，不含 [`COMMON`]。
+    ///
+    /// Eclipse 方案中没有的命令沿用 IDEA 方案的键：同一命令在同一范围内没有 Eclipse 的键，且
+    /// 这个键在 Eclipse 方案中没有别的用途，也不是 Eclipse 惯用于其他命令的键（[`RESERVED`]）。
+    fn own_bindings(self, os: Os) -> Vec<Binding> {
+        match self {
+            Preset::Idea => rows_bindings(IDEA, IDEA_LINUX, os),
+            Preset::VsCode => rows_bindings(VSCODE, VSCODE_LINUX, os),
+            Preset::Eclipse => {
+                let mut own = rows_bindings(ECLIPSE, &[], os);
+                let reserved = match os {
+                    Os::Mac => RESERVED.0,
+                    Os::Windows | Os::Linux => RESERVED.1,
+                };
+                let reserved: Vec<_> = reserved.iter().filter_map(|k| parse_spec(k)).collect();
+                let free = |b: &Binding| {
+                    !reserved.contains(&(b.first, b.second))
+                        && !(own.iter()).any(|o| {
+                            (o.action, o.when) == (b.action, b.when)
+                                || (o.first, o.second) == (b.first, b.second)
+                        })
+                };
+                let inherited: Vec<Binding> = (rows_bindings(IDEA, IDEA_LINUX, os).into_iter())
+                    .filter(free)
+                    .collect();
+                own.extend(inherited);
+                own
+            }
+        }
     }
 }
 
@@ -161,6 +198,9 @@ pub(super) const COMMON: &[PresetRow] = &[
     row(FoldOutput, Terminal, &["alt+cmd+["], &[]),
     row(UnfoldOutput, Terminal, &["alt+cmd+]"], &[]),
     row(RecordKeys, KeysPage, &["alt+cmd+k"], &["alt+k"]),
+    // 鼠标侧面的后退、前进键；与键盘上的键同一范围，在「快捷键」页中列在同一行。
+    row(GoBack, Global, &["mouse_back"], &["mouse_back"]),
+    row(GoForward, Global, &["mouse_forward"], &["mouse_forward"]),
     row(PreviewSelected, Tree, &["space"], &["space"]),
     row(ToggleCase, Panel, &["alt+cmd+c"], &["alt+c"]),
     row(ToggleWord, Panel, &["alt+cmd+w"], &["alt+w"]),
@@ -299,7 +339,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(ChangesRollback, Changes, &["alt+cmd+z"], &["ctrl+alt+z"]),
     row(
         MaximizeTerminal,
-        Terminal,
+        Everywhere,
         &["shift+cmd+'"],
         &["ctrl+shift+'"],
     ),
@@ -483,6 +523,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     // 排在编辑提交说明之后：日志中的 F2 编辑提交说明，其余位置转到下一处问题。
     row(LspNextProblem, Editor, &["f2"], &["f2"]),
     row(LspPreviousProblem, Editor, &["shift+f2"], &["shift+f2"]),
+    row(LatexFocusMode, Editor, &["f8"], &["f8"]),
     row(LspRename, Editor, &["shift+f6"], &["shift+f6"]),
     row(LspCodeActions, Editor, &["alt+enter"], &["alt+enter"]),
     // 编辑区中优先于查找条的「全部替换」（`⌥⌘↩`），焦点在查找条里时仍是全部替换。
@@ -704,6 +745,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
         &[],
     ),
     row(RevealInFinder, NotEditor, &["alt+cmd+r"], &["shift+alt+r"]),
+    // 与侧栏开关同键：没有选区时让给侧栏开关。
     row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
     row(MarkdownItalic, Markdown, &["cmd+i"], &["ctrl+i"]),
     row(CopyActivePath, Global, &["cmd+k p"], &["ctrl+k p"]),
@@ -736,6 +778,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
     // 「打开最近的文件」没有对应的命令，不绑定：`Ctrl+E` 在本方案中是快速打开。
     row(Save, Global, &["cmd+s"], &["ctrl+s"]),
     row(SaveAs, Global, &["shift+cmd+s"], &["ctrl+shift+s"]),
+    row(SaveAll, Global, &["alt+cmd+s"], &["ctrl+k s"]),
     row(CloseTab, Global, &["cmd+w"], &["ctrl+f4", "ctrl+w"]),
     row(CloseWindow, Global, &["shift+cmd+w"], &["ctrl+shift+w"]),
     row(CloseOtherTabs, Global, &["alt+cmd+t"], &[]),
@@ -806,6 +849,8 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(ReplaceInFiles, Global, &["shift+cmd+h"], &["ctrl+shift+h"]),
     row(NextResult, Global, &["f4"], &["f4"]),
     row(PreviousResult, Global, &["shift+f4"], &["shift+f4"]),
+    // 排在下一处问题之前：编辑 LaTeX 源码时 F8 切换专注模式，其余文件转到下一处问题。
+    row(LatexFocusMode, Editor, &["f8"], &["f8"]),
     row(LspNextProblem, Editor, &["f8"], &["f8"]),
     row(LspPreviousProblem, Editor, &["shift+f8"], &["shift+f8"]),
     row(LspHover, Editor, &["cmd+k cmd+i"], &["ctrl+k ctrl+i"]),

@@ -6,7 +6,7 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::animation::CaretTarget;
-use crate::app::hits::DiagnosticHit;
+use crate::app::hits::{DiagnosticHit, InlayHit, InlaySpot};
 use crate::app::vim::CaretShape;
 use winc_lsp::Severity;
 
@@ -15,6 +15,13 @@ use winc_lsp::Severity;
 /// 只需覆盖跨越屏幕边缘的一个词；更长的标识符在边缘处可能被当作不完整的词，
 /// 仅影响边缘处的标记。
 const OCCURRENCE_MARGIN: usize = 256;
+
+/// 内联提示的字号与代码字号之比（取自调参）：小一号以区别于代码，文字仍在提示的宽度之内，
+/// 两侧留出底色的边距。
+const INLAY_SCALE: f32 = 0.86;
+
+/// 内联提示底色的上下内缩（逻辑像素），与折叠行的小块相同。
+const INLAY_INSET: f32 = 3.0;
 
 /// 当前行追溯与右侧滚动条（显示缩略图时为缩略图）之间的距离（逻辑像素），同查找条、提示卡片。
 const INLINE_BLAME_GAP: f32 = 8.0;
@@ -49,6 +56,7 @@ impl Screen<'_> {
             inline_blame_hit,
             http_hits,
             lsp_hits,
+            inlay_hits,
             faded,
             lsp_actions,
             ime_cursor,
@@ -148,6 +156,11 @@ impl Screen<'_> {
             parts,
             breaks,
             aligned,
+            // 窗口和可见列只在长行上使用，长行不显示提示。
+            gaps: match (&window, &span, truncated) {
+                (None, None, false) => self.doc.inlay_gaps(line),
+                _ => text::Gaps::NONE,
+            },
             collapsed: self.doc.folds().is_collapsed(line),
             prefix: std::cell::OnceCell::new(),
         };
@@ -173,6 +186,7 @@ impl Screen<'_> {
             self.faded_columns(&row, faded);
         }
         let cells = self.draw_content(frame, &row, (tokens, faded));
+        self.draw_inlays(frame, &row, inlay_hits);
         self.draw_line_ending(frame, &row);
         if self.doc.lsp_attached() {
             self.draw_lsp_diagnostics(frame, (&row, tokens), lsp_hits);
@@ -274,13 +288,15 @@ impl Screen<'_> {
         let col = (pos - row.line_start).min(row.chars.len());
         if row.breaks.rows() > 1 {
             let part = row.breaks.row_of(col);
-            let cells = winc_core::wrap::cell_in_row(row.slice, &row.breaks, col, tab_width);
+            let gaps = row.gaps;
+            let cells =
+                winc_core::wrap::cell_in_row_gapped(row.slice, &row.breaks, col, tab_width, gaps);
             return (part, origin_x + cells as f32 * cell);
         }
         let cells = match &row.aligned {
             Some((positions, ..)) => positions[col.min(positions.len() - 1)],
             None => row.prefix.get_or_init(|| {
-                let mut cells = text::prefix_cells(row.chars, tab_width);
+                let mut cells = text::prefix_cells_gapped(row.chars, tab_width, row.gaps);
                 // 制表符的宽度取决于所在的显示列，不从 0 起时逐个计算。
                 if row.base > 0 {
                     let mut at = row.base;
@@ -309,7 +325,7 @@ impl Screen<'_> {
             start.saturating_sub(row.line_start),
             end.saturating_sub(row.line_start),
         );
-        wrapped_spans(chars, breaks, cols, tab_width, |part, a, b| {
+        wrapped_spans(chars, breaks, cols, (tab_width, row.gaps), |part, a, b| {
             let x = |cells: usize| origin_x + cells as f32 * cell;
             f(row.y + part as f32 * lh, x(a), x(b));
         });
@@ -688,6 +704,7 @@ impl Screen<'_> {
                     (tokens, faded),
                     (origin_x, breaks.indent_of(part), base),
                     tab_width,
+                    row.gaps,
                     text_rect,
                 );
             }
@@ -710,6 +727,7 @@ impl Screen<'_> {
                     (tokens, faded),
                     (row.x0, row.base, row.baseline),
                     tab_width,
+                    text::Gaps::NONE,
                     text_rect,
                 ),
                 None => draw_faded_glyphs(
@@ -717,9 +735,74 @@ impl Screen<'_> {
                     frame,
                     (chars, tokens, faded),
                     (row.x0, row.baseline),
-                    tab_width,
+                    (tab_width, row.gaps),
                     text_rect,
                 ),
+            }
+        }
+    }
+
+    /// 在内联提示的虚拟宽度内绘制本行的提示：浅底圆角小块，文字小一号、淡色，悬停时加深；记录
+    /// 各提示每一部分文字的命中范围。同一位置的多条提示依次排开。
+    fn draw_inlays(&self, frame: &mut Frame<'_>, row: &Row<'_>, hits: &mut Vec<InlayHit>) {
+        if row.gaps.is_empty() {
+            return;
+        }
+        let (app, p, clip) = (self.app, &*self.app.palette, self.text_rect);
+        let font = Font::mono(app.fonts.code * INLAY_SCALE);
+        let mut next: Option<(usize, f32)> = None;
+        let inlays = self.doc.inlays(row.line..row.line + 1);
+        for (nth, (inlay, (_, col))) in inlays.enumerate() {
+            if col > row.chars.len() {
+                continue;
+            }
+            let (part, x) = self.place(row, row.line_start + col);
+            let x = match next {
+                Some((at, after)) if at == col => after,
+                _ => x,
+            };
+            let width = inlay.cells as f32 * self.cell;
+            next = Some((col, x + width));
+            let hint = &inlay.hint;
+            let left = if hint.padding_left { self.cell } else { 0.0 };
+            let right = if hint.padding_right { self.cell } else { 0.0 };
+            let y = row.y + part as f32 * self.lh;
+            let chip = Rect::new(
+                x + left,
+                y + INLAY_INSET,
+                width - left - right,
+                self.lh - 2.0 * INLAY_INSET,
+            );
+            if chip.right() < clip.x || chip.x > clip.right() || chip.w <= 0.0 {
+                continue;
+            }
+            let hovered = matches!(app.pointer.hover, Hover::Inlay(spot)
+                if spot.doc == self.doc.id && spot.line == row.line && spot.nth == nth);
+            frame.rect_clipped(chip, 4.0, p.selected_inactive, clip);
+            if hovered {
+                frame.rect_clipped(chip, 4.0, p.hover, clip);
+            }
+            let color = if hovered { p.text } else { p.text_muted };
+            // 缩小后的等宽字体每列宽为单元格的 `INLAY_SCALE` 倍：按标签的显示列居中，每帧不拼接
+            // 文字，也不测量。
+            let pads = usize::from(hint.padding_left) + usize::from(hint.padding_right);
+            let measured = (inlay.cells - pads) as f32 * self.cell * INLAY_SCALE;
+            let mut at = chip.x + ((chip.w - measured) / 2.0).max(0.0);
+            let baseline = row.baseline + part as f32 * self.lh;
+            for (index, label) in hint.label.iter().enumerate() {
+                let end = frame.text(font, (at, baseline), &label.value, color, clip);
+                let rect = match hint.label.len() {
+                    1 => chip,
+                    _ => Rect::new(at, chip.y, end - at, chip.h),
+                };
+                let spot = InlaySpot {
+                    doc: self.doc.id,
+                    line: row.line,
+                    nth,
+                    part: index,
+                };
+                hits.push(InlayHit { rect, spot });
+                at = end;
             }
         }
     }
@@ -767,6 +850,8 @@ impl Screen<'_> {
                 continue;
             }
             let (part, x) = self.place(row, pos);
+            // 字符绘制在其前的内联提示之后。
+            let x = x + row.gaps.at(col) as f32 * self.cell;
             if x > self.text_rect.right() && row.breaks.rows() == 1 {
                 break;
             }
@@ -819,6 +904,8 @@ impl Screen<'_> {
             _ => return,
         };
         let (part, x) = self.place(row, row.line_end);
+        // 换行符绘制在行尾的内联提示之后。
+        let x = x + row.gaps.at(row.chars.len()) as f32 * self.cell;
         let baseline = row.baseline + part as f32 * self.lh;
         let color = self.app.palette.indent_guide_active;
         let size = self.app.fonts.code;

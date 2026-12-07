@@ -619,7 +619,8 @@ impl DiffView {
         };
         match self.wrap(side) {
             Some((width, tab_width)) if line < text.len_lines() => {
-                line_breaks(text, line, width, tab_width, MAX_LINE_CHARS)
+                let gaps = winc_core::text::Gaps::NONE;
+                line_breaks(text, line, (width, tab_width), MAX_LINE_CHARS, gaps)
             }
             _ => Breaks::default(),
         }

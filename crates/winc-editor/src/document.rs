@@ -53,6 +53,7 @@ pub(crate) mod large;
 mod preview;
 pub(crate) mod progress;
 mod provisional;
+mod replaced;
 #[cfg(test)]
 mod tests;
 
@@ -189,20 +190,26 @@ pub enum PreviewKind {
     Table,
     /// LaTeX：预览只读。
     Latex,
+    /// Mermaid：整个文件按一张图排版，预览只读。
+    Mermaid,
 }
 
 impl PreviewKind {
     /// 全部种类。
-    pub const ALL: [PreviewKind; 4] = [
+    pub const ALL: [PreviewKind; 5] = [
         PreviewKind::Svg,
         PreviewKind::Markdown,
         PreviewKind::Table,
         PreviewKind::Latex,
+        PreviewKind::Mermaid,
     ];
 
-    /// 是否按 Markdown 预览排版（Markdown，以及转换成 Markdown 的 LaTeX）。
+    /// 是否按 Markdown 预览排版（Markdown，以及转换成 Markdown 的 LaTeX、Mermaid）。
     pub fn typeset(self) -> bool {
-        matches!(self, PreviewKind::Markdown | PreviewKind::Latex)
+        matches!(
+            self,
+            PreviewKind::Markdown | PreviewKind::Latex | PreviewKind::Mermaid
+        )
     }
 
     /// 返回语言 `language` 的文本可以预览成哪一种；不能预览的语言返回 `None`。
@@ -212,6 +219,7 @@ impl PreviewKind {
             "markdown" => Some(PreviewKind::Markdown),
             "csv" | "tsv" => Some(PreviewKind::Table),
             "latex" => Some(PreviewKind::Latex),
+            "mermaid" => Some(PreviewKind::Mermaid),
             _ => None,
         }
     }
@@ -484,6 +492,8 @@ pub struct Document {
     pub goal_cell: Option<usize>,
     /// 撤销与重做栈，同时记录内容是否已保存。
     pub history: History,
+    /// 撤销历史中各个整体替换的版本号和为它保存的文本（见 `replaced` 模块）。
+    replaced: Vec<(u64, Content)>,
     /// 逐行的词法高亮状态。
     pub highlighter: Highlighter,
     /// 括号对解析结果。只在需要绘制括号对引导线时构建（见 [`Document::update_brackets`]）。
@@ -547,8 +557,10 @@ pub struct Document {
     pub reading: Option<Reading>,
     /// 文本每变化一次加 1，搜索结果等缓存据此判断是否失效。
     pub revision: u64,
-    /// 接入语言服务器时的待同步改动与诊断。未接入时为 `None`。
+    /// 接入语言服务器时的待同步改动、诊断与内联提示。未接入时为 `None`。
     pub(crate) lsp: Option<Box<lsp::Attached>>,
+    /// 内联提示每变化一次加 1：提示改变行宽而不改变文本，按版本号缓存的行宽据此一并失效。
+    inlay_epoch: u64,
     /// 滚动位置的首行（行，从 0 起，可以是小数，用于平滑滚动）。
     pub scroll_line: f64,
     /// 横向滚动的偏移（像素）。
@@ -653,6 +665,7 @@ impl Document {
             selection: Selection::default(),
             goal_cell: None,
             history: History::default(),
+            replaced: Vec::new(),
             highlighter: Highlighter::new(winc_syntax::detect("")),
             brackets: None,
             line_ending: LineEnding::default(),
@@ -680,6 +693,7 @@ impl Document {
             reading: None,
             revision: 0,
             lsp: None,
+            inlay_epoch: 0,
             scroll_line: 0.0,
             scroll_x: 0.0,
             extra: Default::default(),
@@ -737,8 +751,9 @@ impl Document {
     fn open_with(id: DocumentId, path: PathBuf, allow_binary: bool) -> Result<Self, OpenError> {
         let loaded = load(&path, allow_binary)?;
         let mut document = Document::empty(id);
-        document.set_path(path);
+        document.editorconfig = editorconfig::lookup(&path);
         document.set_content(loaded);
+        document.set_file_path(path);
         Ok(document)
     }
 
@@ -880,7 +895,7 @@ impl Document {
     }
 
     /// 把第 `line` 行的行内列 `col`（字符偏移，从 0 起）换算为显示列；
-    /// 按列对齐的 CSV 返回对齐后的位置。
+    /// 按列对齐的 CSV 返回对齐后的位置，有内联提示的行计入该列之前的提示宽度。
     ///
     /// # Panics
     ///
@@ -905,13 +920,15 @@ impl Document {
             return cells;
         }
         let content = self.text.line_content(line);
+        let gaps = self.inlay_gaps(line);
         match columns {
             Some(columns) => Aligned { columns, tab_width }.col_to_cell(content.slice(), col),
-            None => winc_core::text::col_to_cell(content.slice(), col, tab_width),
+            None => winc_core::text::col_to_cell_gapped(content.slice(), col, tab_width, gaps),
         }
     }
 
-    /// 把第 `line` 行的显示列 `cell` 换算为行内列；按列对齐的 CSV 按列起点查找，其余按 Tab 宽度。
+    /// 把第 `line` 行的显示列 `cell` 换算为行内列；按列对齐的 CSV 按列起点查找，其余按 Tab 宽度，
+    /// 落在内联提示上时取提示之后字符的列。
     ///
     /// # Panics
     ///
@@ -935,9 +952,10 @@ impl Document {
             return col;
         }
         let content = self.text.line_content(line);
+        let gaps = self.inlay_gaps(line);
         match columns {
             Some(columns) => Aligned { columns, tab_width }.cell_to_col(content.slice(), cell),
-            None => winc_core::text::cell_to_col(content.slice(), cell, tab_width),
+            None => winc_core::text::cell_to_col_gapped(content.slice(), cell, tab_width, gaps),
         }
     }
 
@@ -1143,16 +1161,7 @@ impl Document {
         if matches!(command, Command::Undo | Command::Redo) {
             return None;
         }
-        // 多光标时每个选区都会被改写，被删除的文字都要记入撤销历史，按全部选区的总和计算。
-        // 光标（空选区）不占字节，不必逐个计算。
-        let mut total = 0;
-        for selection in self.all_selections().filter(|s| !s.is_empty()) {
-            total += self.text.byte_len(selection.from(), selection.to());
-            if total > EDIT_LIMIT {
-                return Some(t!("editor-selection-too-large-to-edit"));
-            }
-        }
-        None
+        self.oversized_blocked(command)
     }
 
     /// 返回按 `layout` 美化或压缩 JSON（[`Command::ReformatJson`]）时第一个无法转换的选区的原因，
@@ -1276,7 +1285,7 @@ impl Document {
         // `#!` 行通常很短，只取开头 `SHEBANG_CHARS` 个字符，超长的首行无需整行复制。
         let first_line: String = self
             .text
-            .line_content(0)
+            .line_prefix(0, SHEBANG_CHARS * 4)
             .slice()
             .chars()
             .take(SHEBANG_CHARS)
@@ -1419,6 +1428,7 @@ impl Document {
             } else {
                 self.history.push(transaction);
             }
+            self.forget_replaced();
             self.after_change(first);
             if let (Some(old_bytes), Some(span), Some(rope)) = (old_bytes, span, self.text.rope()) {
                 let start = rope.char_to_byte(span.old.start.min(rope.len_chars()));

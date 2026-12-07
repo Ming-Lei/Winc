@@ -327,33 +327,69 @@ impl Git {
         Some(String::from_utf8_lossy(&branch).trim().to_owned())
     }
 
-    /// 推送当前分支时写在 `git push` 后面的目标：上游与当前分支不同名时是上游所在的远程和
-    /// `HEAD:` 上游分支，其余情况为空，由 `git` 按配置决定。
-    ///
-    /// `push.default` 默认的 `simple` 拒绝推到不同名的上游，从别人的合并请求签出的分支常常这样；
-    /// 这时同其他 Git 客户端一样推到上游。用户设置了 `push.default`，或推送去另一个远程时按其
-    /// 设置（见 [`upstream_target`]）。
+    /// 推送当前分支时写在 `git push` 后面的目标：`--end-of-options`、远程和 `HEAD:<目标>`（见
+    /// [`Git::upstream_push`]）；没有时为空，由 `git` 按配置决定。
     pub(super) fn push_target(&self, root: &Path, cancel: &Cancel) -> Vec<String> {
-        let Some(branch) = self.current_branch(root, cancel) else {
-            return Vec::new();
-        };
-        let pattern =
-            r"^(push\.default|remote\.pushdefault|branch\..*\.(remote|merge|pushremote))$";
-        let mut command = self.command(root);
-        command.args(["config", "-z", "--get-regexp", pattern]);
-        // 一项都没有配置时 `git` 以 1 退出。
-        let Ok(stdout) = self.run(&mut command, STATUS_TIMEOUT, cancel) else {
-            return Vec::new();
-        };
-        let Some((remote, merge)) = upstream_target(&String::from_utf8_lossy(&stdout), &branch)
-        else {
+        let Some((remote, target)) = self.upstream_push(root, cancel) else {
             return Vec::new();
         };
         vec![
             "--end-of-options".to_owned(),
             remote,
-            format!("HEAD:{merge}"),
+            format!("HEAD:{target}"),
         ]
+    }
+
+    /// 有上游的当前分支推送时要写明的（远程，目标引用）：远程配置了对应当前分支的推送的引用时按
+    /// 它，上游与当前分支不同名时是上游；其余情况为 `None`。
+    ///
+    /// `push.default` 默认的 `simple` 拒绝推到不同名的上游，从别人的合并请求签出的分支常常这样；
+    /// 这时同其他 Git 客户端一样推到上游。用户设置了 `push.default`，或推送去另一个远程时按其
+    /// 设置（见 [`upstream_target`]）。
+    fn upstream_push(&self, root: &Path, cancel: &Cancel) -> Option<(String, String)> {
+        let branch = self.current_branch(root, cancel)?;
+        let pattern = concat!(
+            r"^(push\.default|remote\.(pushdefault|.*\.push)",
+            r"|branch\..*\.(remote|merge|pushremote))$"
+        );
+        let mut command = self.command(root);
+        command.args(["config", "-z", "--get-regexp", pattern]);
+        // 一项都没有配置时 `git` 以 1 退出。
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel).ok()?;
+        upstream_target(&String::from_utf8_lossy(&stdout), &branch)
+    }
+
+    /// 把当前分支推到远程 `remote` 时，`remote.<名字>.push` 中对应它的一项给出的目标引用；没有
+    /// 配置、没有对应的项或分离头指针时为 `None`。
+    pub(super) fn configured_push(
+        &self,
+        root: &Path,
+        remote: &str,
+        cancel: &Cancel,
+    ) -> Option<String> {
+        let branch = self.current_branch(root, cancel)?;
+        let mut command = self.command(root);
+        command.args(["config", "--get-all", &format!("remote.{remote}.push")]);
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel).ok()?;
+        refspec_target(String::from_utf8_lossy(&stdout).lines(), &branch)
+    }
+
+    /// 推送当前分支时实际推到的（远程，目标）：`publish` 是没有上游时发布用的远程，有上游时为
+    /// `None`。远程配置了推送的引用，或上游与当前分支不同名时有，目标是分支时去掉
+    /// `refs/heads/`；其余情况推到同名的分支，为 `None`。
+    pub fn push_destination(&self, root: &Path, publish: Option<&str>) -> Option<(String, String)> {
+        let cancel = Cancel::default();
+        let (remote, target) = match publish {
+            Some(remote) => (
+                remote.to_owned(),
+                self.configured_push(root, remote, &cancel)?,
+            ),
+            None => self.upstream_push(root, &cancel)?,
+        };
+        let target = target
+            .strip_prefix("refs/heads/")
+            .map_or(target.clone(), str::to_owned);
+        Some((remote, target))
     }
 
     /// 返回配置项 `key` 的值；未配置时为 `None`。
@@ -403,28 +439,81 @@ impl Git {
 mod tests;
 
 /// 从 `git config -z --get-regexp` 的输出 `config` 中找出当前分支 `branch` 推送时要写明的
-/// （远程，上游的引用）：上游与当前分支同名、设置了 `push.default`，或推送去的远程
-/// （`branch.<名字>.pushRemote`、`remote.pushDefault`）不是上游所在的远程时为 `None`，交给
-/// `git` 按配置推送：后一种是从一个仓库拉取、推到另一个仓库，`git` 推到同名的分支。
+/// （远程，目标引用）。
 ///
+/// 推送去的远程（`branch.<名字>.pushRemote`、`remote.pushDefault`，没有时是上游所在的远程）
+/// 配置了推送的引用（`remote.<名字>.push`，例如推到代码评审的 `refs/for/<分支>`）、其中有对应
+/// 当前分支的一项时，按它推送（见 [`refspec_target`]）：只推当前分支，不像不带参数的
+/// `git push` 那样按通配的规则推送全部分支。
+///
+/// 否则上游与当前分支同名、设置了 `push.default`，或推送去的远程不是上游所在的远程时为
+/// `None`，交给 `git` 按配置推送：后一种是从一个仓库拉取、推到另一个仓库，`git` 推到同名的分支。
 /// 上游在本仓库（远程为 `.`）、不是分支，或远程名以 `-` 开头时同样为 `None`。
 pub(super) fn upstream_target(config: &str, branch: &str) -> Option<(String, String)> {
     let key = |name: &str| format!("branch.{branch}.{name}");
     let (mut remote, mut merge, mut push_remote, mut push_default) = (None, None, None, None);
+    let mut by_default = false;
+    // 各远程配置的推送的引用：（远程，规则）。
+    let mut specs = Vec::new();
     // 同一项写了几次时以最后一次为准，与 `git` 相同。
     for (name, value) in config.split('\0').filter_map(|e| e.split_once('\n')) {
         match name {
-            "push.default" => return None,
+            "push.default" => by_default = true,
             "remote.pushdefault" => push_default = Some(value),
             _ if name == key("pushremote") => push_remote = Some(value),
             _ if name == key("remote") => remote = Some(value),
             _ if name == key("merge") => merge = Some(value),
-            _ => {}
+            _ => {
+                let pushed = name
+                    .strip_prefix("remote.")
+                    .and_then(|n| n.strip_suffix(".push"));
+                specs.extend(pushed.map(|remote| (remote, value)));
+            }
         }
     }
-    let (remote, merge) = (remote?, merge?);
-    let upstream = merge.strip_prefix("refs/heads/")?;
+    let remote = remote?;
     let pushes_to = push_remote.or(push_default).unwrap_or(remote);
-    (upstream != branch && pushes_to == remote && remote != "." && !remote.starts_with('-'))
-        .then(|| (remote.to_owned(), merge.to_owned()))
+    let own = specs.iter().filter(|(r, _)| *r == pushes_to);
+    if let Some(target) = refspec_target(own.map(|(_, spec)| *spec), branch) {
+        return (pushes_to != "." && !pushes_to.starts_with('-'))
+            .then(|| (pushes_to.to_owned(), target));
+    }
+    let merge = merge?;
+    let upstream = merge.strip_prefix("refs/heads/")?;
+    (!by_default
+        && upstream != branch
+        && pushes_to == remote
+        && remote != "."
+        && !remote.starts_with('-'))
+    .then(|| (remote.to_owned(), merge.to_owned()))
+}
+
+/// 按推送的引用规则 `specs`（`remote.<名字>.push` 的各项）返回当前分支 `branch` 推到的远程
+/// 引用，取第一个对应的规则；没有时为 `None`。
+///
+/// 规则写作 `[+]<源>:<目标>`，源是 `HEAD`、分支名、`refs/heads/<分支>`，或含一个 `*` 的通配
+/// （`refs/heads/*:refs/for/*`）。没有 `:` 的规则推到同名的引用，与不配置相同；排除规则（`^`
+/// 开头）和删除远程引用的规则（源为空）不对应任何分支。
+pub(super) fn refspec_target<'a>(
+    specs: impl IntoIterator<Item = &'a str>,
+    branch: &str,
+) -> Option<String> {
+    let full = format!("refs/heads/{branch}");
+    specs.into_iter().find_map(|spec| {
+        let spec = spec.trim();
+        let (src, dst) = spec.strip_prefix('+').unwrap_or(spec).split_once(':')?;
+        if src.is_empty() || src.starts_with('^') || dst.is_empty() {
+            return None;
+        }
+        match (src.split_once('*'), dst.split_once('*')) {
+            (Some((head, tail)), Some((before, after))) => {
+                let name = full.strip_prefix(head)?.strip_suffix(tail)?;
+                Some(format!("{before}{name}{after}"))
+            }
+            (None, None) => ["HEAD", "@", branch, &full]
+                .contains(&src)
+                .then(|| dst.to_owned()),
+            _ => None,
+        }
+    })
 }

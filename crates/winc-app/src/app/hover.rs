@@ -20,7 +20,7 @@ pub enum Hover {
     PickerRow(usize),
     /// 在文件中查找的对话框中的部位。
     SearchDialog(workspace::search_dialog::DialogPart),
-    /// 底部面板「搜索」标签中的部位。
+    /// 辅助栏的「搜索」标签中的部位。
     SearchDock(workspace::search_dialog::DialogPart),
     /// 选择面板里的一个按钮。
     PickerPart(PickerPart),
@@ -60,6 +60,8 @@ pub enum Hover {
     LatexProblem(usize),
     /// 悬停在诊断的波浪线或行号标记上。
     LspDiagnostic(usize),
+    /// 悬停在内联提示的一部分上。
+    Inlay(crate::app::hits::InlaySpot),
     Search(SearchButton),
     TreeRow(usize),
     /// 标签序号，以及是否悬停在该标签的关闭按钮上。
@@ -165,6 +167,7 @@ impl Hover {
                 | Hover::Status(
                     StatusItem::Position
                         | StatusItem::Terminal
+                        | StatusItem::OtherTerminal
                         | StatusItem::GitPanel
                         | StatusItem::Remote
                         | StatusItem::Notices
@@ -172,6 +175,7 @@ impl Hover {
                         | StatusItem::Settings
                 )
                 | Hover::StatusMessage
+                | Hover::Start(StartAction::Recent(_) | StartAction::RecentFile(_))
                 | Hover::TreeMore
                 | Hover::GitPanel(
                     git::panel::PanelHit::ToEditor
@@ -229,7 +233,12 @@ impl Hover {
                 )
                 | Hover::Blame(_)
                 | Hover::InlineBlame(_)
-                | Hover::PickerPart(PickerPart::Pull | PickerPart::Push | PickerPart::Fetch)
+                | Hover::PickerPart(
+                    PickerPart::Pull
+                        | PickerPart::Push
+                        | PickerPart::Fetch
+                        | PickerPart::DockPlaces
+                )
                 | Hover::Combined(
                     git::combined::CombinedHit::OpenFile(_)
                         | git::combined::CombinedHit::OpenDiff(_)
@@ -286,7 +295,11 @@ impl Hover {
                         | DiffTarget::Include(_)
                         | DiffTarget::IncludeLine(..)
                 )
-                | Hover::Merge(git::merge::MergeTarget::Previous | git::merge::MergeTarget::Next)
+                | Hover::Merge(
+                    git::merge::MergeTarget::Previous
+                        | git::merge::MergeTarget::Next
+                        | git::merge::MergeTarget::BlameCell(..)
+                )
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)

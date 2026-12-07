@@ -31,7 +31,7 @@ pub use document::disk::{
 };
 pub use document::encoding::Encoding;
 pub use document::large::LargeText;
-pub use document::lsp::ProblemLines;
+pub use document::lsp::{Inlay, ProblemLines};
 pub use document::progress::ReadProgress;
 pub use document::{
     ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE, OpenError,
@@ -61,8 +61,8 @@ pub use workspace::prompt::{
 };
 pub use workspace::tree::{
     DirEntry, DirFetch, DirFetched, DirListing, DirScan, EXPAND_DIRS, Entry, EntryKind, Expansion,
-    FolderLinks, Workspace, copy_entry, create_at, list_dir, list_dir_sorted, move_at, natural_cmp,
-    rename_at, segment_name, sort_entries,
+    FolderLinks, Listing, Workspace, copy_entry, create_at, list_dir, list_dir_with, move_at,
+    natural_cmp, rename_at, segment_name, sort_entries,
 };
 pub use workspace::watch::{Changes, Watcher};
 
@@ -557,7 +557,7 @@ impl Editor {
     pub fn adopt_document(&mut self, mut document: Document) -> usize {
         document.id = self.allocate_id();
         document.parked = document::Parked::default();
-        document.detach_lsp();
+        document.detach_all_lsp();
         self.insert_document(document)
     }
 

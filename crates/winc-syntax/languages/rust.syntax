@@ -6,6 +6,7 @@ extensions rs
 comment line //
 comment block /* */ nested
 indent-after "{(["
+string-prefixes b r br c cr
 
 keywords keyword
   as async await break const continue crate dyn else enum extern fn for if impl in let loop

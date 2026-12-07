@@ -30,6 +30,10 @@ impl App {
     /// 在当前日志标签里比较 `from`（旧）和 `to`（新），在后台取两者之间改了的文件。
     pub(super) fn start_log_compare(&mut self, from: String, to: String) {
         self.git.log.file = None;
+        // 比较两个版本时不再选中一段提交。
+        if let Some(view) = self.log_doc_mut().and_then(|d| d.log.as_deref_mut()) {
+            view.anchor = None;
+        }
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
         };

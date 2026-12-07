@@ -6,6 +6,7 @@ extensions c h
 comment line "//"
 comment block "/*" "*/"
 indent-after "{(["
+string-prefixes L u u8
 
 keywords keyword
   auto break case const constexpr continue default do else enum extern for goto if inline

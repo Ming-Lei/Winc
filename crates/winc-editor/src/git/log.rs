@@ -40,6 +40,9 @@ pub struct LogView {
     pub error: Option<String>,
     /// 选中的提交（`commits` 的下标）。
     pub selected: Option<usize>,
+    /// 按住 `Shift` 选中一段提交时，这一段的另一端（`commits` 的下标）；与 `selected` 之间的
+    /// 提交（含两端）都选中。只选中一个提交时为 `None`。
+    pub anchor: Option<usize>,
     /// 选中的提交的详情；取回来之前只有提交号。
     pub details: Option<Details>,
     /// 换选中项之前已经取齐的详情。
@@ -264,6 +267,8 @@ impl LogView {
         self.stale = !self.commits.is_empty();
         self.complete = false;
         self.error = None;
+        // 重取后各提交的下标会变，选中的一段只按选中的提交重新选上。
+        self.anchor = None;
         if self.selected.is_none() {
             self.details = None;
         }
@@ -306,6 +311,7 @@ impl LogView {
         self.head = None;
         self.lanes = Graph::default();
         self.selected = None;
+        self.anchor = None;
     }
 
     /// 下一批从第几个提交继续取；重取时从头。
@@ -375,6 +381,12 @@ impl LogView {
             }
         }
         Some(reached[rows.len() - 1])
+    }
+
+    /// 选中的一段提交的首尾两行（`commits` 的下标，上面的在前）；只选中一个提交时为 `None`。
+    pub fn selected_range(&self) -> Option<(usize, usize)> {
+        let (anchor, selected) = (self.anchor?, self.selected?);
+        (anchor != selected).then(|| (anchor.min(selected), anchor.max(selected)))
     }
 
     /// 选中的提交号。

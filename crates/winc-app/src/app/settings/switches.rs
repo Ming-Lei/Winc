@@ -9,9 +9,11 @@ impl App {
             Setting::FormatOnSave => self.config.format_on_save == Some(true),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
+            Setting::LspInlayHints => self.lsp_inlays_enabled(),
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
+            Setting::CloseWhenEmpty => self.config.close_when_empty == Some(true),
             Setting::RestoreFolder => self.config.restore_folder != Some(false),
             Setting::NewFileOnStartup => self.config.new_file_on_startup == Some(true),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste != Some(false),
@@ -38,22 +40,27 @@ impl App {
             Setting::StatusBar => self.config.status_bar != Some(false),
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
+            Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click == Some(true),
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::Animations => self.animations_on(),
             Setting::SmoothScrolling => self.smooth_scrolling(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
+            Setting::TreeDetails => self.tree_details(),
             Setting::AutoReveal => self.auto_reveal(),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
+            Setting::MarkdownOutline => self.config.markdown_outline != Some(false),
             Setting::MarkdownDrag => self.config.markdown_drag == Some(true),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
+            Setting::LatexFocus => self.config.latex_focus == Some(true),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
             Setting::MarkdownSelectionToolbar => {
                 self.config.markdown_selection_toolbar != Some(false)
             }
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
+            Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
             Setting::GitModule => self.git_enabled(),
             Setting::GitConfirmPush => self.config.git_confirm_push != Some(false),
@@ -61,7 +68,6 @@ impl App {
             Setting::GitTrustAllRepositories => {
                 self.config.git_trust_all_repositories == Some(true)
             }
-            Setting::SystemProxy => self.config.system_proxy != Some(false),
             Setting::GitInlineBlame => self.config.git_inline_blame != Some(false),
             Setting::GitCommitHistory => self.config.git_commit_history == Some(true),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
@@ -81,6 +87,7 @@ impl App {
             Setting::TerminalCursorBlinking => self.terminal_cursor_blinks(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close != Some(false),
+            Setting::TerminalRestoreOutput => self.config.terminal_restore_output != Some(false),
             Setting::TerminalPrompt => self.config.terminal_prompt != Some(false),
             Setting::TerminalApplicationPriority => {
                 self.config.terminal_application_priority == Some(true)
@@ -114,9 +121,14 @@ impl App {
                     self.auto_start_lsp();
                 }
             }
+            Setting::LspInlayHints => {
+                self.config.lsp_inlay_hints = Some(on);
+                self.lsp_inlays_changed();
+            }
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
+            Setting::CloseWhenEmpty => self.config.close_when_empty = Some(on),
             Setting::RestoreFolder => self.config.restore_folder = Some(on),
             Setting::NewFileOnStartup => self.config.new_file_on_startup = Some(on),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste = Some(on),
@@ -153,14 +165,17 @@ impl App {
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
+            Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click = Some(on),
             Setting::RestoreWindow => self.config.restore_window = Some(on),
             Setting::Animations => self.config.ui_animations = Some(on),
             Setting::SmoothScrolling => self.config.smooth_scrolling = Some(on),
             Setting::CompactFolders => self.config.compact_folders = Some(on),
+            Setting::TreeDetails => self.config.tree_show_details = Some(on),
             Setting::AutoReveal => self.config.tree_auto_reveal = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
+            Setting::MarkdownOutline => self.config.markdown_outline = Some(on),
             Setting::MarkdownDrag => {
                 self.config.markdown_drag = Some(on);
                 if !on {
@@ -173,9 +188,11 @@ impl App {
             }
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
             Setting::MarkdownFocus => self.config.markdown_focus = Some(on),
+            Setting::LatexFocus => self.config.latex_focus = Some(on),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),
             Setting::MarkdownSelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
+            Setting::AiVerifyCertificate => self.config.ai_verify_certificate = Some(on),
             Setting::SystemTitleBar => self.config.ui_native_title_bar = Some(on),
             Setting::GitModule => self.config.git_enabled = Some(on),
             Setting::GitConfirmPush => self.config.git_confirm_push = Some(on),
@@ -188,10 +205,6 @@ impl App {
             Setting::GitTrustAllRepositories => self.config.git_trust_all_repositories = Some(on),
             Setting::GitTree if on == self.git.commit.flat() => self.toggle_commit_layout(),
             Setting::GitTree => {}
-            Setting::SystemProxy => {
-                self.config.system_proxy = Some(on);
-                winc_editor::proxy::follow_system_proxy(on);
-            }
             Setting::GitStagingArea => self.config.git_staging_area = Some(on),
             Setting::GitCombinedDiff => self.config.git_combined_diff = Some(on),
             Setting::GitInlineBlame => self.config.git_inline_blame = Some(on),
@@ -219,6 +232,7 @@ impl App {
             Setting::TerminalCursorBlinking => self.config.terminal_cursor_blinking = Some(on),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),
+            Setting::TerminalRestoreOutput => self.config.terminal_restore_output = Some(on),
             Setting::TerminalPrompt => self.config.terminal_prompt = Some(on),
             Setting::TerminalApplicationPriority => {
                 self.config.terminal_application_priority = Some(on)
@@ -242,9 +256,14 @@ impl App {
         ) {
             self.relayout();
         }
-        // 关掉大纲时焦点在大纲上的，交给文件树。
+        // 关掉大纲时焦点在大纲上的，交给文件树（大纲在辅助栏中时交给编辑区）。
         if setting == Setting::Outline && !on && self.focus == Focus::Outline {
-            self.focus = Focus::Tree;
+            let docked = self.config.outline_position.unwrap_or_default();
+            self.focus = if docked == winc_config::OutlinePosition::Sidebar {
+                Focus::Tree
+            } else {
+                Focus::Editor
+            };
         }
         if setting == Setting::DiffInline {
             self.apply_diff_layout();
@@ -272,6 +291,9 @@ impl App {
         if setting == Setting::CompactFolders {
             self.apply_compact_folders();
         }
+        if setting == Setting::TreeDetails {
+            self.apply_tree_details();
+        }
         if setting == Setting::RemoteImages {
             self.preview.markdown.forget_images();
         }
@@ -281,8 +303,11 @@ impl App {
         if setting == Setting::GitTrustAllRepositories {
             self.git_trust_all_changed();
         }
-        if setting == Setting::RemoteModule && !on {
-            self.stop_remote();
+        if setting == Setting::RemoteModule {
+            match on {
+                true => self.prepare_remote_servers(false),
+                false => self.stop_remote(),
+            }
         }
         if setting == Setting::LspModule {
             self.lsp_module_changed();
@@ -297,6 +322,9 @@ impl App {
                 self.stop_terminal();
             }
             self.reload_run_configs();
+        }
+        if setting == Setting::TerminalRestoreOutput && !on {
+            self.stop_terminal_outputs();
         }
         self.save_config();
         self.request_redraw();

@@ -122,13 +122,15 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::Connect
         | FormKind::GoToRevision
         | FormKind::CompareRevision { .. }
-        | FormKind::RenameGroup
+        | FormKind::RenameGroup(_)
         | FormKind::LogPath
         | FormKind::AddRepository => {
             return draw_question(app, frame, layout);
         }
         FormKind::Clone(_) => return draw_clone(app, frame, layout),
-        FormKind::Rebase(ref form) if form.reword => return draw_reword(app, frame, layout),
+        FormKind::Rebase(ref form) if form.message_only() => {
+            return draw_reword(app, frame, layout);
+        }
         FormKind::Rebase(_) => return draw_rebase(app, frame, layout),
     };
     let card = layout.card;
@@ -429,13 +431,33 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let Some(row) = form.rows.first() else {
         return;
     };
-    let (oid, subject) = (row.commit.oid.clone(), row.commit.subject.clone());
+    // 压缩时提交一栏写最早、最晚的两个提交号和提交数。不用 `a..b`：它在 Git 中不含 `a`。
+    use crate::app::git::log::short;
+    let squash = match form.mode {
+        crate::app::git::rebase::RebaseMode::Squash(count) => {
+            (form.rows.get(count.saturating_sub(1))).map(|last| (count, last.commit.oid.clone()))
+        }
+        _ => None,
+    };
+    let (oid, subject) = match &squash {
+        Some((count, last)) => (
+            format!("{} – {}", short(&row.commit.oid), short(last)),
+            t!("git-squash-count", count = count).to_owned(),
+        ),
+        None => (
+            short(&row.commit.oid).to_owned(),
+            row.commit.subject.clone(),
+        ),
+    };
     let pushed = form.pushed > 0;
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
-    let title = t!("git-reword-title");
+    let title = match squash {
+        Some(_) => t!("git-squash-title"),
+        None => t!("git-reword-title"),
+    };
     ui_text(
         frame,
         app,
@@ -472,8 +494,7 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     // 提交：短提交号和说明的第一行，与日志里的写法相同。
     if let Some(&rect) = layout.values.first() {
         let area = rect.inset(DIALOG_FIELD_INSET, 0.0);
-        let short = crate::app::git::log::short(&oid);
-        let end = super::git::log::mono(app, frame, (area.x, area), short, p.text_muted, area);
+        let end = super::git::log::mono(app, frame, (area.x, area), &oid, p.text_muted, area);
         let room = (area.right() - end - 10.0).max(0.0);
         let subject = ellipsize(frame, &subject, app.fonts.ui, room);
         ui_text(frame, app, end + 10.0, area, &subject, p.text, area);
@@ -503,7 +524,10 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
     let note = match &plan.problem {
         Some(problem) => Some((problem.as_str(), p.error)),
-        None => pushed.then(|| (t!("git-reword-pushed-warning"), p.warning)),
+        None => pushed.then(|| match squash {
+            Some(_) => (t!("git-squash-pushed-warning"), p.warning),
+            None => (t!("git-reword-pushed-warning"), p.warning),
+        }),
     };
     if let Some((note, color)) = note {
         let left = card.x + SETTINGS_PAD;

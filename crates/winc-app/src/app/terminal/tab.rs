@@ -170,10 +170,12 @@ pub(crate) struct TermTab {
     pub ended: Option<TabEnd>,
     /// 从菜单选的 shell 的启动命令；`None` 是默认 shell。
     pub shell: Option<String>,
+    /// 保存最近输出的文件名（见 `App::terminal_outputs_dir`）；不保存时为 `None`。
+    pub output: Option<String>,
     /// 启动此终端时连接的 SSH 主机；本机、WSL 和任务终端为 `None`。
     pub(crate) remote_target: Option<winc_backend::Target>,
     /// 标签运行的配置；普通的 shell 标签为 `None`。
-    pub run: Option<winc_config::RunConfig>,
+    pub run: Option<crate::app::terminal::run::RunEntry>,
     /// 程序退出后重新运行配置。
     pub rerun: bool,
     /// 程序是用户停止的，不是自己退出的。
@@ -312,6 +314,7 @@ impl TermTab {
             process: String::new(),
             ended: None,
             shell: None,
+            output: None,
             remote_target: None,
             run: None,
             rerun: false,
@@ -479,7 +482,7 @@ impl TermTab {
             return None;
         }
         if let Some(run) = &self.run {
-            return Some(&run.name);
+            return Some(&run.config.name);
         }
         if let Some(block) = self.blocks.last().filter(|b| b.running()) {
             let text = block.text.trim();

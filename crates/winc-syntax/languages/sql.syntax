@@ -8,6 +8,7 @@ comment block "/*" "*/"
 ignore-case
 indent-after "("
 editor single-quotes backticks
+string-prefixes N E X B
 
 keywords keyword
   select from where insert into values update set delete create table drop alter add column

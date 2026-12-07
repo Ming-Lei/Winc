@@ -56,8 +56,7 @@ pub(crate) use git::commit::{
 };
 pub use hover::Hover;
 pub(crate) use input::context_menu::{
-    CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupLevel, PopupMenu, PopupRow,
-    folder_level,
+    CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupLevel, PopupMenu, PopupRow, folder_level,
 };
 pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand};
 pub use input::palette::palette;
@@ -85,6 +84,7 @@ pub(crate) use status::install_extension_languages;
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
 pub use status::status_bar::{StatusItem, indent_label};
+pub(crate) use workspace::aux_tabs::AuxTab;
 pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::ResultOverflow;
@@ -97,7 +97,8 @@ pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
     PlacesGhost,
 };
-pub(crate) use workspace::recent::{Parent, Recent, parents};
+pub use workspace::recent::RecentChange;
+pub(crate) use workspace::recent::{Parent, Recent, parents, recent_host};
 pub use workspace::session::StartAction;
 pub use workspace::tab_drag::{TabDrag, TabSlide};
 pub use workspace::tool_fold::ToolFold;
@@ -155,6 +156,8 @@ pub enum UserEvent {
 
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
+    /// 后台启动浏览器的结果以及打开网页时是否有未保存的修改。
+    BrowserOpened(std::io::Result<()>, bool),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
     /// 快速打开的文件索引已建好。
@@ -216,6 +219,9 @@ pub enum UserEvent {
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuCommand(isize),
+    /// 菜单栏的命令菜单中选中一项，参数是菜单项的编号（见 `App::run_command_menu`）。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    CommandMenu(isize),
     /// 删除确认框中确认了删除，参数是要删除的各个路径，以及是否不经废纸篓直接删除。
     Delete(Vec<PathBuf>, bool),
     /// 已确认移到回收站的用户主题文件。等待确认时主题列表可能已经重新排序。
@@ -239,11 +245,13 @@ pub enum UserEvent {
     /// 提示框中回答了是否允许运行项目自带的格式化工具。
     ToolChoice(Box<ToolAnswer>),
     /// 确认框中同意运行参数所指的运行配置。
-    RunApproved(Box<winc_config::RunConfig>),
+    RunApproved(Box<terminal::run::RunEntry>),
     /// 提示框中回答了是否信任 Git 仓库（第一个参数）指纹为第二个参数的配置。
     GitTrust(PathBuf, u64, bool),
     /// 已取得用户 shell 的环境，格式化工具在其 `PATH` 中查找。
     FormatterReady,
+    /// 后台已查完一批 WSL 或远端格式化工具。
+    ToolsProbed,
     /// 后台查找定义有新进展。
     Definitions,
     /// 已打开目录中有文件被外部修改。
@@ -253,7 +261,7 @@ pub enum UserEvent {
     /// 新启动的 `winc` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
     ///
     /// 由应用层决定切换到哪个窗口或新建窗口，并经通道答复是否接收；该事件不会分发到窗口。
-    Launched(crate::instance::Launch, std::sync::mpsc::Sender<bool>),
+    Launched(Box<crate::instance::Launch>, std::sync::mpsc::Sender<bool>),
     /// 系统交来要打开的文件和目录（拖到程序坞图标上、文件管理器中的「打开方式」、
     /// `winc://` 链接）。
     ///
@@ -302,6 +310,8 @@ pub enum UserEvent {
     GitCommit,
     /// 确认框中已确认的回滚：要回滚的文件和回滚的目标。
     GitRollback(Vec<PathBuf>, crate::app::git::commit::RollbackTo),
+    /// 确认框中已确认的放弃勾上的更改：变更列表中的这些文件。
+    GitDiscardChecked(Vec<PathBuf>),
     /// 确认框中确认中止进行中的合并、变基等操作。
     GitAbort,
     /// 确认框里选了跳过：跳过变基、拣选等操作停着的这个提交。
@@ -344,6 +354,8 @@ pub enum UserEvent {
     WatcherStarted,
     /// 到远端主机的连接意外中断。
     RemoteClosed(winc_backend::Target),
+    /// 后台把远端终端里网址的端口转发到了本机，或者没能转发。
+    PortForwarded(Box<remote::ports::Forwarded>),
     /// 一台远端主机的集成脚本和 shell 列表已经准备完；各窗口都收到。
     RemoteShells,
     /// 后台的文件操作（新建、改名、移动、删除）已完成。
@@ -396,6 +408,8 @@ pub enum UserEvent {
     /// 对拖入目录的询问的答复：目录、文件树上的目标目录、是否加为附加目录（否则按落点处理）、
     /// 是否记住这个选择。
     FolderDropped(PathBuf, Option<PathBuf>, bool, bool),
+    /// 确认清空最近列表。
+    ClearRecent,
     /// 后台已计算完一个文档的逐行追溯。
     GitBlame,
     /// 后台已编译完一个 LaTeX 文档。
@@ -441,6 +455,8 @@ pub enum UserEvent {
 pub enum Focus {
     Editor,
     Tree,
+    /// 文件树上方的过滤框。
+    TreeFilter,
     /// 查找条的查找输入。
     Search,
     /// 查找条第二行的替换输入。
@@ -469,7 +485,7 @@ pub enum Focus {
     SearchDialog,
     /// 在文件中查找的对话框的文件掩码输入框。
     SearchMask,
-    /// 底部面板「搜索」标签中的结果列表。
+    /// 辅助栏的「搜索」标签中的结果列表。
     SearchDock,
     /// 设置浮层中正在编辑的字体名输入框。
     Setting,
@@ -485,8 +501,10 @@ pub enum Focus {
     CommitList,
     /// 文件视图底部大纲的符号列表。
     Outline,
-    /// 日志标签标题栏的筛选输入框。
+    /// 日志标签列表标题栏的筛选输入框。
     LogFilter,
+    /// 日志标签左侧标题栏的分支、标签搜索输入框。
+    LogBranchSearch,
     /// Git 面板中的日志（面板模式下日志获得焦点时）。
     GitPanel,
     /// 功能对话框（新建工作树）里的输入框。
@@ -615,15 +633,23 @@ enum Drag {
         start: f32,
         size: f32,
     },
+    /// 按住辅助标签（或文件树下方大纲的标题行）准备拖到另一个辅助栏：按下时的位置；拖出一段
+    /// 距离后 `moving` 为真，松开时放进鼠标下的辅助栏（见 [`App::aux_drop_at`]）。
+    AuxTab {
+        tab: AuxTab,
+        from: (f32, f32),
+        moving: bool,
+    },
     /// 拖动大纲标题行的上沿：按下时的纵坐标、符号列表当时的高度（逻辑像素）。
     OutlineDivider {
         start: f32,
         size: f32,
     },
-    /// 拖动分栏预览中间的分隔线：按下时的横坐标、源代码一侧当时的宽度（逻辑像素）。
+    /// 拖动分栏预览中间的分隔线：按下时的坐标（左右分栏为横坐标，上下分栏为纵坐标）、在前的
+    /// 一边（左边或上边）当时的宽度或高度（逻辑像素）。
     SplitDivider {
-        start_x: f32,
-        start_left: f32,
+        start: f32,
+        first: f32,
     },
     /// 拖动编辑区窗格之间的第 `index` 道分隔线。
     PaneDivider {
@@ -1129,7 +1155,9 @@ impl App {
         }
         let dismissed =
             self.overlays.tooltip.lsp_dismissed && matches!(hover, Hover::LspDiagnostic(_));
-        self.overlays.tooltip.since = (hover.has_tooltip() && !dismissed).then(Instant::now);
+        let recent_row = matches!(hover, Hover::PickerRow(_)) && self.overlays.picker.folders;
+        self.overlays.tooltip.since =
+            ((hover.has_tooltip() || recent_row) && !dismissed).then(Instant::now);
         self.overlays.tooltip.pointer_x = self.mouse().0;
         self.overlays.tooltip.shown = false;
         self.request_redraw();

@@ -1,7 +1,27 @@
 //! 快速打开面板（⌘P）的测试：匹配与排序、最近打开、选区预填、`文件:行:列` 跳转、选中项的移动、
-//! 滚动与卡片高度动画。
+//! 滚动、滚动条与卡片高度动画。
 
 use super::*;
+
+/// 快速打开（各种列表共用这张卡片）和搜索对话框在窗口中居中，不随侧栏、右侧终端移动。
+#[test]
+fn floating_cards_center_in_the_window() {
+    let dir = sample_folder("picker-window-center");
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.visible = true;
+    app.panels.sidebar.motion = None;
+    app.config.terminal_enabled = Some(true);
+    app.set_terminal_position(true);
+    app.terminal.primary.open = true;
+    app.open_recent_files();
+    shoot_if_asked(&mut app, "floating-cards-centered");
+    let window = app.layout.window;
+    assert!(app.layout.editor.x > window.x && app.layout.terminal.w > 0.0);
+    let middle = |r: Rect| r.x + r.w / 2.0;
+    assert_eq!(middle(app.picker_rect()), window.w / 2.0);
+    assert_eq!(middle(app.search_dialog_rect()), window.w / 2.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 #[test]
 fn quick_open_finds_visited_ignored_files_without_listing_unvisited_ones() {
@@ -286,4 +306,30 @@ fn quick_open_prefills_the_selected_text() {
     app.open_picker();
     assert!(app.overlays.picker.input.text().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 结果超出列表时：拖动滚动条的滑块、点在轨道上都滚动列表，选中项不变，面板不关闭。
+#[test]
+fn the_picker_scrollbar_scrolls_without_choosing() {
+    let mut app = blank_app(false);
+    paint(&mut app);
+    app.open_palette();
+    paint(&mut app);
+    let (list, _, content) = app.picker_list_extent().unwrap();
+    let thumb = scrollbar_thumb(list, 0.0, content).expect("命令多于一屏");
+    let x = thumb.x + thumb.w / 2.0;
+    app.on_mouse_move(x, thumb.y + 2.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x, thumb.y + 2.0 + list.h / 4.0);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.overlays.picker.open);
+    assert!(app.overlays.picker.scroll > 0.0);
+    assert_eq!(app.overlays.picker.selected, 0);
+
+    // 点在轨道底端：滑块跳到那里，列表滚到底。
+    app.on_mouse_move(x, list.bottom() - 2.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!((app.overlays.picker.scroll - (content - list.h)).abs() < 1.0);
+    assert_eq!(app.overlays.picker.selected, 0);
 }

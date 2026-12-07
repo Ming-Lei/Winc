@@ -34,6 +34,8 @@ pub enum StatusItem {
     Branch,
     /// 终端面板的开关（终端模块开着时在设置按钮左边）。
     Terminal,
+    /// 另一侧终端面板的开关（该面板中有终端时在终端面板的开关左边）。
+    OtherTerminal,
     /// Git 面板的开关（日志在 Git 面板中时在终端开关左边）。
     GitPanel,
     /// 连接远端主机的按钮（远程模块开着时在终端开关左边）：点击打开主机面板。
@@ -66,6 +68,9 @@ impl App {
     pub(in crate::app) fn open_status_menu(&mut self, item: StatusItem) {
         if item == StatusItem::Terminal {
             return self.click_terminal_button();
+        }
+        if item == StatusItem::OtherTerminal {
+            return self.toggle_other_terminal_dock();
         }
         if item == StatusItem::GitPanel {
             return self.click_git_panel_button();
@@ -117,6 +122,7 @@ impl App {
                 StatusItem::Position
                 | StatusItem::Branch
                 | StatusItem::Terminal
+                | StatusItem::OtherTerminal
                 | StatusItem::GitPanel
                 | StatusItem::Remote
                 | StatusItem::Notices
@@ -130,7 +136,9 @@ impl App {
             target,
             (rect.x - MENU_TITLE_INSET, rect.y),
         );
-        self.align_popup(rect.x, None);
+        // 窗口内的菜单附在状态栏上方，不遮挡状态栏。
+        let bar = self.layout.status;
+        self.align_popup(rect.x, Some((bar.y, bar.bottom())));
     }
 
     /// 执行状态栏菜单中选中的 `command`；`id` 不再是当前文档时忽略。

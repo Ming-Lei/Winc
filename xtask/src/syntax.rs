@@ -153,6 +153,9 @@ fn inherit_metadata(out: &mut Def, def: &Def) {
     if !from.flags.is_empty() {
         to.flags.clone_from(&from.flags);
     }
+    if !from.string_prefixes.is_empty() {
+        to.string_prefixes.clone_from(&from.string_prefixes);
+    }
 }
 
 /// 生成 `generated.rs`：每种语言的元数据，以及按 `order.txt` 排列的语言列表。
@@ -191,6 +194,7 @@ fn generated(defs: &[Def], order: &[String]) -> Result<String, String> {
             ("single_quote_string", flag("single-quotes")),
             ("backtick_string", flag("backticks")),
             ("triple_quotes", flag("triple-quotes")),
+            ("string_prefixes", strs(&e.string_prefixes)),
             ("long_brackets", format!("{:?}", e.long_bracket_comments)),
             ("cjk_pairs", flag("cjk-pairs")),
             ("names_in_strings", flag("names-in-strings")),

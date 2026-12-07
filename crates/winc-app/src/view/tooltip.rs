@@ -76,7 +76,8 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         .or_else(|| git_tip(app))
         .or_else(|| button_tip(app))
         .or_else(|| link_tip(app))
-        .or_else(|| log_tip(app));
+        .or_else(|| log_tip(app))
+        .or_else(|| tree_tip(app));
     let Some((button, label)) = tip else {
         return;
     };
@@ -85,9 +86,8 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     let place = match app.pointer.hover {
         Hover::RulerChange(_) | Hover::MarkdownInsert(..) => TipPlace::Beside,
         // 列表的一行：提示从开始悬停时鼠标的位置开始。
-        Hover::Log(LogTarget::Row(_) | LogTarget::BranchRow(_) | LogTarget::File(_)) => {
-            TipPlace::Pointer
-        }
+        Hover::Log(LogTarget::Row(_) | LogTarget::BranchRow(_) | LogTarget::File(_))
+        | Hover::TreeRow(_) => TipPlace::Pointer,
         _ => TipPlace::Below,
     };
     let button = match place {
@@ -97,6 +97,15 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     let tip = (button, label.as_str(), place);
     draw_tip(app, frame, tip, app.tooltip_opacity());
     *app.overlays.tooltip.last.borrow_mut() = Some((button, label, place));
+}
+
+/// 返回鼠标所在的文件树中文件的详情（设置 `tree.showDetails` 打开时）：对着这一行，文字是大小和
+/// 修改时间。
+fn tree_tip(app: &App) -> Option<(Rect, String)> {
+    let Hover::TreeRow(index) = app.pointer.hover else {
+        return None;
+    };
+    Some((app.hits.tree_hovered?, app.tree_details_of(index)?))
 }
 
 /// 返回鼠标所在按钮（查找条、文件树、侧栏、预览切换、格式工具栏等）的提示：对着的范围和文字；

@@ -23,9 +23,15 @@ impl App {
     /// `replace` 为 `true` 时同时展开替换；此时如果已有查找内容，焦点直接放到替换输入框。
     /// 没有可显示文本的文档时不打开。
     pub(in crate::app) fn open_search(&mut self, replace: bool) {
+        self.open_find(replace, true);
+    }
+
+    /// 打开查找条：`seed` 为真时预填选中的文字或光标下的词（见 [`Self::search_seed`]），否则
+    /// 清空查找内容，打开时不查找。
+    pub(in crate::app) fn open_find(&mut self, replace: bool, seed: bool) {
         // 可编辑的差异标签中查找右侧的文件。
         if self.editable_diff_active() {
-            self.in_diff_search(|app| app.open_search(replace));
+            self.in_diff_search(|app| app.open_find(replace, seed));
             return;
         }
         // 只读的差异快照不能替换，按只查找打开。
@@ -37,7 +43,10 @@ impl App {
         }
         self.finish_name_input();
 
-        if let Some(seed) = self.search_seed() {
+        if !seed {
+            self.bars.find.input.set_text("");
+            self.bars.search.query.clear();
+        } else if let Some(seed) = self.search_seed() {
             // 被替换的旧查找内容记入历史，按 `↑` 可以恢复。
             self.bars.find.input.remember();
             self.bars.find.input.set_text(&seed);

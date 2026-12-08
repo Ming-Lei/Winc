@@ -296,3 +296,15 @@ impl App {
             });
     }
 }
+
+/// 返回分支搜索 `query` 在名字的一部分 `part`（目录名、分支或标签名）中匹配的字符下标。
+///
+/// 查询带 `/` 时各段分别匹配：分支名按 `/` 分成目录和名称显示，`feature/lo` 在目录 `feature`
+/// 和分支 `login` 上各标出一段。
+pub(crate) fn name_matches(query: &str, part: &str) -> Vec<usize> {
+    use crate::app::input::palette::{matched, needle};
+    (query.split('/'))
+        .map(|segment| matched(&needle(segment), part))
+        .find(|found| !found.is_empty())
+        .unwrap_or_default()
+}

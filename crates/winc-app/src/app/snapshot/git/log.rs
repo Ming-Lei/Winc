@@ -619,6 +619,7 @@ fn a_tag_can_be_created_on_a_commit_from_the_log() {
         parent: true,
         changes: true,
         in_log: true,
+        web: false,
     };
     let menu = log_commit_menu(actions, "main", Vec::new(), &[]);
     for command in [MenuCommand::LogNewTag, MenuCommand::LogCopyShortOid] {
@@ -806,6 +807,114 @@ fn going_to_an_amended_away_commit_pins_it_for_comparison() {
     let view = log(&app);
     assert_eq!(view.query.pin, None);
     assert_eq!(view.commits[view.selected.unwrap()].oid, new);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 分支比较列出一方自分叉以来的改动，另一方在分叉之后的提交不算在内；可以交换两方，也可以点
+/// 名称换一个对象，看哪一方不变。
+#[test]
+fn branches_are_compared_from_the_fork_point() {
+    use crate::app::git::branch::BranchOp;
+    use crate::app::git::log::LogTarget;
+
+    let Some((mut app, root)) = git_app("git-compare-branches", false) else {
+        return;
+    };
+    let commit = |name: &str| {
+        std::fs::write(root.join(name), name).unwrap();
+        git_in(&root, &["add", "."]);
+        git_in(&root, &["commit", "-q", "-m", name]);
+    };
+    commit("base.txt");
+    git_in(&root, &["branch", "dev"]);
+    git_in(&root, &["switch", "-q", "-c", "feature"]);
+    commit("feature.txt");
+    git_in(&root, &["switch", "-q", "dev"]);
+    commit("dev.txt");
+    git_in(&root, &["switch", "-q", "feature"]);
+    app.git_refresh();
+
+    let compared = |app: &App| {
+        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let compare = view.compare.as_ref().expect("在比较分支");
+        let sides = compare.branches.as_ref().unwrap();
+        let files: Vec<_> = (compare.files.iter().flatten())
+            .map(|file| file.path.clone())
+            .collect();
+        (sides.label.clone(), sides.reversed, files)
+    };
+    let dev = app.git.branches.iter().find(|b| b.name == "dev").unwrap();
+    app.run_branch_op(BranchOp::Compare, dev.clone());
+    paint(&mut app);
+    shoot_if_asked(&mut app, "git-compare-branches");
+    let own = vec![root.join("feature.txt")];
+    assert_eq!(compared(&app), ("dev".to_owned(), false, own));
+
+    app.press_log(LogTarget::CompareSwap);
+    paint(&mut app);
+    shoot_if_asked(&mut app, "git-compare-branches-swapped");
+    let theirs = vec![root.join("dev.txt")];
+    assert_eq!(compared(&app), ("dev".to_owned(), true, theirs));
+
+    app.press_log(LogTarget::CompareTarget);
+    app.edit_field(|f| f.insert("main"));
+    app.picker_accept();
+    paint(&mut app);
+    assert_eq!(compared(&app), ("main".to_owned(), true, Vec::new()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `Shift` 选中一段相连的提交时详情是它们合起来改的文件；长的提交说明先折叠，点「展开」写全。
+#[test]
+fn a_selected_range_lists_its_combined_changes() {
+    use crate::app::git::log::LogTarget;
+
+    let Some((mut app, root)) = git_app("git-log-range", false) else {
+        return;
+    };
+    let long = (1..=20).map(|i| format!("line {i}")).collect::<Vec<_>>();
+    for (name, body) in [
+        ("a.txt", ""),
+        ("b.txt", ""),
+        ("c.txt", long.join("\n").as_str()),
+    ] {
+        std::fs::write(root.join(name), name).unwrap();
+        git_in(&root, &["add", name]);
+        git_in(&root, &["commit", "-q", "-m", name, "-m", body]);
+    }
+    app.git_refresh();
+    app.run_action(Action::GitShowLog);
+    paint(&mut app);
+
+    app.press_log(LogTarget::Row(0));
+    paint(&mut app);
+    let toggle = |app: &App| {
+        let mut hits = app.hits.log.iter();
+        hits.find(|(_, target)| *target == LogTarget::ToggleMessage)
+            .map(|(rect, _)| rect.y)
+    };
+    let folded = toggle(&app).expect("长说明先折叠");
+    shoot_if_asked(&mut app, "git-log-folded-message");
+    app.press_log(LogTarget::ToggleMessage);
+    paint(&mut app);
+    assert!(toggle(&app).expect("展开后可以收起") > folded);
+    shoot_if_asked(&mut app, "git-log-expanded-message");
+    app.press_log(LogTarget::ToggleMessage);
+    paint(&mut app);
+    assert_eq!(toggle(&app), Some(folded));
+
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    app.press_log(LogTarget::Row(1));
+    app.pointer.modifiers = Default::default();
+    paint(&mut app);
+    shoot_if_asked(&mut app, "git-log-range");
+    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let compare = view.compare.as_ref().expect("合并查看这一段");
+    let files: Vec<_> = (compare.files.iter().flatten())
+        .map(|file| file.path.clone())
+        .collect();
+    assert_eq!(compare.commits, Some(2));
+    assert_eq!(files, [root.join("b.txt"), root.join("c.txt")]);
     let _ = std::fs::remove_dir_all(&root);
 }
 

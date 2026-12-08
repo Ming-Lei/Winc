@@ -69,6 +69,8 @@ pub(crate) struct DiagnosticCard {
     pub(crate) entries: Vec<CardEntry>,
     /// 超出上限而未列出的条数。
     pub(crate) hidden: usize,
+    /// 其中是否有语言服务器发布的诊断。只有运行命令得到的诊断时不查询代码操作。
+    pub(crate) server: bool,
 }
 
 impl DiagnosticCard {
@@ -77,12 +79,10 @@ impl DiagnosticCard {
     ///
     /// 级别相同的诊断保持起点顺序。未标明级别的诊断按警告排列，与行号栏的圆点一致。
     pub(crate) fn collect(doc: &Document, line: usize, span: Option<Range<usize>>) -> Option<Self> {
-        let mut found: Vec<_> = doc
-            .lsp_diagnostics(line..line + 1)
-            .filter(|(range, _)| {
-                (span.as_ref()).is_none_or(|s| range.start <= s.end && range.end >= s.start)
-            })
-            .collect();
+        let inside = |(range, _): &(Range<usize>, &Diagnostic)| {
+            (span.as_ref()).is_none_or(|s| range.start <= s.end && range.end >= s.start)
+        };
+        let mut found: Vec<_> = doc.diagnostics(line..line + 1).filter(inside).collect();
         found.sort_by_key(|(_, item)| order(item.severity));
         let first = found.first()?;
         Some(Self {
@@ -93,6 +93,9 @@ impl DiagnosticCard {
                 .map(|(_, item)| CardEntry::new(item))
                 .collect(),
             hidden: found.len().saturating_sub(CARD_ENTRIES),
+            server: doc
+                .lsp_diagnostics(line..line + 1)
+                .any(|item| inside(&item)),
         })
     }
 
@@ -206,7 +209,7 @@ impl App {
         let doc = self.editor.active().filter(|doc| doc.id == hit.doc)?;
         let span = match hit.gutter {
             true => None,
-            false => Some(doc.lsp_diagnostics(hit.line..hit.line + 1).nth(hit.nth)?.0),
+            false => Some(doc.diagnostics(hit.line..hit.line + 1).nth(hit.nth)?.0),
         };
         let key = CardKey {
             doc: doc.id,
@@ -277,20 +280,20 @@ impl App {
     }
 
     /// 返回当前显示的诊断卡片所在的文档、版本和位置：跳转后的提示气泡优先，其次是指针所指的
-    /// 诊断。
+    /// 诊断。卡片中没有服务器诊断时返回 `None`。
     fn shown_card(&self) -> Option<(DocumentId, u64, usize)> {
         let doc = self.editor.active()?;
         let hint = (self.jumps.name_hint.as_ref())
             .filter(|hint| hint.fade_out.is_none())
             .and_then(|hint| hint.card.as_ref());
         if let Some(card) = hint.filter(|card| card.doc == doc.id) {
-            return Some((card.doc, card.revision, card.at));
+            return card.server.then_some((card.doc, card.revision, card.at));
         }
         let Hover::LspDiagnostic(index) = self.pointer.hover else {
             return None;
         };
         let card = self.lsp_pointer_card(index)?;
-        Some((card.doc, card.revision, card.at))
+        card.server.then_some((card.doc, card.revision, card.at))
     }
 
     /// 卡片显示期间查询其位置上的代码操作。光标正好在卡片位置时由光标处的查询负责，不另行查询。
@@ -337,7 +340,7 @@ impl App {
             return;
         };
         let found = self.card_actions(doc, revision, at).cloned();
-        self.dismiss_lsp_tooltip();
+        self.dismiss_hover_card();
         self.dismiss_lsp_hover();
         self.dismiss_hint();
         self.focus = crate::app::Focus::Editor;

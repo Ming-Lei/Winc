@@ -3,12 +3,17 @@
 use super::*;
 
 #[test]
-fn leading_whitespace_round_trips() {
-    let input = r#"{"editor":{"renderWhitespace":"leading"}}"#;
-    let (config, problems) = Config::parse(input);
-    assert!(problems.is_empty());
-    assert_eq!(config.render_whitespace, Some(RenderWhitespace::Leading));
-    assert_eq!(Json::parse(&config.to_json()), Json::parse(input));
+fn whitespace_modes_round_trip() {
+    for (value, mode) in [
+        ("boundary", RenderWhitespace::Boundary),
+        ("leading", RenderWhitespace::Leading),
+    ] {
+        let input = format!(r#"{{"editor":{{"renderWhitespace":"{value}"}}}}"#);
+        let (config, problems) = Config::parse(&input);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.render_whitespace, Some(mode));
+        assert_eq!(Json::parse(&config.to_json()), Json::parse(&input));
+    }
 }
 
 #[test]
@@ -233,10 +238,10 @@ fn bad_values_are_reported_and_ignored() {
     assert_eq!(config.theme, None);
     assert_eq!(config.confirm_drag_and_drop, None);
     assert_eq!(problems.len(), 6, "{problems:?}");
-    let (whitespace, why) = Config::parse(r#"{"editor": {"renderWhitespace": "boundary"}}"#);
+    let (whitespace, why) = Config::parse(r#"{"editor": {"renderWhitespace": "invalid"}}"#);
     assert_eq!(whitespace.render_whitespace, None);
     assert!(
-        why[0].contains("none、selection、leading、trailing 或 all"),
+        why[0].contains("none、boundary、selection、leading、trailing 或 all"),
         "{why:?}"
     );
     let (fraction, why) = Config::parse(r#"{"editor": {"tabWidth": 2.5}}"#);
@@ -521,6 +526,7 @@ fn round_trips_through_json() {
         editor_italic_comments: Some(false),
         editor_rulers: vec![80, 120],
         render_line_endings: Some(true),
+        inline_diagnostics: Some(true),
         cursor_style: Some(CursorStyle::Underline),
         cursor_blinking: Some(false),
         ui_font: Some("「带引号」的字体".to_string()),
@@ -578,6 +584,7 @@ fn round_trips_through_json() {
         markdown_font: Some("LXGW Neo XiHei".to_string()),
         markdown_size: Some(14.0),
         markdown_line_numbers: Some(false),
+        markdown_strict_breaks: Some(true),
         markdown_outline: Some(false),
         markdown_drag: Some(true),
         markdown_shortcuts: Some(false),
@@ -595,9 +602,11 @@ fn round_trips_through_json() {
         tree_auto_reveal: Some(false),
         tree_sort_order: Some(TreeSortOrder::Modified),
         tree_show_details: Some(true),
+        ui_expand_long_names: Some(false),
         external_terminal: Some("test-terminal".to_string()),
         vim_enabled: Some(true),
         vim_clipboard: Some(VimClipboard::Always),
+        vim_find_bar: Some(true),
         vim_ignore_case: Some(true),
         vim_smart_case: Some(false),
         vim_scroll_off: Some(3),
@@ -622,9 +631,11 @@ fn round_trips_through_json() {
         terminal_minimum_contrast: Some(4.5),
         terminal_shell: Some("wsl.exe -d Ubuntu".to_owned()),
         terminal_shell_integration: Some(false),
+        terminal_mark_errors: Some(true),
         terminal_confirm_close: Some(false),
         terminal_restore_output: Some(false),
         terminal_prompt: Some(false),
+        terminal_git_editor: Some(true),
         terminal_copy_on_select: Some(true),
         terminal_right_click: Some(TerminalRightClick::CopyOrPaste),
         terminal_bold_is_bright: Some(true),
@@ -643,6 +654,7 @@ fn round_trips_through_json() {
         git_commit_history: Some(true),
         git_line_counts: Some(false),
         git_auto_fetch: Some(true),
+        git_forges: BTreeMap::from([("git.corp.com".into(), "gitlab".into())]),
         git_staging_area: Some(true),
         git_combined_diff: Some(true),
         repository_scan_depth: Some(4),
@@ -673,6 +685,8 @@ fn round_trips_through_json() {
         ai_verify_certificate: Some(false),
         ai_headers: BTreeMap::from([("x-opencode-session".into(), "winc".into())]),
         files_exclude: Some(vec![".git".to_string(), "!.github".to_string()]),
+        files_trim_trailing_whitespace: Some(true),
+        files_insert_final_newline: Some(false),
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
         format_commands: BTreeMap::from([(

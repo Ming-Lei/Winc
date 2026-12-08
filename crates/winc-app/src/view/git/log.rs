@@ -712,7 +712,8 @@ fn draw_list(
         let Some(commit) = view.commits.get(i) else {
             return false;
         };
-        match &view.compare {
+        // 合并查看一段提交时比较的左端是没有选中的父提交，仍按所选的段标出。
+        match view.compare.as_ref().filter(|c| c.commits.is_none()) {
             Some(c) => rev_matches(commit, &c.from) || rev_matches(commit, &c.to),
             None => view.selected == Some(i) || range.is_some_and(|(a, b)| (a..=b).contains(&i)),
         }

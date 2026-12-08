@@ -198,6 +198,7 @@ impl SettingsPage {
                         S::Minimap,
                         S::StickyScroll,
                         S::UnsavedChanges,
+                        S::InlineDiagnostics,
                     ],
                 ),
                 group(
@@ -242,6 +243,7 @@ impl SettingsPage {
                     vec![
                         S::VimMode,
                         S::VimClipboard,
+                        S::VimFindBar,
                         S::VimRelativeNumber,
                         S::VimYankHighlight,
                     ],
@@ -271,6 +273,7 @@ impl SettingsPage {
                     vec![
                         S::TreeSortOrder,
                         S::TreeDetails,
+                        S::ExpandLongNames,
                         S::FilesExclude,
                         S::CompactFolders,
                         S::AutoReveal,
@@ -291,6 +294,7 @@ impl SettingsPage {
                         S::TextWidth,
                         S::SplitPreviewPosition,
                         S::MarkdownLineNumbers,
+                        S::MarkdownStrictBreaks,
                         S::MarkdownOutline,
                         S::MarkdownDrag,
                         S::RemoteImages,
@@ -333,6 +337,8 @@ impl SettingsPage {
                             S::TerminalShell,
                             S::TerminalPrompt,
                             S::TerminalShellIntegration,
+                            S::TerminalMarkErrors,
+                            S::TerminalGitEditor,
                         ],
                     ),
                     group(
@@ -394,7 +400,7 @@ impl SettingsPage {
                 vec![
                     group(
                         t!("settings-group-features"),
-                        vec![S::GitGenerateCommitMessage],
+                        vec![S::GitGenerateCommitMessage, S::AiCommitPrompt],
                     ),
                     group(
                         t!("settings-group-api"),
@@ -434,7 +440,13 @@ impl SettingsPage {
                 vec![
                     group(
                         t!("settings-group-on-save"),
-                        vec![S::FormatOnSave, S::FixOnSave, S::SkipOnSave],
+                        vec![
+                            S::TrimTrailingWhitespace,
+                            S::InsertFinalNewline,
+                            S::FormatOnSave,
+                            S::FixOnSave,
+                            S::SkipOnSave,
+                        ],
                     ),
                     // 没有列出的语言时只有「添加语言…」，直接跟在组标题下面。
                     group(
@@ -529,7 +541,7 @@ impl Setting {
             S::BracketGuides | S::BracketGuidesHorizontal | S::HighlightActiveBracketPair => {
                 SettingsPage::Editor
             }
-            S::UnsavedChanges => SettingsPage::Editor,
+            S::UnsavedChanges | S::InlineDiagnostics => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick => {
@@ -538,11 +550,13 @@ impl Setting {
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }
-            S::VimRelativeNumber | S::VimYankHighlight | S::VimKey(_) => SettingsPage::Editor,
+            S::VimFindBar | S::VimRelativeNumber => SettingsPage::Editor,
+            S::VimYankHighlight | S::VimKey(_) => SettingsPage::Editor,
             S::PreviewOnClick
             | S::DropFolder
             | S::TreeSortOrder
             | S::TreeDetails
+            | S::ExpandLongNames
             | S::FilesExclude
             | S::CompactFolders
             | S::Outline
@@ -553,6 +567,7 @@ impl Setting {
             | S::MarkdownSize
             | S::TextWidth
             | S::MarkdownLineNumbers
+            | S::MarkdownStrictBreaks
             | S::MarkdownOutline
             | S::MarkdownDrag => SettingsPage::Markdown,
             S::RemoteImages | S::MarkdownShortcuts | S::MarkdownFocus | S::MarkdownTypewriter => {
@@ -563,6 +578,7 @@ impl Setting {
             | S::LatexFocus
             | S::SplitPreviewPosition => SettingsPage::Markdown,
             S::MarkdownImageFolder | S::MarkdownImageName => SettingsPage::Markdown,
+            S::TrimTrailingWhitespace | S::InsertFinalNewline => SettingsPage::Format,
             S::FormatOnSave | S::FixOnSave | S::SkipOnSave | S::FormatCommand(_) => {
                 SettingsPage::Format
             }
@@ -579,9 +595,11 @@ impl Setting {
             S::TerminalRightClick | S::TerminalCursorStyle | S::TerminalCursorBlinking => {
                 SettingsPage::Terminal
             }
-            S::TerminalConfirmClose | S::TerminalPrompt | S::TerminalShellIntegration => {
-                SettingsPage::Terminal
-            }
+            S::TerminalConfirmClose
+            | S::TerminalPrompt
+            | S::TerminalShellIntegration
+            | S::TerminalMarkErrors
+            | S::TerminalGitEditor => SettingsPage::Terminal,
             S::TerminalRestoreOutput | S::TerminalApplicationPriority | S::TerminalOptionAsMeta => {
                 SettingsPage::Terminal
             }
@@ -603,6 +621,7 @@ impl Setting {
             | S::AiApiKey
             | S::AiProtocol
             | S::AiModel
+            | S::AiCommitPrompt
             | S::AiTimeout
             | S::AiVerifyCertificate
             | S::AiHeader(_)

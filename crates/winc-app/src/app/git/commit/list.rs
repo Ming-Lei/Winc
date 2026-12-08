@@ -44,6 +44,18 @@ impl App {
         )
     }
 
+    /// 返回改动列表第 `row` 行的目录或文件相对仓库根目录的路径；组标题返回 `None`。
+    pub(crate) fn commit_row_path(&self, row: usize) -> Option<String> {
+        let root = self.git.root.as_deref()?;
+        let path = match self.commit_rows().get(row)? {
+            CommitRow::Dir { dir, .. } => return Some(dir.to_string_lossy().into_owned()),
+            CommitRow::File { index, .. } => &self.git.status.as_ref()?.entries.get(*index)?.path,
+            CommitRow::Group(_) => return None,
+        };
+        winc_backend::relative_lossy(path, root)
+            .or_else(|| Some(path.to_string_lossy().into_owned()))
+    }
+
     /// 返回改动列表缓存所用的仓库状态和布局版本。
     pub(crate) fn commit_rows_version(&self) -> (u64, u64) {
         (self.git.generation, self.git.commit.layout)

@@ -339,6 +339,7 @@ fn draw_ref_name(
         text,
         color: app.palette.text,
         span: (left, (band.right() - ROW_PAD - reserve).max(left)),
+        query: app.git.log.branch_filter.text(),
     };
     let edge = line.lane.spill.unwrap_or(band.right() - ROW_PAD);
     let lane = Lane {

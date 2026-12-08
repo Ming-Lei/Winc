@@ -98,6 +98,7 @@ impl Document {
             marks: &mut self.marks,
             parked: &mut self.parked,
             lsp: &mut self.lsp,
+            run: &mut self.run,
         };
         let result = self.history.end_provisional(&mut text);
         drop(text);

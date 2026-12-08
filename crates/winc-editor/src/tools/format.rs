@@ -15,6 +15,17 @@ pub use install::{guide as install_guide, knows as knows_how_to_install};
 pub use place::ToolPlace;
 pub use tools::{Auto, PRESETS, Preset, Survey, presets, presets_for};
 
+/// 把可以任选其一的工具名写成一句话中的并列项：最后两个之间写「或」，其余用顿号（英文逗号）。
+pub fn tool_list(names: &[&str]) -> String {
+    match names {
+        [rest @ .., last] if !rest.is_empty() => {
+            let rest = rest.join(t!("format-tool-list-comma"));
+            format!("{rest}{}{last}", t!("format-tool-list-separator"))
+        }
+        _ => names.concat(),
+    }
+}
+
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -311,7 +322,7 @@ impl Plan {
             }
         }
         let names: Vec<&str> = self.guesses.iter().map(|p| p.name).collect();
-        let (language, names) = (self.language, names.join(t!("format-tool-list-separator")));
+        let (language, names) = (self.language, tool_list(&names));
         Some(Err(FormatError::NoTool {
             message: t!(
                 "format-no-formatter-installed",
@@ -432,7 +443,7 @@ impl Survey {
                 }
                 Detected::NoSign(presets) => {
                     let names: Vec<&str> = presets.iter().map(|p| p.name).collect();
-                    let names = names.join(t!("format-tool-list-separator"));
+                    let names = tool_list(&names);
                     let language = language.name;
                     let message = t!(
                         "format-no-fixer-configured",

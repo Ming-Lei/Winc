@@ -145,6 +145,8 @@ pub struct Config {
     pub render_whitespace: Option<RenderWhitespace>,
     /// 在行尾标出该行的换行符（LF、CRLF 或 CR），默认为否。
     pub render_line_endings: Option<bool>,
+    /// 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色，默认为否。
+    pub inline_diagnostics: Option<bool>,
     /// 显示长行参考线的列：每一项 N 在第 N 列之后（距行首 N 个字符宽处）画一条竖线；为空时不显示。
     ///
     /// 各项的可用范围见 [`Config::RULER_RANGE`]。
@@ -200,6 +202,9 @@ pub struct Config {
     /// Markdown 预览是否显示行号，默认为是：可编辑的预览在左侧写原文行号，其余预览在代码块中
     /// 写从 1 起的行号。
     pub markdown_line_numbers: Option<bool>,
+    /// Markdown 预览中段落、列表项里的单个换行是否按空格连接（严格换行），默认为否：保留原文的
+    /// 换行。为是时行尾两个空格或反斜杠才换行。
+    pub markdown_strict_breaks: Option<bool>,
     /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认
     /// 为是。
     pub markdown_outline: Option<bool>,
@@ -243,12 +248,16 @@ pub struct Config {
     pub tree_sort_order: Option<TreeSortOrder>,
     /// 鼠标停在文件树的文件上时是否显示它的大小和修改时间；未设置时不显示。
     pub tree_show_details: Option<bool>,
+    /// 侧栏中放不下的名称在悬停时是否展开；关闭时改用提示框。未设置时展开。
+    pub ui_expand_long_names: Option<bool>,
     /// 「在外部终端中打开」使用的终端程序；未设置时使用系统默认的终端程序。
     pub external_terminal: Option<String>,
     /// 是否开启 Vim 模式，默认为否。
     pub vim_enabled: Option<bool>,
     /// Vim 模式下无名寄存器与系统剪贴板的同步方式；未设置时只有 `"+`、`"*` 使用系统剪贴板。
     pub vim_clipboard: Option<VimClipboard>,
+    /// Vim 模式下 `/`、`?` 是否使用查找条，默认为否（使用 Vim 的查找输入条）。
+    pub vim_find_bar: Option<bool>,
     /// Vim 模式下查找是否忽略大小写，默认为否。
     pub vim_ignore_case: Option<bool>,
     /// Vim 模式下忽略大小写时，模式中有大写字母是否改为区分大小写，默认为否。
@@ -306,6 +315,8 @@ pub struct Config {
     pub terminal_shell: Option<String>,
     /// 终端是否自动注入 shell 集成（命令块与项目内 Python 环境），默认为是。
     pub terminal_shell_integration: Option<bool>,
+    /// 命令失败时是否在输出指向的代码行上标出报错，默认为否。
+    pub terminal_mark_errors: Option<bool>,
     /// 关闭还有程序在运行的终端标签前是否先确认，默认为是。
     pub terminal_confirm_close: Option<bool>,
     /// 重新打开目录时，终端是否先显示上次最近的输出，默认为是。输出保存在状态文件旁。
@@ -313,6 +324,8 @@ pub struct Config {
     /// 用户自己没设提示符时，终端里换成 winc 的提示符（目录、Git 分支、上一条命令的成败），ls 带
     /// 颜色，zsh 的补全用菜单；默认为是。
     pub terminal_prompt: Option<bool>,
+    /// 内置终端中的 `git` 是否在本应用中编辑提交信息等文件（设置 `GIT_EDITOR`），默认为否。
+    pub terminal_git_editor: Option<bool>,
     /// 终端里选中文字（拖选、双击、三击）松开时自动复制，默认为否。
     pub terminal_copy_on_select: Option<bool>,
     /// 在终端里右键单击的作用，默认为弹出菜单。
@@ -365,6 +378,9 @@ pub struct Config {
     /// 是否定时在后台获取远程仓库的更新，默认为否：获取会连接远程，需要认证的远程可能每次都
     /// 要求操作。
     pub git_auto_fetch: Option<bool>,
+    /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的
+    /// 网页链接怎么写；没写的域名按名字判断。
+    pub git_forges: BTreeMap<String, String>,
     /// 提交视图是否使用暂存区视图（按暂存区分组，提交暂存区的内容），默认为否，用勾选决定提交的
     /// 内容。
     pub git_staging_area: Option<bool>,
@@ -411,6 +427,12 @@ pub struct Config {
     /// 的写法；为 `None` 时使用默认的名单（`winc_search::DEFAULT_EXCLUDE`）。项目配置中的规则
     /// 追加在用户配置之后。
     pub files_exclude: Option<Vec<String>>,
+    /// 保存时是否删除行尾空白（`files.trimTrailingWhitespace`），默认为否；Markdown 文件不删，
+    /// `.editorconfig` 写了的以它为准。
+    pub files_trim_trailing_whitespace: Option<bool>,
+    /// 保存时是否在文件末尾补一个换行（`files.insertFinalNewline`），默认为否；`.editorconfig`
+    /// 写了的以它为准。
+    pub files_insert_final_newline: Option<bool>,
     /// 保存时先格式化，默认为否。
     pub format_on_save: Option<bool>,
     /// 保存时不格式化的语言（语言的 id）；手动格式化（`⇧⌥F`）仍然生效。
@@ -758,6 +780,8 @@ pub struct VimMapping {
 pub enum RenderWhitespace {
     /// 不显示。
     None,
+    /// 显示制表符和空格，但省略行内孤立的空格。
+    Boundary,
     /// 只显示选中文字里的。
     #[default]
     Selection,
@@ -771,8 +795,9 @@ pub enum RenderWhitespace {
 
 impl RenderWhitespace {
     /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [RenderWhitespace; 5] = [
+    pub const ALL: [RenderWhitespace; 6] = [
         RenderWhitespace::None,
+        RenderWhitespace::Boundary,
         RenderWhitespace::Selection,
         RenderWhitespace::Leading,
         RenderWhitespace::Trailing,

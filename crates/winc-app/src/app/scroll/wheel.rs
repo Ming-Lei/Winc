@@ -184,7 +184,7 @@ impl App {
         if self.lsp_tip_wheel(delta) {
             return;
         }
-        self.dismiss_lsp_tooltip();
+        self.dismiss_hover_card();
         self.scroll_by_wheel(delta, false);
     }
 

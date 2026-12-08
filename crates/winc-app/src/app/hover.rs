@@ -43,6 +43,8 @@ pub enum Hover {
     SelectionTool(crate::app::preview::markdown::toolbar::Tool),
     /// 可编辑的 Markdown 预览中鼠标下的链接（单击放置光标，`⌘` 单击才打开）。
     MarkdownLinkText(usize),
+    /// 终端中鼠标下的链接：（绝对行号，起始格）。
+    TerminalLink(u64, usize),
     /// 可编辑的 Markdown 预览中图片的把手。
     ImageHandle,
     /// Markdown 预览中拖动把手上方或下方的插入块按钮。
@@ -177,6 +179,12 @@ impl Hover {
                 | Hover::StatusMessage
                 | Hover::Start(StartAction::Recent(_) | StartAction::RecentFile(_))
                 | Hover::TreeMore
+                // 文件树、搜索结果和改动列表的行：文件详情，或放不下的完整路径。
+                | Hover::TreeRow(_)
+                | Hover::Result(_)
+                | Hover::Commit(
+                    CommitTarget::File(_) | CommitTarget::Dir(_) | CommitTarget::Sticky(..)
+                )
                 | Hover::GitPanel(
                     git::panel::PanelHit::ToEditor
                         | git::panel::PanelHit::ToPanel
@@ -196,6 +204,7 @@ impl Hover {
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
+                | Hover::TerminalLink(..)
                 | Hover::Search(_)
                 | Hover::Panel(
                     PanelButton::OpenFolder
@@ -222,6 +231,9 @@ impl Hover {
                 | Hover::RulerChange(_)
                 | Hover::Log(
                     git::log::LogTarget::CopyOid
+                        | git::log::LogTarget::CompareTarget
+                        | git::log::LogTarget::CompareSwap
+                        | git::log::LogTarget::ToggleMessage
                         | git::log::LogTarget::Refresh
                         | git::log::LogTarget::DetailsToggle
                         | git::log::LogTarget::FilesFoldAll

@@ -3,8 +3,8 @@
 //! 已在运行的 winc 持有 [`AppLock`]（每个用户只有一个），等待连接的位置由 `app_socket_path`
 //! 或 `app_pipe_name` 决定，后者只在 Windows 上使用。Unix 套接字放在只有当前用户能创建的目录中，
 //! 命名管道拒绝来自其他主机的连接。消息格式为一行版本号，第 2 版在其后另有一行激活令牌（见
-//! [`LaunchTokens`]），第 3 版添加带种类的项目，第 4 版的位置可以带范围，格式见 [`encode`]。
-//! 没有激活令牌、带种类的项目和范围时发送第 1 版消息。
+//! [`LaunchTokens`]），第 3 版添加带种类的项目，第 4 版的位置可以带范围，第 5 版要求等待（见
+//! [`Launch::wait`]），格式见 [`encode`]。没有激活令牌、带种类的项目和范围时发送第 1 版消息。
 //!
 //! 持有 [`AppLock`] 的进程正在退出时回 `busy`，连接失败时新进程自己打开目标。
 
@@ -28,6 +28,9 @@ const HELLO_DIFF: &str = "winc-open 3\n";
 /// 位置带范围的消息（第 4 版）的第一行，下一行是令牌（没有时为空行）。
 const HELLO_POS: &str = "winc-open 4\n";
 
+/// 要求等待的消息（第 5 版）的第一行，下一行是令牌（没有时为空行）。
+const HELLO_WAIT: &str = "winc-open 5\n";
+
 /// 新启动的 winc 交来的内容。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Launch {
@@ -41,6 +44,8 @@ pub struct Launch {
     pub merges: Vec<Merge>,
     /// 新进程收到的激活令牌（见 [`LaunchTokens`]）；没有时为 `None`。
     pub token: Option<String>,
+    /// 新进程要等 `targets` 的标签全部关闭（`--wait`）：对方收下后保持连接，关闭后才断开。
+    pub wait: bool,
 }
 
 /// Wayland 合成器交给新进程的激活令牌所在的环境变量。
@@ -113,6 +118,21 @@ fn valid_token(token: &str) -> bool {
 #[cfg(unix)]
 pub fn app_socket_path() -> Option<PathBuf> {
     private_file("app", "sock")
+}
+
+/// 返回只属于本进程的套接字路径：本进程不是接收启动请求的那一个时，自己终端中的 `winc --wait`
+/// 连到这里。
+#[cfg(unix)]
+fn own_socket_path() -> Option<PathBuf> {
+    private_file(&std::process::id().to_string(), "sock")
+}
+
+/// 本进程终端中的 `winc --wait` 连接的地址。
+static OWN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// 返回本进程正在监听的地址；没有监听时返回 `None`。
+pub(crate) fn own_address() -> Option<&'static Path> {
+    OWN.get().map(PathBuf::as_path)
 }
 
 /// 返回当前用户私有目录中名为 `winc-{name}.{extension}` 的文件路径。
@@ -249,13 +269,14 @@ fn without_ranges(launch: &Launch) -> Launch {
 /// `open` 之后是路径和位置（见 [`encode_pos`]）。
 fn encode(launch: &Launch) -> Vec<u8> {
     let token = launch.token.as_deref().filter(|token| valid_token(token));
-    let extended = launch.targets.iter().any(ranged);
+    let extended = launch.wait || launch.targets.iter().any(ranged);
     let tagged = extended
         || !launch.diffs.is_empty()
         || !launch.merges.is_empty()
         || !launch.folders.is_empty();
     let mut out = if extended {
-        format!("{HELLO_POS}{}\n", token.unwrap_or_default()).into_bytes()
+        let hello = if launch.wait { HELLO_WAIT } else { HELLO_POS };
+        format!("{hello}{}\n", token.unwrap_or_default()).into_bytes()
     } else {
         match (tagged, token) {
             (true, token) => format!("{HELLO_DIFF}{}\n", token.unwrap_or_default()).into_bytes(),
@@ -297,6 +318,9 @@ fn encode(launch: &Launch) -> Vec<u8> {
             field(path.as_os_str().as_encoded_bytes());
         }
     }
+    if launch.wait {
+        field(b"wait");
+    }
     out
 }
 
@@ -306,7 +330,7 @@ fn decode(bytes: &[u8]) -> Option<Launch> {
         let end = rest.iter().position(|&b| b == b'\n')?;
         Some((std::str::from_utf8(&rest[..end]).ok()?.to_owned(), end + 1))
     };
-    let mut tagged = [(HELLO_POS, true), (HELLO_DIFF, false)].into_iter();
+    let mut tagged = [(HELLO_WAIT, true), (HELLO_POS, true), (HELLO_DIFF, false)].into_iter();
     let (mut launch, token) = match tagged
         .find_map(|(hello, ranged)| Some((bytes.strip_prefix(hello.as_bytes())?, ranged)))
     {
@@ -385,6 +409,7 @@ fn decode_items(body: &[u8], ranged: bool) -> Option<Launch> {
                 base: path_from_bytes(fields.next()?)?,
                 result: path_from_bytes(fields.next()?)?,
             }),
+            b"wait" => launch.wait = true,
             _ => return None,
         }
     }
@@ -448,6 +473,17 @@ fn deliver(launch: &Launch, send: impl Fn(&[u8]) -> std::io::Result<String>) -> 
     }
 }
 
+/// 保持到要求等待的进程的连接 `stream`，直到界面线程丢弃答复通道（相关标签已全部关闭）。
+#[cfg(any(unix, windows))]
+fn hold<T: Send + 'static>(stream: T, answered: std::sync::mpsc::Receiver<bool>) {
+    let _ = std::thread::Builder::new()
+        .name("winc-wait".into())
+        .spawn(move || {
+            while answered.recv().is_ok() {}
+            drop(stream);
+        });
+}
+
 /// 把 [`encode`] 写出的路径字节还原成路径。
 #[cfg(unix)]
 fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
@@ -472,7 +508,7 @@ mod imp {
     use std::sync::mpsc::{Sender, channel};
     use std::time::Duration;
 
-    use super::{Launch, app_socket_path, decode, deliver};
+    use super::{Launch, app_socket_path, decode, deliver, own_socket_path};
 
     /// 收到交来的目标之后等待界面线程答复的时长（毫秒）。
     ///
@@ -499,7 +535,7 @@ mod imp {
     /// 把 `launch` 转交 `path` 上的 winc，返回对方是否已收下。
     ///
     /// 连接失败、写入失败或对方没有回复 `ok` 时按未收下处理。
-    pub(super) fn forward_to(path: &Path, launch: &Launch) -> bool {
+    pub fn forward_to(path: &Path, launch: &Launch) -> bool {
         deliver(launch, |message| {
             let mut stream = UnixStream::connect(path)?;
             stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
@@ -507,7 +543,13 @@ mod imp {
             stream.write_all(message)?;
             stream.shutdown(std::net::Shutdown::Write)?;
             let mut reply = String::new();
-            BufReader::new(stream).read_line(&mut reply)?;
+            let mut reader = BufReader::new(stream);
+            reader.read_line(&mut reply)?;
+            if launch.wait && reply == "ok\n" {
+                // 对方在标签全部关闭后断开连接；退出时连接同样断开。
+                reader.get_ref().set_read_timeout(None)?;
+                let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            }
             Ok(reply)
         })
     }
@@ -529,6 +571,16 @@ mod imp {
         /// 进程留下，先移除再创建。无法创建时返回 `None`，其他 winc 仍然自行打开目标。
         pub fn bind_app(open: impl Fn(Launch, Sender<bool>) + Send + 'static) -> Option<Listener> {
             Self::bind_at(app_socket_path()?, open)
+        }
+
+        /// 在只属于本进程的套接字上等待，`open` 的约定同 [`Listener::bind_app`]。
+        pub fn bind_own(open: impl Fn(Launch, Sender<bool>) + Send + 'static) -> Option<Listener> {
+            Self::bind_at(own_socket_path()?, open)
+        }
+
+        /// 记下监听的地址，供本进程开出的终端使用。
+        pub fn advertise(&self) {
+            let _ = super::OWN.set(self.path.clone());
         }
 
         /// 在套接字 `path` 上等待交给整个应用的目标，`open` 的约定同 [`Listener::bind_app`]。
@@ -566,13 +618,15 @@ mod imp {
                         let Some(launch) = decode(&bytes) else {
                             continue;
                         };
+                        let waits = launch.wait;
                         let (answer, answered) = channel();
                         open(launch, answer);
-                        let reply: &[u8] = match answered.recv_timeout(ANSWER_TIMEOUT) {
-                            Ok(true) => b"ok\n",
-                            _ => b"busy\n",
-                        };
+                        let accepted = answered.recv_timeout(ANSWER_TIMEOUT) == Ok(true);
+                        let reply: &[u8] = if accepted { b"ok\n" } else { b"busy\n" };
                         let _ = stream.write_all(reply);
+                        if accepted && waits {
+                            super::hold(stream, answered);
+                        }
                     }
                 })
                 .ok()?;
@@ -597,13 +651,19 @@ mod imp {
 /// 各自是独立的应用，不互相转交目标。
 #[cfg(windows)]
 pub fn app_pipe_name() -> PathBuf {
+    pipe_name("app")
+}
+
+/// 返回以 `role` 结尾的命名管道名。
+#[cfg(windows)]
+fn pipe_name(role: &str) -> PathBuf {
     let user = std::env::var("USERNAME").unwrap_or_default();
     // 测试使用另一套名字，避免把目标交给本机正在运行的 winc 并使其切换到前台。
     let prefix = if cfg!(test) { "winc-test" } else { "winc" };
     let tag = (winc_config::files::portable_dir())
         .map(|dir| format!("-{:016x}", path_tag(&dir)))
         .unwrap_or_default();
-    PathBuf::from(format!(r"\\.\pipe\{prefix}-{user}{tag}-app"))
+    PathBuf::from(format!(r"\\.\pipe\{prefix}-{user}{tag}-{role}"))
 }
 
 /// 返回目录 `dir` 的散列（64 位 FNV-1a），不区分大小写：Windows 上路径不区分大小写。
@@ -765,7 +825,7 @@ mod imp {
     ///
     /// 连接失败、对方不是本用户的进程、写入失败、超过 [`REPLY_TIMEOUT`] 或对方没有回复 `ok`
     /// 时按未收下处理。
-    pub(super) fn forward_to(pipe: &Path, launch: &Launch) -> bool {
+    pub fn forward_to(pipe: &Path, launch: &Launch) -> bool {
         deliver(launch, |message| {
             let stream = File::options().read(true).write(true).open(pipe)?;
             // 目标和激活令牌只交给本用户的进程；系统只允许拥有前台权限的进程切换前台窗口，
@@ -775,13 +835,18 @@ mod imp {
                 return Err(std::io::ErrorKind::PermissionDenied.into());
             };
             crate::windows::allow_foreground(server);
-            within(&stream, || {
+            let reply = within(&stream, || {
                 (&stream).write_all(&(message.len() as u64).to_le_bytes())?;
                 (&stream).write_all(message)?;
                 let mut reply = String::new();
                 BufReader::new(&stream).read_line(&mut reply)?;
-                Ok(reply)
-            })
+                Ok::<_, std::io::Error>(reply)
+            })?;
+            if launch.wait && reply == "ok\n" {
+                // 对方在标签全部关闭后断开连接；退出时连接同样断开。
+                let _ = std::io::copy(&mut &stream, &mut std::io::sink());
+            }
+            Ok(reply)
         })
     }
 
@@ -843,6 +908,16 @@ mod imp {
             Self::bind_at(app_pipe_name(), open)
         }
 
+        /// 在只属于本进程的命名管道上等待，`open` 的约定同 [`Listener::bind_app`]。
+        pub fn bind_own(open: impl Fn(Launch, Sender<bool>) + Send + 'static) -> Option<Listener> {
+            Self::bind_at(super::pipe_name(&std::process::id().to_string()), open)
+        }
+
+        /// 记下监听的地址，供本进程开出的终端使用。
+        pub fn advertise(&self) {
+            let _ = super::OWN.set(self.pipe.clone());
+        }
+
         /// 在命名管道 `pipe` 上等待交给整个应用的目标，`open` 的约定同 [`Listener::bind_app`]。
         ///
         /// 无法创建管道时返回 `None`。
@@ -877,16 +952,18 @@ mod imp {
                         let Some(launch) = within(&stream, || read_message(&mut &stream)) else {
                             continue;
                         };
+                        let waits = launch.wait;
                         let (answer, answered) = channel();
                         open(launch, answer);
-                        let reply: &[u8] = match answered.recv_timeout(ANSWER_TIMEOUT) {
-                            Ok(true) => b"ok\n",
-                            _ => b"busy\n",
-                        };
+                        let accepted = answered.recv_timeout(ANSWER_TIMEOUT) == Ok(true);
+                        let reply: &[u8] = if accepted { b"ok\n" } else { b"busy\n" };
                         within(&stream, || {
                             let _ = (&stream).write_all(reply);
                             let _ = (&stream).flush();
                         });
+                        if accepted && waits {
+                            super::hold(stream, answered);
+                        }
                     }
                 })
                 .ok()?;
@@ -930,6 +1007,11 @@ mod imp {
         false
     }
 
+    /// 不支持的平台上始终返回 `false`。
+    pub fn forward_to(_path: &std::path::Path, _launch: &Launch) -> bool {
+        false
+    }
+
     /// 不支持的平台上的空实现，不会等待目标。
     pub struct Listener;
 
@@ -940,10 +1022,20 @@ mod imp {
         ) -> Option<Listener> {
             None
         }
+
+        /// 开始在本进程自己的地址上等待，不支持的平台上始终返回 `None`。
+        pub fn bind_own(
+            _open: impl Fn(Launch, std::sync::mpsc::Sender<bool>) + Send + 'static,
+        ) -> Option<Listener> {
+            None
+        }
+
+        /// 不支持的平台上没有可记下的地址。
+        pub fn advertise(&self) {}
     }
 }
 
-pub use imp::{Listener, forward_to_app};
+pub use imp::{Listener, forward_to, forward_to_app};
 #[cfg(windows)]
 pub(crate) use imp::{connect as connect_pipe, create as create_pipe};
 

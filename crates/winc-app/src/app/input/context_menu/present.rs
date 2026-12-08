@@ -525,6 +525,7 @@ impl App {
                 .collect(),
             MenuTarget::Zoom => zoom_menu(),
             MenuTarget::BackgroundImage => background_menu(),
+            MenuTarget::CommitPrompt => commit_prompt_menu(self.settings.custom_commit_prompt),
             MenuTarget::BackgroundFit => background_fit_menu(),
             MenuTarget::TextWidth => text_width_menu(),
             MenuTarget::SplitPreviewPosition => (winc_config::SplitPosition::ALL.into_iter())
@@ -706,6 +707,7 @@ impl App {
                     let history = Action::GitSelectionHistory;
                     menu.extend([
                         MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::GitAction(Action::GitFileHistory), true),
                         MenuEntry::Item(MenuCommand::GitAction(history), true),
                         MenuEntry::Item(MenuCommand::ToggleBlame, true),
                     ]);
@@ -921,7 +923,8 @@ impl App {
                     return;
                 };
                 let docs = self.editor.tabs();
-                let path = docs[index].path.as_deref();
+                let doc = &docs[index];
+                let path = doc.path.as_deref();
                 let span = self.tab_span(*id, index);
                 let selection = self.tab_selection();
                 let targets = if selection.contains(id) {
@@ -931,6 +934,12 @@ impl App {
                 };
                 let movable = (targets.iter().filter_map(|&t| self.editor.document(t)))
                     .all(crate::app::workspace::tab_windows::movable);
+                let savable = |doc: &winc_editor::Document| {
+                    !doc.terminal
+                        && (self.reading_stdin(doc.id)
+                            || (doc.title.is_none() && doc.unwritable_reason().is_none()))
+                };
+                let save = (targets.iter().filter_map(|&t| self.editor.document(t))).any(savable);
                 // 差异标签没有自己的路径，复制和定位的是它所比较的文件。
                 let file = self.document_file_target(*id);
                 let mut menu = tab_menu(
@@ -938,6 +947,8 @@ impl App {
                     targets.len(),
                     docs.len(),
                     TabFileActions {
+                        save,
+                        save_as: savable(doc),
                         opened: path.is_some(),
                         copy: file.is_some(),
                         relative: file.is_some_and(|p| self.relative_path(p).is_some()),
@@ -946,7 +957,6 @@ impl App {
                     docs.iter().any(|d| !d.is_dirty()),
                     movable,
                 );
-                let doc = &docs[index];
                 // 与当前标签、其他标签比较：这个标签不能比较时都没有；右键的就是当前标签时前一项
                 // 不可用，其他标签列在子菜单中。
                 if crate::app::editor::compare::comparable(doc) {
@@ -1155,6 +1165,7 @@ impl App {
                 let (held, stale) = (self.git.held_branches(), self.git.stale_branches());
                 let all = &self.git.branches;
                 let same = !in_log || self.active_log_root() == self.git.root.as_deref();
+                let web = self.web_repo(None).is_some();
                 let branches = (commit.iter().filter(|_| same).flat_map(|c| &c.refs))
                     .filter_map(|r| match r {
                         Ref::Head(name) | Ref::Branch(name) => {
@@ -1165,8 +1176,15 @@ impl App {
                     })
                     .map(|i| {
                         let running = self.git.branch.running.is_some();
-                        let ops =
-                            crate::app::git::branch::branch_ops(i, all, &held, &stale, running);
+                        let ops = crate::app::git::branch::branch_ops(
+                            i,
+                            all,
+                            &held,
+                            &stale,
+                            running,
+                            !self.git.remotes.is_empty(),
+                            web,
+                        );
                         (all[i].name.clone(), ops)
                     })
                     .collect();
@@ -1186,6 +1204,8 @@ impl App {
                 &self.git.held_branches(),
                 &self.git.stale_branches(),
                 self.git.branch.running.is_some(),
+                !self.git.remotes.is_empty(),
+                self.web_repo(None).is_some(),
             ),
             MenuTarget::TagOps(index) => {
                 crate::app::git::branch::tag_ops(*index, self.git.branch.running.is_some())
@@ -1256,6 +1276,7 @@ impl App {
                 | MenuTarget::SmoothCaret
                 | MenuTarget::Zoom
                 | MenuTarget::BackgroundImage
+                | MenuTarget::CommitPrompt
                 | MenuTarget::BackgroundFit
                 | MenuTarget::TextWidth
                 | MenuTarget::SplitPreviewPosition

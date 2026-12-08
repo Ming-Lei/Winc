@@ -148,6 +148,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     ),
     (OpenRecentFile, &["RecentFiles"], &[]),
     (Save, &["SaveAll"], &["workbench.action.files.save"]),
+    (
+        SaveWithoutFormatting,
+        &[],
+        &["workbench.action.files.saveWithoutFormatting"],
+    ),
     (SaveAs, &[], &["workbench.action.files.saveAs"]),
     (SaveAll, &[], &["workbench.action.files.saveAll"]),
     (
@@ -556,6 +561,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         ToggleTerminalPanel,
         &["HideActiveWindow"],
         &["workbench.action.togglePanel"],
+    ),
+    (
+        ToggleOtherTerminalPanel,
+        &[],
+        &["workbench.action.toggleAuxiliaryBar"],
     ),
     (
         RunConfiguration,

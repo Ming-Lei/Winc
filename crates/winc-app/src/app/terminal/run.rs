@@ -534,7 +534,7 @@ impl App {
         }
         // 运行配置不经过交互式 shell 的集成脚本，不涉及 Python 环境的加载。
         let prompt = self.config.terminal_prompt != Some(false);
-        let env = environment(prompt, &super::python::TermPython::Found);
+        let env = environment(prompt, &super::python::TermPython::Found, false);
         let shell = self.config.terminal_shell.as_deref();
         let config = &entry.config;
         let (launch, env) = run_launch(config, &entry.folder, shell, cfg!(windows), env);

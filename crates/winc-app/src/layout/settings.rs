@@ -108,6 +108,8 @@ pub enum Setting {
     VimMode,
     /// Vim 模式下无名寄存器与系统剪贴板的同步方式。
     VimClipboard,
+    /// Vim 模式下 `/`、`?` 使用查找条。
+    VimFindBar,
     /// Vim 模式下的相对行号。
     VimRelativeNumber,
     /// Vim 模式下复制之后高亮被复制的范围。
@@ -121,6 +123,8 @@ pub enum Setting {
     EditorRulers,
     /// 在行尾标出换行符（`editor.renderLineEndings`）。
     RenderLineEndings,
+    /// 在错误和警告所在行的行尾显示说明并为该行着色（`editor.inlineDiagnostics`）。
+    InlineDiagnostics,
     /// CSV、TSV 按列对齐显示。
     AlignColumns,
     /// 超长行显示全部内容（`wholeLines`）。
@@ -173,6 +177,8 @@ pub enum Setting {
     TreeSortOrder,
     /// 鼠标停在文件树的文件上时显示大小和修改时间（`tree.showDetails`）。
     TreeDetails,
+    /// 侧栏中放不下的名称悬停时是否展开（`ui.expandLongNames`）。
+    ExpandLongNames,
     /// 文件树、快速打开和全局搜索排除的条目（`files.exclude`）。
     FilesExclude,
     /// 切换、打开文件时在文件树中定位该文件。
@@ -191,6 +197,8 @@ pub enum Setting {
     MarkdownSize,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
     MarkdownLineNumbers,
+    /// Markdown 预览中段落里的单个换行按空格连接（`markdown.strictLineBreaks`）。
+    MarkdownStrictBreaks,
     /// Markdown 预览左侧显示标题目录（`markdown.outline`）。
     MarkdownOutline,
     /// Markdown 预览显示块把手：拖动排序、在上下插入新块（`markdown.drag`）。
@@ -241,6 +249,10 @@ pub enum Setting {
     Zoom,
     /// 用系统的标题栏和边框，而不是由应用在顶栏中绘制窗口按钮（macOS 以外的平台）。
     SystemTitleBar,
+    /// 保存时删除行尾空白（`files.trimTrailingWhitespace`）。
+    TrimTrailingWhitespace,
+    /// 保存时在文件末尾补换行（`files.insertFinalNewline`）。
+    InsertFinalNewline,
     /// 保存时格式化。
     FormatOnSave,
     /// 保存时修复问题。
@@ -301,8 +313,12 @@ pub enum Setting {
     TerminalRestoreOutput,
     /// 用户未设置提示符时使用 winc 的提示符。
     TerminalPrompt,
+    /// 内置终端中的 `git` 在本应用中编辑提交信息（`terminal.gitEditor`）。
+    TerminalGitEditor,
     /// 注入 shell 集成，按命令分块。
     TerminalShellIntegration,
+    /// 命令失败时标出输出指向的代码行（`terminal.markErrors`）。
+    TerminalMarkErrors,
     /// 暂停内容增强的快捷键，保留终端管理和复制、粘贴。
     TerminalApplicationPriority,
     /// 终端中用作 Meta 键的 ⌥（只在 macOS 上列出）。
@@ -354,6 +370,8 @@ pub enum Setting {
     AiProtocol,
     /// 调用的模型（`ai.model`）；未设置时无法调用模型。
     AiModel,
+    /// 生成提交信息的提示词：内置的，或配置目录中的自定义文件。
+    AiCommitPrompt,
     /// 等待模型响应的最长时间（`ai.timeout`，秒）。
     AiTimeout,
     /// 验证模型服务的证书（`ai.verifyCertificate`）。
@@ -464,6 +482,7 @@ impl Setting {
             S::Minimap => "editor.minimap",
             S::UnsavedChanges => "editor.markUnsavedChanges",
             S::RenderLineEndings => "editor.renderLineEndings",
+            S::InlineDiagnostics => "editor.inlineDiagnostics",
             S::Outline => "editor.outline",
             S::OutlinePosition => "editor.outlinePosition",
             S::LineNumbers => "editor.lineNumbers",
@@ -484,6 +503,7 @@ impl Setting {
             S::VimMode => "vim.enabled",
             S::VimClipboard => "vim.clipboard",
             S::VimRelativeNumber => "vim.relativeNumber",
+            S::VimFindBar => "vim.findBar",
             S::VimYankHighlight => "vim.yankHighlight",
             S::UiFont => "ui.font",
             S::UiSize => "ui.size",
@@ -497,6 +517,7 @@ impl Setting {
             S::CompactFolders => "tree.compactFolders",
             S::TreeSortOrder => "tree.sortOrder",
             S::TreeDetails => "tree.showDetails",
+            S::ExpandLongNames => "ui.expandLongNames",
             S::FilesExclude => "files.exclude",
             S::AutoReveal => "tree.autoReveal",
             S::PreviewOnClick => "tree.previewOnClick",
@@ -506,6 +527,7 @@ impl Setting {
             S::MarkdownFont => "markdown.font",
             S::MarkdownSize => "markdown.size",
             S::MarkdownLineNumbers => "markdown.lineNumbers",
+            S::MarkdownStrictBreaks => "markdown.strictLineBreaks",
             S::MarkdownOutline => "markdown.outline",
             S::MarkdownDrag => "markdown.drag",
             S::MarkdownShortcuts => "markdown.shortcuts",
@@ -518,6 +540,8 @@ impl Setting {
             S::LatexFocus => "latex.focusMode",
             S::CheckUpdates => "update.autoCheck",
             S::Proxy => "network.proxy",
+            S::TrimTrailingWhitespace => "files.trimTrailingWhitespace",
+            S::InsertFinalNewline => "files.insertFinalNewline",
             S::FormatOnSave => "format.onSave",
             S::LspAutoStart => "lsp.autoStart",
             S::LspInlayHints => "lsp.inlayHints",
@@ -536,7 +560,9 @@ impl Setting {
             S::TerminalConfirmClose => "terminal.confirmClose",
             S::TerminalRestoreOutput => "terminal.restoreOutput",
             S::TerminalPrompt => "terminal.prompt",
+            S::TerminalGitEditor => "terminal.gitEditor",
             S::TerminalShellIntegration => "terminal.shellIntegration",
+            S::TerminalMarkErrors => "terminal.markErrors",
             S::TerminalApplicationPriority => "terminal.applicationPriority",
             S::TerminalOptionAsMeta => "terminal.optionAsMeta",
             S::GitModule => "git.enabled",
@@ -588,6 +614,8 @@ impl Setting {
             | S::CancelTheme => return None,
             S::ExplorerMenu | S::FileAssociations => return None,
             S::ExportSettings | S::ImportSettings => return None,
+            // 提示词保存在单独的文件中。
+            S::AiCommitPrompt => return None,
         })
     }
 
@@ -630,6 +658,7 @@ impl Setting {
             Setting::VimMode => t!("settings-vim-mode"),
             Setting::VimClipboard => t!("settings-vim-clipboard"),
             Setting::VimRelativeNumber => t!("settings-vim-relative-number"),
+            Setting::VimFindBar => t!("settings-vim-find-bar"),
             Setting::VimYankHighlight => t!("settings-vim-yank-highlight"),
             Setting::WordWrap => t!("settings-word-wrap"),
             Setting::AlignColumns => t!("settings-align-columns"),
@@ -637,6 +666,7 @@ impl Setting {
             Setting::Minimap => t!("settings-minimap"),
             Setting::UnsavedChanges => t!("settings-unsaved-changes"),
             Setting::RenderLineEndings => t!("settings-render-line-endings"),
+            Setting::InlineDiagnostics => t!("settings-inline-diagnostics"),
             Setting::LineNumbers => t!("settings-line-numbers"),
             Setting::DiffInline => t!("settings-diff-inline"),
             Setting::DiffCollapse => t!("settings-diff-collapse"),
@@ -660,6 +690,7 @@ impl Setting {
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::TreeSortOrder => t!("settings-tree-sort-order"),
             Setting::TreeDetails => t!("settings-tree-details"),
+            Setting::ExpandLongNames => t!("settings-expand-long-names"),
             Setting::FilesExclude => t!("settings-files-exclude"),
             Setting::AutoReveal => t!("settings-auto-reveal"),
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
@@ -669,6 +700,7 @@ impl Setting {
             Setting::MarkdownFont => t!("settings-markdown-font"),
             Setting::MarkdownSize => t!("settings-markdown-size"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
+            Setting::MarkdownStrictBreaks => t!("settings-markdown-strict-breaks"),
             Setting::MarkdownOutline => t!("settings-markdown-outline"),
             Setting::MarkdownDrag => t!("settings-markdown-drag"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
@@ -686,6 +718,8 @@ impl Setting {
             Setting::License => t!("settings-license"),
             Setting::Updates => t!("settings-updates"),
             Setting::ReleaseNotes => t!("settings-release-notes"),
+            Setting::TrimTrailingWhitespace => t!("settings-trim-trailing-whitespace"),
+            Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
             Setting::FormatOnSave => t!("settings-format-on-save"),
             Setting::FixOnSave => t!("settings-fix-on-save"),
             Setting::SkipOnSave => t!("settings-skip-on-save"),
@@ -718,7 +752,9 @@ impl Setting {
             Setting::TerminalConfirmClose => t!("settings-terminal-confirm-close"),
             Setting::TerminalRestoreOutput => t!("settings-terminal-restore-output"),
             Setting::TerminalPrompt => t!("settings-terminal-prompt"),
+            Setting::TerminalGitEditor => t!("settings-terminal-git-editor"),
             Setting::TerminalShellIntegration => t!("settings-terminal-shell-integration"),
+            Setting::TerminalMarkErrors => t!("settings-terminal-mark-errors"),
             Setting::TerminalApplicationPriority => t!("settings-terminal-application-priority"),
             Setting::TerminalOptionAsMeta => t!("settings-terminal-option-as-meta"),
             Setting::GitModule => "Git",
@@ -743,6 +779,7 @@ impl Setting {
             Setting::AiApiKey => t!("settings-ai-api-key"),
             Setting::AiProtocol => t!("settings-ai-protocol"),
             Setting::AiModel => t!("settings-ai-model"),
+            Setting::AiCommitPrompt => t!("settings-ai-commit-prompt"),
             Setting::AiTimeout => t!("settings-ai-timeout"),
             Setting::AiVerifyCertificate => t!("settings-ai-verify-certificate"),
             Setting::LatexPath => t!("settings-latex-path"),
@@ -802,6 +839,7 @@ impl Setting {
             Setting::VimMode => Some(t!("settings-vim-mode-desc")),
             Setting::VimClipboard => Some(t!("settings-vim-clipboard-desc")),
             Setting::VimRelativeNumber => Some(t!("settings-vim-relative-number-desc")),
+            Setting::VimFindBar => Some(t!("settings-vim-find-bar-desc")),
             Setting::VimYankHighlight => Some(t!("settings-vim-yank-highlight-desc")),
             Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
             Setting::AlignColumns => Some(t!("settings-align-columns-desc")),
@@ -811,12 +849,14 @@ impl Setting {
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::TreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
             Setting::TreeDetails => Some(t!("settings-tree-details-desc")),
+            Setting::ExpandLongNames => Some(t!("settings-expand-long-names-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::AutoReveal => Some(t!("settings-auto-reveal-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
             Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::UnsavedChanges => Some(t!("settings-unsaved-changes-desc")),
             Setting::RenderLineEndings => Some(t!("settings-render-line-endings-desc")),
+            Setting::InlineDiagnostics => Some(t!("settings-inline-diagnostics-desc")),
             Setting::EditorLigatures => Some(t!("settings-editor-ligatures-desc")),
             Setting::ItalicComments => Some(t!("settings-italic-comments-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
@@ -846,6 +886,7 @@ impl Setting {
             Setting::TextWidth => Some(t!("settings-text-width-desc")),
             Setting::SplitPreviewPosition => Some(t!("settings-split-preview-position-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
+            Setting::MarkdownStrictBreaks => Some(t!("settings-markdown-strict-breaks-desc")),
             Setting::MarkdownOutline => Some(t!("settings-markdown-outline-desc")),
             Setting::MarkdownDrag => Some(t!("settings-markdown-drag-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
@@ -861,6 +902,8 @@ impl Setting {
             Setting::Updates => Some(t!("settings-updates-off")),
             Setting::Keymap => Some(t!("settings-keys-keymap-description")),
             Setting::KeyMatches => Some(t!("settings-key-matches-desc")),
+            Setting::TrimTrailingWhitespace => Some(t!("settings-trim-trailing-whitespace-desc")),
+            Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
             Setting::FormatOnSave => Some(t!("settings-format-on-save-desc")),
             Setting::FixOnSave => Some(t!("settings-fix-on-save-desc")),
             Setting::SkipOnSave => Some(t!("settings-skip-on-save-desc")),
@@ -897,6 +940,7 @@ impl Setting {
             Setting::AiApiKey => Some(t!("settings-ai-api-key-desc")),
             Setting::AiProtocol => Some(t!("settings-ai-protocol-desc")),
             Setting::AiModel => Some(t!("settings-ai-model-desc")),
+            Setting::AiCommitPrompt => Some(t!("settings-ai-commit-prompt-desc")),
             Setting::AiTimeout => Some(t!("settings-ai-timeout-desc")),
             Setting::AiVerifyCertificate => Some(t!("settings-ai-verify-certificate-desc")),
             Setting::LatexPath => Some(t!("settings-latex-path-desc")),
@@ -909,9 +953,11 @@ impl Setting {
             Setting::TerminalConfirmClose => Some(t!("settings-terminal-confirm-close-desc")),
             Setting::TerminalRestoreOutput => Some(t!("settings-terminal-restore-output-desc")),
             Setting::TerminalPrompt => Some(t!("settings-terminal-prompt-desc")),
+            Setting::TerminalGitEditor => Some(t!("settings-terminal-git-editor-desc")),
             Setting::TerminalShellIntegration => {
                 Some(t!("settings-terminal-shell-integration-desc"))
             }
+            Setting::TerminalMarkErrors => Some(t!("settings-terminal-mark-errors-desc")),
             Setting::TerminalOptionAsMeta => Some(t!("settings-terminal-option-as-meta-desc")),
             Setting::TerminalApplicationPriority => {
                 Some(t!("settings-terminal-application-priority-desc"))

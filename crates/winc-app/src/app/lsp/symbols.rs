@@ -237,12 +237,13 @@ fn collect(
             12 => SymbolKind::Function,
             _ => SymbolKind::Variable,
         };
-        let start = item.range.start.line;
         let end = item.range.end.line.min(rope.len_lines().saturating_sub(1));
         let end = end.saturating_sub(usize::from(item.range.end.character == 0));
-        if end > start && kind != SymbolKind::Variable {
+        // rust-analyzer 将 impl 报为 Object（19），需要保留为外层范围。
+        // 完整范围可能从文档注释开始，固定行使用与大纲相同的符号位置。
+        if end > line && (kind != SymbolKind::Variable || item.kind == 19) {
             entry.blocks.push(Block {
-                start,
+                start: line,
                 end,
                 max_end: end,
             });
@@ -267,34 +268,43 @@ fn collect(
     }
 }
 
-/// 回归：位置超出当前文本的符号（服务器的结果已经过时）略去，其余照常收下，不因行号越界而
-/// 崩溃。
+/// 固定行取符号名所在行，而非从文档注释开始的完整范围，`impl`（Object）作为外层保留；位置超出
+/// 当前文本的符号略去。
 #[cfg(test)]
 #[test]
-fn symbols_beyond_the_text_are_skipped() {
+fn blocks_start_at_the_name_and_keep_the_impl() {
     use winc_lsp::{Position, Range};
-    let at = |line| Range {
-        start: Position { line, character: 3 },
-        end: Position { line, character: 8 },
+    let range = |from, to| Range {
+        start: Position {
+            line: from,
+            character: 4,
+        },
+        end: Position {
+            line: to,
+            character: 5,
+        },
     };
-    let symbol = |name: &str, line| DocumentSymbol {
+    let symbol = |name: &str, kind, full, line, children| DocumentSymbol {
         name: name.to_owned(),
-        kind: 12,
-        range: at(line),
-        selection: at(line),
-        children: Vec::new(),
+        kind,
+        range: full,
+        selection: range(line, line),
+        children,
     };
-    let rope = Rope::from_str(
-        "fn alpha() {}
-",
-    );
+    let rope = Rope::from_str("impl App {\n    /// Doc.\n    fn alpha() {\n    }\n}\n");
+    let method = symbol("alpha", 6, range(1, 3), 2, Vec::new());
+    let items = vec![
+        symbol("App", 19, range(0, 4), 0, vec![method]),
+        symbol("stale", 12, range(39, 40), 39, Vec::new()),
+    ];
     let mut entry = Entry {
         revision: 0,
         symbols: Vec::new(),
         blocks: Vec::new(),
     };
-    let items = vec![symbol("alpha", 0), symbol("stale", 39)];
     collect(&mut entry, &rope, PositionEncoding::Utf16, items, 0, None);
     let names: Vec<&str> = entry.symbols.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["alpha"]);
+    assert_eq!(names, ["App", "alpha"]);
+    let blocks: Vec<_> = entry.blocks.iter().map(|b| (b.start, b.end)).collect();
+    assert_eq!(blocks, [(0, 4), (2, 3)]);
 }

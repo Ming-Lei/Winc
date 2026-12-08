@@ -279,3 +279,54 @@ fn a_shorter_list_is_visible_after_scrolling_far_down() {
         "列表应当画出剩下的改动"
     );
 }
+
+/// 名字放不下的行写全名时，行尾的按钮移到名字之后，照样能点。
+#[test]
+fn row_buttons_follow_a_full_file_name() {
+    let Some((mut app, root)) = git_app("git-commit-long-name", false) else {
+        return;
+    };
+    std::fs::write(
+        root.join("src/a_very_long_module_name_that_never_fits_the_sidebar.rs"),
+        "x",
+    )
+    .unwrap();
+    app.run_action(Action::ShowCommit);
+    app.git_refresh();
+    paint(&mut app);
+    let list = app.commit_parts().list;
+    let long = (app.git.status.as_ref().unwrap().entries.iter())
+        .position(|e| e.path.to_string_lossy().contains("never_fits"))
+        .unwrap();
+    let find = |app: &App, wanted: CommitTarget| {
+        let hits = app.hits.commit.iter();
+        hits.filter(|(_, t)| *t == wanted).map(|&(r, _)| r).next()
+    };
+    let row = find(&app, CommitTarget::File(long)).unwrap();
+    app.on_mouse_move(row.x + 80.0, row.y + row.h / 2.0);
+    paint(&mut app);
+    paint(&mut app);
+    shoot_if_asked(&mut app, "commit-long-name");
+    let revert = find(&app, CommitTarget::RevertFile(long)).expect("按钮仍在");
+    assert!(revert.x > list.right(), "{revert:?} {list:?}");
+    app.on_mouse_move(revert.x + 4.0, revert.y + 4.0);
+    paint(&mut app);
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Commit(CommitTarget::RevertFile(long))
+    );
+
+    // 改用提示框时不展开：按钮留在行尾，完整路径记为提示。
+    app.config.ui_expand_long_names = Some(false);
+    app.on_mouse_move(row.x + 80.0, row.y + row.h / 2.0);
+    paint(&mut app);
+    paint(&mut app);
+    let revert = find(&app, CommitTarget::RevertFile(long)).expect("按钮仍在");
+    assert!(revert.right() <= list.right(), "{revert:?} {list:?}");
+    let tip = app.hits.name_tip.as_ref().map(|(_, text)| text.as_str());
+    assert_eq!(
+        tip,
+        Some("src/a_very_long_module_name_that_never_fits_the_sidebar.rs")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -59,6 +59,34 @@ fn add_should_terminate(class: &AnyClass, imp: ShouldTerminate) -> bool {
     }
 }
 
+/// 菜单项的快捷键按键位表显示和触发，不由系统按键盘布局改写。
+///
+/// 系统默认把当前布局上不便输入的键换成别的键（`⌘\` 可能换成 `⌘,`），换出的键会与键位表中的
+/// 其他快捷键重合。系统只在启动时询问一次，必须在事件循环开始运行之前调用。
+pub fn keep_key_equivalents() {
+    /// 实现 `- (BOOL)applicationShouldAutomaticallyLocalizeKeyEquivalents:(NSApplication *)app`。
+    extern "C-unwind" fn should_localize(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _app: *mut AnyObject,
+    ) -> Bool {
+        Bool::NO
+    }
+
+    let Some(delegate) = AnyClass::get(DELEGATE) else {
+        return;
+    };
+    let types = CString::new(format!("{}@:@", Bool::ENCODING)).expect("类型编码中没有 NUL");
+    type ShouldLocalize = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool;
+    // SAFETY: `ShouldLocalize` 与 `Imp` 都是函数指针，大小相同，`transmute` 成立。类型编码与
+    // 实际签名一致：返回 BOOL，参数依次为 self（@）、_cmd（:）和 NSApplication（@）。
+    unsafe {
+        let imp = std::mem::transmute::<ShouldLocalize, Imp>(should_localize);
+        let selector = sel!(applicationShouldAutomaticallyLocalizeKeyEquivalents:);
+        add_raw_method(delegate, selector, imp, &types);
+    }
+}
+
 /// 没有可见窗口时点击程序坞中的图标调用的回调；只在主线程上设置和调用。
 type ReopenHandler = Box<dyn Fn() + Send + Sync>;
 

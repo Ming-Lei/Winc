@@ -163,9 +163,10 @@ pub fn vim_clipboard_label(choice: winc_config::VimClipboard) -> &'static str {
 
 /// 返回「空白符」设置中选项 `choice` 的名字。
 pub fn whitespace_label(choice: winc_config::RenderWhitespace) -> &'static str {
-    use winc_config::RenderWhitespace::{All, Leading, None, Selection, Trailing};
+    use winc_config::RenderWhitespace::{All, Boundary, Leading, None, Selection, Trailing};
     match choice {
         None => t!("settings-render-whitespace-none"),
+        Boundary => t!("settings-render-whitespace-boundary"),
         Selection => t!("settings-render-whitespace-selection"),
         Leading => t!("settings-render-whitespace-leading"),
         Trailing => t!("settings-render-whitespace-trailing"),

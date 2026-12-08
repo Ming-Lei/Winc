@@ -112,6 +112,14 @@ impl App {
                 name.unwrap_or_else(|| t!("settings-background-none").to_owned()),
                 none,
             )
+        } else if setting == Setting::AiCommitPrompt {
+            let custom = self.settings.custom_commit_prompt;
+            let text = if custom {
+                t!("settings-ai-commit-prompt-custom")
+            } else {
+                t!("settings-ai-commit-prompt-builtin")
+            };
+            (text.to_owned(), !custom)
         } else if setting == Setting::TerminalPosition {
             let text = if self.terminal_right() {
                 t!("settings-terminal-position-right")

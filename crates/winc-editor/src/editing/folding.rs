@@ -740,6 +740,8 @@ pub(crate) struct Tracked<'a> {
     pub parked: &'a mut crate::document::Parked,
     /// 随修改记录同步范围并移动诊断的状态。文档未接入语言服务器时为 `None`。
     pub lsp: &'a mut Option<Box<crate::document::lsp::Attached>>,
+    /// 运行命令得到的诊断，随修改移动。没有时为 `None`。
+    pub run: &'a mut Option<Box<crate::document::diagnostics::RunDiagnostics>>,
 }
 
 impl Drop for Tracked<'_> {
@@ -774,6 +776,9 @@ impl EditBuffer for Tracked<'_> {
     fn replace(&mut self, start: usize, removed: usize, inserted: &str) {
         if let Some(lsp) = self.lsp {
             lsp.edit(self.text.rope(), start, removed, inserted);
+        }
+        if let Some(run) = self.run {
+            run.edit(self.text.rope(), start, removed, inserted);
         }
         let before = self.text.line_count();
         // 书签和显示整行的行需要修改所在的行范围，该范围必须在修改之前计算。
@@ -836,12 +841,13 @@ impl EditBuffer for Tracked<'_> {
         }
     }
 
-    /// 没有折叠、自动换行、行标记、其他窗格状态或语言服务器时，整批修改交给文本处理
+    /// 没有折叠、自动换行、行标记、其他窗格状态、语言服务器或诊断时，整批修改交给文本处理
     /// （大文件的片段表可一次完成）。其余情况逐处计算范围再修改。
     fn replace_each(&mut self, changes: &[(usize, usize, &str)]) {
         let marked = !self.bookmarks.is_empty() || !self.whole.lines.is_empty();
         let parked = !self.parked.is_empty();
         if self.lsp.is_none()
+            && self.run.is_none()
             && self.folds.is_empty()
             && self.folds.wrap.is_none()
             && !marked

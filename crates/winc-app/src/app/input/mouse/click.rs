@@ -45,9 +45,15 @@ impl App {
                 self.lsp_tip_mouse_down(index, button);
                 return;
             }
+            Target::BlameOpen(line) if button == MouseButton::Left => {
+                self.dismiss_hover_card();
+                self.click_blame(line);
+                return;
+            }
+            Target::BlameCard | Target::BlameOpen(_) => return,
             _ => self.clear_lsp_tip_selection(),
         }
-        self.dismiss_lsp_tooltip();
+        self.dismiss_hover_card();
         self.dismiss_lsp_hover();
         self.scroll.keyed = false;
         // 选择面板的动画期间高度还在变，而点击按最终的布局：先取消动画，使显示直接到位。
@@ -286,6 +292,8 @@ impl App {
             | Target::Notice(_)
             | Target::LspFix
             | Target::LspTip(_)
+            | Target::BlameCard
+            | Target::BlameOpen(_)
             | Target::None => {}
             Target::NoticeButton(id) => self.run_notice_action(id),
             Target::NoticeClose(id) => self.close_notice(id),
@@ -485,7 +493,9 @@ impl App {
                 self.focus = Focus::Editor;
                 self.show_whole_line(line);
             }
-            Target::Blame(line) | Target::InlineBlame(line) => self.click_blame(line),
+            Target::Blame(line) => self.click_blame(line),
+            // 行尾标注只在按住主修饰键时查看提交，普通点击与点行尾空白相同。
+            Target::InlineBlame(line) if self.command_held() => self.click_blame(line),
             Target::ChangeMark(_) => {
                 self.click_change_mark(x, y);
             }
@@ -501,7 +511,7 @@ impl App {
                     self.pointer.drag = Drag::LogText;
                 }
             }
-            Target::Editor => self.click_editor(x, y),
+            Target::Editor | Target::InlineBlame(_) => self.click_editor(x, y),
             Target::Picture => self.click_picture(x, y),
             Target::Table => {
                 self.focus = Focus::Editor;

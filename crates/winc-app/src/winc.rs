@@ -435,9 +435,9 @@ pub struct Winc {
     theme_problems: Vec<String>,
     /// 正在进行的退出：当前在问的窗口和还没问的窗口；没有在退出时为 `None`。
     quitting: Option<Quitting>,
-    /// 在整个应用的套接字上等之后启动的 `winc` 交来的目录和文件（见 `instance`）；另一个
-    /// winc 已经在等、或者不能新建窗口时没有。
-    launches: Option<(Listener, AppLock)>,
+    /// 等之后启动的 `winc` 交来的目录和文件（见 `instance`）；持有锁时在整个应用的套接字上
+    /// 等，否则只等本进程终端中的 `winc --wait`。不能新建窗口时没有。
+    launches: Option<(Listener, Option<AppLock>)>,
     /// 文件树中拖动的各项此刻经过的其他窗口（见 [`Request::DragOver`]）；没有时为 `None`。
     dragged_over: Option<WindowKey>,
 }
@@ -467,25 +467,30 @@ impl Winc {
         }
     }
 
-    /// 开始在整个应用的套接字上等之后启动的 `winc`（见 `instance`）。
+    /// 开始等待之后启动的 `winc`（见 `instance`）。
     ///
-    /// 另一个 winc 已经拿着锁、不能新建窗口（临时打开、测量）或没有事件循环时不等，各自开
-    /// 各自的。
-    pub fn listen_for_launches(&mut self) {
+    /// `shared` 为真且拿到锁时在整个应用的套接字上等；否则只在本进程自己的套接字上等本进程终端
+    /// 中的 `winc --wait`。不能新建窗口（临时打开、测量）或没有事件循环时不等。
+    pub fn listen_for_launches(&mut self, shared: bool) {
         let (Some(_), Some(proxy)) = (&self.template, self.proxy.clone()) else {
             return;
         };
-        let Some(lock) = AppLock::acquire() else {
-            return;
-        };
-        let listener = Listener::bind_app(move |launch, answer| {
+        let open = move |launch, answer| {
             let event = UserEvent::Launched(Box::new(launch), answer);
             let _ = proxy.send_event(Envelope {
                 to: Recipient::Active,
                 event,
             });
+        };
+        let lock = shared.then(AppLock::acquire).flatten();
+        let listener = match lock {
+            Some(_) => Listener::bind_app(open),
+            None => Listener::bind_own(open),
+        };
+        self.launches = listener.map(|listener| {
+            listener.advertise();
+            (listener, lock)
         });
-        self.launches = listener.map(|listener| (listener, lock));
     }
 
     /// 启动时把上次退出时其他窗口开着的目录 `folders` 也各开一个窗口（还在的），最后把第一个
@@ -988,9 +993,14 @@ impl Winc {
             diffs,
             merges,
             token,
+            wait,
             ..
         } = launch;
-        self.open_targets(event_loop, &targets, (&diffs, &merges), token);
+        let key = self.open_targets(event_loop, &targets, (&diffs, &merges), token);
+        // 对方在等这些标签关闭：通道交给打开它们的窗口，没有窗口时随即丢弃。
+        if let Some(app) = key.filter(|_| wait).and_then(|key| self.by_key(key)) {
+            app.wait_for_tabs(&targets, answer);
+        }
     }
 
     /// 把 `--add` 的目录 `folders` 加到当前窗口（最近使用的本机窗口，见 [`Self::local_window`]）。
@@ -1063,17 +1073,18 @@ impl Winc {
     /// 的文件按右侧的文件选窗口），开始三路合并 `merges`（结果文件已在 `targets` 中），并把该窗口
     /// 切到前台。
     ///
-    /// `token` 是新启动的 winc 交来的激活令牌（见 [`App::set_activation`]）。
+    /// `token` 是新启动的 winc 交来的激活令牌（见 [`App::set_activation`]）。返回打开它们的窗口；
+    /// 打开远端项目时返回 `None`。
     fn open_targets(
         &mut self,
         event_loop: &ActiveEventLoop,
         targets: &[Target],
         (diffs, merges): (&[crate::cli::Diff], &[crate::cli::Merge]),
         mut token: Option<String>,
-    ) {
+    ) -> Option<WindowKey> {
         if let Some(open) = crate::cli::remote_open(targets) {
             self.open_remote(event_loop, open, token);
-            return;
+            return None;
         }
         let rights = diffs.iter().map(|diff| Target::path(diff.right.clone()));
         let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
@@ -1081,10 +1092,7 @@ impl Winc {
             Ok(key) => key,
             Err(folder) => {
                 self.new_window(event_loop, folder, token.take(), true);
-                let Some(key) = self.active_key() else {
-                    return;
-                };
-                key
+                self.active_key()?
             }
         };
         self.activate(key);
@@ -1094,6 +1102,7 @@ impl Winc {
             app.open_diffs(diffs);
             app.start_merges(merges);
         }
+        Some(key)
     }
 
     /// 打开 `ssh://` 参数指定的远端项目 `open`：开着该目录的窗口、停在开始页上的空窗口或新建的
@@ -1349,6 +1358,13 @@ impl ApplicationHandler<Envelope> for Winc {
         match envelope.event {
             UserEvent::Launched(launch, answer) => self.launched(event_loop, *launch, answer),
             UserEvent::Opened(targets) => self.opened(event_loop, &targets),
+            // 程序坞菜单在别的应用位于前台时也能用，新建后还要把窗口切到前台。
+            UserEvent::NewWindow => {
+                let key = self.new_window(event_loop, None, None, true);
+                if let Some(app) = key.and_then(|key| self.by_key(key)) {
+                    app.raise();
+                }
+            }
             UserEvent::UpdateFound(version) => {
                 *self.shared.update.borrow_mut() = version;
                 for slot in &mut self.windows {

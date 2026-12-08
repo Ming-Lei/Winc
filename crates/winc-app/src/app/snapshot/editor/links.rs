@@ -189,3 +189,42 @@ fn clicking_with_the_modifier_opens_the_link_under_the_mouse() {
     assert_eq!(opened, Some(dir.join("near/note.md")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 没有语言服务器时，按住修饰键指着代码中的名字同样记下来；关键字、注释、行尾之后的空白、
+/// 纯文本和标记中的正文不算。
+#[test]
+fn names_in_code_are_links_while_the_modifier_is_held() {
+    use winit::keyboard::ModifiersState;
+    let dir = winc_config::files::canonicalize(sample_folder("name-links")).unwrap();
+    let code = "let total = 1; // note\n";
+    let page = "<p>total</p>\n<script>\nlet total = 1;\n</script>\n";
+    std::fs::write(dir.join("a.js"), code).unwrap();
+    std::fs::write(dir.join("a.txt"), code).unwrap();
+    std::fs::write(dir.join("a.html"), page).unwrap();
+    let mut app = app_with(&dir, false);
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    // 鼠标停在第 `row` 行第 `cell` 格的中间时记下的名字。
+    let pointed = |app: &mut App, file: &str, row: usize, cell: usize| {
+        app.open_path(&dir.join(file));
+        paint(app);
+        let x = app.layout.text.x + app.text_pad() + (cell as f32 + 0.5) * app.metrics.cell;
+        let y = app.layout.text.y + (row as f32 + 0.5) * app.fonts.line_height;
+        app.on_mouse_move(x, y);
+        let link = app.pointer.link.as_ref()?;
+        app.editor.active()?.text_range(link.from, link.to)
+    };
+    let total = Some("total".to_owned());
+    assert_eq!(pointed(&mut app, "a.js", 0, 4), total);
+    assert_eq!(pointed(&mut app, "a.js", 0, 8), total);
+    for cell in [0, 18, 40] {
+        assert_eq!(pointed(&mut app, "a.js", 0, cell), None, "{cell}");
+    }
+    assert_eq!(pointed(&mut app, "a.txt", 0, 4), None);
+    assert_eq!(pointed(&mut app, "a.html", 0, 4), None);
+    assert_eq!(pointed(&mut app, "a.html", 2, 4), total);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -158,8 +158,9 @@ pub fn run() {
         .map(|dir| dir.join("backups"));
 
     // 已经有 winc 在运行：交给它打开并切到前台，本进程不再启动。临时打开（`--wait`、`-`）要等标签关
-    // 闭或读标准输入，总是自己打开；测量时、指定了 `--new-instance` 时也不交出去。读不了的目标现在
-    // 就报告：之后可能交给其他进程，错误不再回到这个终端。
+    // 闭或读标准输入，自己打开；只有内置终端中的 `--wait` 交出去，在该应用里打开并等它的标签关闭。
+    // 测量时、指定了 `--new-instance` 时也不交出去。读不了的目标现在就报告：之后可能交给其他进程，
+    // 错误不再回到这个终端。
     let mut args = args;
     if let Err(message) = cli::check_inputs(&args) {
         eprintln!("winc: {message}");
@@ -169,7 +170,18 @@ pub fn run() {
     if failed && args.targets.is_empty() {
         std::process::exit(1);
     }
-    if !args.one_off() && !args.new_instance && !bench.silent() && hand_over(&args, &tokens) {
+    let owner = std::env::var_os(app::terminal::TERMINAL_ENV).filter(|_| {
+        args.wait
+            && !args.stdin
+            && args.diffs.is_empty()
+            && !args.targets.is_empty()
+            && !(args.targets.iter()).any(|t| winc_backend::fs::is_dir(&t.path))
+    });
+    if (!args.one_off() || owner.is_some())
+        && !args.new_instance
+        && !bench.silent()
+        && hand_over(&args, &tokens, owner.as_deref().map(Path::new))
+    {
         std::process::exit(i32::from(failed));
     }
     // 从终端启动时窗口进程转到后台，命令立即返回。
@@ -287,6 +299,9 @@ pub fn run() {
         });
     }
 
+    #[cfg(target_os = "macos")]
+    macos::keep_key_equivalents();
+
     // 拖到程序坞图标上、由系统转交给 winc 打开的文件和目录。winc 因此被启动时，系统在启动
     // 完成之前就交来这些路径，因此必须在事件循环开始运行之前注册回调；这些事件在窗口建好以后
     // 才处理。测量时不注册，样本文件只能由命令行指定。
@@ -397,9 +412,7 @@ pub fn run() {
     winc.restore_windows(&others);
     // 指定了 `--new-instance` 的进程不接收之后启动的 winc 交来的目录和文件，这些仍交给原来
     // 运行着的 winc。
-    if !args.new_instance {
-        winc.listen_for_launches();
-    }
+    winc.listen_for_launches(!args.new_instance);
     if let Err(e) = event_loop.run_app(&mut winc) {
         eprintln!("winc: {e}");
         std::process::exit(1);
@@ -422,7 +435,7 @@ pub fn run() {
 pub(crate) struct Opened {
     /// 需要提示用户的问题。
     pub problems: Vec<String>,
-    /// 还没有读取的文档读好以后要跳到的位置。
+    /// 显示文档时要跳到的位置；等文件读取和窗口布局完成后执行。
     pub jumps: Vec<(winc_editor::DocumentId, winc_editor::goto::TargetPos)>,
     /// 要打开的项目文件，在窗口建好后打开（见 [`App::open_folder_now`]）。
     pub project: Option<PathBuf>,
@@ -501,6 +514,8 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
             let doc = &mut editor.documents[index];
             let (start, end) = pos.resolve(doc.text());
             doc.selection = winc_core::Selection::new(end, start);
+            // 窗口布局完成后再显示目标；普通打开和恢复现场不强制滚动到光标。
+            jumps.push((doc.id, pos));
         }
         first_file.get_or_insert(index);
     }
@@ -517,7 +532,7 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
 
 /// 是否已将要打开的目录和文件交给正在运行的 winc，由该进程切到打开该目录的窗口、新建窗口或
 /// 切到前台。
-fn hand_over(args: &cli::Args, tokens: &instance::LaunchTokens) -> bool {
+fn hand_over(args: &cli::Args, tokens: &instance::LaunchTokens, owner: Option<&Path>) -> bool {
     let targets = args.targets.iter().map(|t| cli::Target {
         path: instance::absolute(&t.path),
         ..t.clone()
@@ -540,13 +555,18 @@ fn hand_over(args: &cli::Args, tokens: &instance::LaunchTokens) -> bool {
             ..Default::default()
         });
     }
-    instance::forward_to_app(&instance::Launch {
+    let launch = instance::Launch {
         targets: targets.collect(),
         folders: Vec::new(),
         diffs: diffs.collect(),
         merges: merges.collect(),
         token,
-    })
+        wait: args.wait,
+    };
+    match owner {
+        Some(address) => instance::forward_to(address, &launch),
+        None => instance::forward_to_app(&launch),
+    }
 }
 
 /// 事件循环是否使用 Wayland。

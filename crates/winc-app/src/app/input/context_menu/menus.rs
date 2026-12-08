@@ -264,6 +264,10 @@ pub fn tree_selection_menu(files: usize, remote: bool) -> Vec<MenuEntry> {
 /// 标签栏菜单中与文件有关的各项是否可用。
 #[derive(Clone, Copy, Default)]
 pub struct TabFileActions {
+    /// 菜单作用的标签中有可以保存的文档。
+    pub save: bool,
+    /// 右键点击的文档可以选择新的保存路径。
+    pub save_as: bool,
     /// 标签就是磁盘上的文件：可以用默认应用打开、在文件树中显示。
     pub opened: bool,
     /// 有可复制的路径：文件本身，或差异所比较的文件。
@@ -297,6 +301,9 @@ pub fn tab_menu(
         Item(CloseRight, last + 1 < count),
         Item(CloseSaved, any_saved),
         Item(CloseAll, true),
+        Separator,
+        Item(Save, file.save),
+        Item(SaveAs, file.save_as),
         Separator,
         Item(SplitRight, true),
         Item(SplitDown, true),
@@ -334,6 +341,8 @@ pub struct CommitActions {
     /// 菜单在日志中弹出；否则在提交历史中弹出，没有比较、转到等依赖日志的项，
     /// 改为第一项「在日志中显示」。
     pub in_log: bool,
+    /// 远程仓库有网页：可以在浏览器中打开这个提交、复制它的网页链接。
+    pub web: bool,
 }
 
 /// 日志或提交历史里一个提交的右键菜单（见 [`CommitActions::in_log`]），分组和顺序：复制与拣选；
@@ -367,6 +376,11 @@ pub fn log_commit_menu(
         Item(LogCopyShortOid, true),
         Item(LogCopyMessage, true),
         Item(LogCopyPatch, true),
+    ]);
+    if actions.web {
+        menu.extend([Item(LogOpenInBrowser, true), Item(LogCopyWebLink, true)]);
+    }
+    menu.extend([
         Item(LogCherryPick, enabled && foreign),
         Separator,
         Item(LogCheckout, enabled),
@@ -892,6 +906,14 @@ pub fn background_menu() -> Vec<MenuEntry> {
     vec![
         MenuEntry::Item(MenuCommand::BackgroundChoose, true),
         MenuEntry::Item(MenuCommand::BackgroundNone, true),
+    ]
+}
+
+/// 返回提交信息提示词菜单的菜单项；`custom` 为假时没有可恢复的内容。
+pub fn commit_prompt_menu(custom: bool) -> Vec<MenuEntry> {
+    vec![
+        MenuEntry::Item(MenuCommand::CommitPromptEdit, true),
+        MenuEntry::Item(MenuCommand::CommitPromptReset, custom),
     ]
 }
 

@@ -11,6 +11,7 @@ mod compare;
 mod details;
 mod file_diff;
 mod filter;
+mod follow;
 mod frame;
 mod keys;
 pub(crate) mod menus;
@@ -28,7 +29,7 @@ pub(in crate::app) use file_diff::{
 pub(crate) use frame::LogFrame;
 pub(crate) use tree::FILES_TITLE;
 
-pub(crate) use branches::{BRANCH_ROW, BranchRow, PanelFold};
+pub(crate) use branches::{BRANCH_ROW, BranchRow, PanelFold, name_matches};
 pub(crate) use columns::{AUTHOR_PAD, LogColumn, author_fit, log_author_width};
 pub(crate) use details::{FileFolds, LogFileRow, RowName, dirs_open, path_tree_rows};
 pub(crate) use filter::{LogPill, since_label};
@@ -101,6 +102,12 @@ pub enum LogTarget {
     Child(usize),
     /// 详情中的提交号，点击时复制完整的提交号。
     CopyOid,
+    /// 分支比较中另一方的名称，点击时换一个。
+    CompareTarget,
+    /// 分支比较中的「交换两方」。
+    CompareSwap,
+    /// 详情中折叠着的提交说明下面的「展开」。
+    ToggleMessage,
     /// 列表标题栏右端的「刷新」。
     Refresh,
     /// 列表标题栏的提交筛选输入框。
@@ -207,8 +214,11 @@ pub enum LogConfirmed {
     DropStash(Box<winc_editor::git::Stash>),
     /// 删除指定仓库中已确认的储藏提交。
     DropStashes(Box<(PathBuf, Vec<String>)>),
-    /// 删除一个本地分支；第二项为真时连同未合并的提交一并删除（[`App::run_delete_branch`]）。
-    DeleteBranch(String, bool),
+    /// 删除一个本地分支；第二项为真时连同未合并的提交一并删除；第三项为真时一并删除该分支
+    /// 自己的上游远程分支（[`App::run_delete_branch`]）。
+    DeleteBranch(String, bool, bool),
+    /// 删除一个远程跟踪分支（`origin/dev`）；第二项是确认时勾选要一并删除的同名本地分支。
+    DeleteRemoteBranch(String, Option<String>),
     /// 删除一个标签。
     DeleteTag(String, winc_editor::git::TagTarget),
     /// 移除一个远程仓库。
@@ -366,7 +376,9 @@ pub(crate) struct LogState {
     ///
     /// 焦点位于提交列表时为 `None`。
     pub file: Option<usize>,
-    /// 双击时改动文件尚未读取完成的提交；读取完成后打开其第一个文件。
+    /// 展开了完整说明的提交；其余提交的长说明折叠。
+    pub expanded: Option<String>,
+    /// 双击（或文件历史中选中）时改动文件尚未读取完成的提交；读取完成后打开其第一个文件。
     open_first: Option<String>,
     /// 要选中但尚未读取到的提交：日志标签与目标（逐行追溯、父提交或提交图连线触发）。
     seek: Option<(DocumentId, arrive::SeekTarget)>,
@@ -544,6 +556,7 @@ impl Default for LogState {
             tree: None,
             diff_request: 0,
             file: None,
+            expanded: None,
             open_first: None,
             seek: None,
             clipped: None,
@@ -996,7 +1009,7 @@ impl App {
                     }
                     _ => {
                         self.clear_log_compare();
-                        self.select_log_row(row);
+                        self.browse_log_row(row);
                     }
                 }
             }
@@ -1027,6 +1040,16 @@ impl App {
                 }
             }
             LogTarget::Child(i) => self.press_log_child(i),
+            LogTarget::CompareTarget => self.open_compare_target_picker(),
+            LogTarget::CompareSwap => self.swap_compared_branches(),
+            LogTarget::ToggleMessage => {
+                let oid = (self.log_view())
+                    .and_then(|view| view.selected_oid())
+                    .map(str::to_owned);
+                let expanded = &mut self.git.log.expanded;
+                *expanded = oid.filter(|oid| expanded.as_ref() != Some(oid));
+                self.request_redraw();
+            }
             LogTarget::CopyOid => {
                 let oid = self
                     .log_doc()

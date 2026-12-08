@@ -58,7 +58,7 @@ fn blame_maps_every_line_to_its_commit() {
              {a} 2 2\n\tline two\n\
              {zero} 3 3 1\nauthor Not Committed Yet\nauthor-time 1800000000\nauthor-tz -0530\nsummary Version of f from -\nfilename f\n\tnew line\n"
     );
-    let blame = parse_blame(&text);
+    let blame = parse_blame(text.as_bytes());
     assert_eq!(blame.lines, [0, 0, 1]);
     assert_eq!(blame.commits[0].author, "Ann");
     assert_eq!(blame.commits[0].summary, "First");
@@ -66,6 +66,89 @@ fn blame_maps_every_line_to_its_commit() {
     assert!(!blame.commits[0].uncommitted);
     assert!(blame.commits[1].uncommitted);
     assert_eq!(blame.commits[1].offset, -(5 * 3600 + 30 * 60));
+    assert_eq!(blame.origin(0).map(|(_, line)| line), Some(1));
+    assert_eq!(blame.origin(1).map(|(_, line)| line), Some(2));
+    assert_eq!(blame.origin(2), None);
+}
+
+#[test]
+fn blame_tracks_paths_when_the_same_commit_appears_under_two_names() {
+    let oid = "a".repeat(40);
+    let parent = "b".repeat(40);
+    let text = format!(
+        "{oid} 5 1 2\nauthor Ann\nprevious {parent} first old.rs\nfilename first.rs\n\ta\n\
+         {oid} 6 2\nfilename first.rs\n\tb\n\
+         {oid} 3 3 1\nprevious {parent} second old.rs\nfilename second.rs\n\tc\n"
+    );
+    let blame = parse_blame(text.as_bytes());
+    let position = |line| {
+        let (file, original) = blame.origin(line).unwrap();
+        (file.path.as_path(), original)
+    };
+    assert_eq!(position(0), (Path::new("first.rs"), 5));
+    assert_eq!(position(1), (Path::new("first.rs"), 6));
+    assert_eq!(position(2), (Path::new("second.rs"), 3));
+    assert_eq!(
+        blame.origin(2).unwrap().0.previous,
+        Some((parent, "second old.rs".into()))
+    );
+}
+
+#[test]
+fn blame_patch_compares_renamed_files_and_selects_the_matching_hunk() {
+    let Some(git) = real_git() else { return };
+    let dir = crate::test_util::scratch("blame-patch-rename");
+    init_repo(&dir);
+    set_identity(&dir, "Blame Test", "blame@example.com");
+    let git_in = |args: &[&str]| {
+        let output = fixture_command(&dir).args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git_in(&["config", "core.quotePath", "true"]);
+    let cancel = Cancel::default();
+    let old_path = "原 文件.txt";
+    let new_path = "新 文件.txt";
+    let text: String = (1..=24)
+        .map(|i| format!("original line {i:02}\n"))
+        .collect();
+    std::fs::write(dir.join(old_path), &text).unwrap();
+    git_in(&["add", "--", old_path]);
+    git_in(&["commit", "-qm", "root"]);
+    git_in(&["mv", "--", old_path, new_path]);
+    let next = text
+        .replace("original line 04", "modified near top")
+        .replace("original line 19", "modified near bottom");
+    std::fs::write(dir.join(new_path), next).unwrap();
+    git_in(&["commit", "-qam", "rename and edit"]);
+    let blame = git
+        .blame_revision(&dir, &dir.join(new_path), "HEAD", &cancel)
+        .unwrap();
+    let patch = |line: usize| {
+        let (file, _) = blame.origin(line).unwrap();
+        let oid = &blame.commits[blame.lines[line] as usize].oid;
+        git.blame_patch(&dir, oid, file, &cancel).unwrap().unwrap()
+    };
+    let (file, original) = blame.origin(3).unwrap();
+    assert_eq!(original, 4);
+    assert_eq!(file.path, Path::new(new_path));
+    assert_eq!(file.previous.as_ref().unwrap().1, Path::new(old_path));
+    let diff = patch(3);
+    let upper = diff.preview(4).unwrap();
+    let lower = diff.preview(19).unwrap();
+    assert!(upper.modified && !upper.truncated);
+    assert!(upper.lines.contains(&"-original line 04"));
+    assert!(upper.lines.contains(&"+modified near top"));
+    assert!(!upper.lines.contains(&"+modified near bottom"));
+    assert!(lower.lines.contains(&"-original line 19"));
+    assert!(lower.lines.contains(&"+modified near bottom"));
+    assert!(diff.preview(12).is_none());
+    let root_patch = patch(11);
+    let (_, original) = blame.origin(11).unwrap();
+    let root_preview = root_patch.preview(original).unwrap();
+    assert!(!root_preview.modified && root_preview.truncated);
+    assert_eq!(root_preview.lines.len(), 8);
+    assert!(root_preview.lines.contains(&"+original line 12"));
+    remove_repo(&dir).unwrap();
 }
 
 /// 合并冲突的处理：状态里识别出「合并中」和冲突的文件，文件里识别出冲突标记；在文件里

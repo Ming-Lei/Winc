@@ -20,6 +20,7 @@ format-tool-searching = Looking for available tools…
 format-tool-status-unknown = Installation status unknown
 format-tool-not-installed = Not installed
 format-tool-not-installed-names = { $names } not installed
+format-tool-list-comma = { ", " }
 format-tool-list-separator = { " or " }
 format-tool-reads-disk = This command reads the file on disk, without unsaved changes
 format-tool-not-found = “{ $tool }” not found

@@ -22,6 +22,7 @@ use crate::layout::{
 mod editor;
 #[cfg(unix)]
 mod git;
+mod git_blame_preview;
 mod git_layout;
 mod git_repository_log;
 mod input;

@@ -482,6 +482,11 @@ impl App {
                 MenuCommand::BackgroundNone => self.set_background_image(None),
                 _ => {}
             },
+            MenuTarget::CommitPrompt => match command {
+                MenuCommand::CommitPromptEdit => self.edit_commit_prompt(),
+                MenuCommand::CommitPromptReset => self.reset_commit_prompt(),
+                _ => {}
+            },
             MenuTarget::Zoom => {
                 if let MenuCommand::Zoom(i) = command
                     && let Some(&zoom) = crate::app::settings::ZOOM_STEPS.get(i)
@@ -896,13 +901,14 @@ impl App {
         let docs = self.editor.tabs();
         let path = docs[index].path.clone();
 
-        // 右键点在多选的标签上：关闭、关闭其他作用于选中的各个标签，关闭左侧、右侧以选中的
+        // 右键点在多选的标签上：关闭、关闭其他、保存作用于选中的各个标签，关闭左侧、右侧以选中的
         // 最左、最右一个为界。
         let selection = self.tab_selection();
         let (first, last) = self.tab_span(id, index);
         if selection.len() > 1 && selection.contains(&id) {
             match command {
                 MenuCommand::Close => return self.close_tabs(selection),
+                MenuCommand::Save => return self.save_documents(&selection),
                 MenuCommand::MoveToNewWindow => return self.move_tabs_to_new_window(&selection),
                 MenuCommand::CloseOthers => {
                     let ids = docs
@@ -917,6 +923,8 @@ impl App {
         }
 
         match command {
+            MenuCommand::Save => self.save_tab(id, false),
+            MenuCommand::SaveAs => self.pick(Pick::SaveAs(id)),
             MenuCommand::CompareWithActive => self.compare_with_active(id),
             MenuCommand::CompareWithTab(i) => self.compare_with_tab(i, id),
             MenuCommand::FileHistory => {
@@ -1066,7 +1074,7 @@ impl App {
 
     /// 返回 `path` 相对于它所在的目录（打开的目录或附加的目录）的路径；不在这些目录内或就是
     /// 目录本身时返回 `None`。
-    pub(in crate::app) fn relative_path(&self, path: &Path) -> Option<String> {
+    pub(crate) fn relative_path(&self, path: &Path) -> Option<String> {
         let folder = self.editor.workspace.as_ref()?.folder_of(path)?;
         let relative = winc_backend::relative_lossy(path, folder)?;
         (!relative.is_empty()).then_some(relative)

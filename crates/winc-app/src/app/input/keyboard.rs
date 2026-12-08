@@ -82,7 +82,7 @@ impl App {
         if self.lsp_tip_key(event) {
             return;
         }
-        self.dismiss_lsp_tooltip();
+        self.dismiss_hover_card();
 
         let m = self.pointer.modifiers;
         let cmd = if cfg!(target_os = "macos") {
@@ -268,7 +268,7 @@ impl App {
             self.clear_lsp_tip_selection();
         }
         if matches!(key, Key::Named(NamedKey::Escape)) {
-            self.dismiss_lsp_tooltip();
+            self.dismiss_hover_card();
             self.dismiss_lsp_hover();
         }
         false

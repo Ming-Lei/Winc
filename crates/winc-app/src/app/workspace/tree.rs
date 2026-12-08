@@ -407,6 +407,11 @@ impl App {
         };
     }
 
+    /// 侧栏中放不下的名称是否用提示框显示，而不是悬停时展开（`ui.expandLongNames`）。
+    pub(crate) fn long_names_in_tooltip(&self) -> bool {
+        self.config.ui_expand_long_names == Some(false)
+    }
+
     /// 返回可能需要展开显示全名的文件树行序号：鼠标悬停在文件树的行或分隔条上时，
     /// 鼠标纵坐标所在的行。
     ///

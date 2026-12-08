@@ -709,9 +709,10 @@ pub(super) fn initialize(uri: &str, folder: &str, options: Option<&str>, watch: 
     out.push_str(if watch { "true" } else { "false" });
     out.push_str(concat!(
         r#","relativePatternSupport":true},"#,
-        r#""semanticTokens":{"refreshSupport":true},"inlayHint":{"refreshSupport":true}},"#,
+        r#""semanticTokens":{"refreshSupport":true},"inlayHint":{"refreshSupport":true},"diagnostics":{"refreshSupport":true}},"#,
         r#""window":{"workDoneProgress":true},"#,
         r#""textDocument":{"publishDiagnostics":{"versionSupport":true,"tagSupport":{"valueSet":[1,2]}},"#,
+        r#""diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},"#,
         r#""definition":{"linkSupport":true},"#,
         r#""documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"#,
         r#""rename":{"prepareSupport":true},"documentHighlight":{},"#,

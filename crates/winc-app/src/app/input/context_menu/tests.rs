@@ -3,6 +3,8 @@
 use super::*;
 
 const SAVED_FILE: TabFileActions = TabFileActions {
+    save: true,
+    save_as: true,
     opened: true,
     copy: true,
     relative: true,
@@ -322,6 +324,7 @@ fn a_tag_on_a_commit_can_still_copy_its_name_while_git_is_busy() {
         parent: false,
         changes: false,
         in_log: true,
+        web: false,
     };
     let menu = log_commit_menu(actions, "main", Vec::new(), &["v1"]);
     let tag = menu.iter().find_map(|entry| match entry {

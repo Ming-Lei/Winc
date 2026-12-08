@@ -14,6 +14,7 @@ mod hub;
 mod inlays;
 mod navigation;
 mod prompt;
+mod pull;
 mod rename;
 mod semantic;
 mod settings;
@@ -116,8 +117,10 @@ struct Sent {
     version: i32,
     /// 最后排入同步队列的文档版本。
     revision: u64,
-    /// 最近诊断中的错误和警告数。
+    /// 最近发布的诊断中的错误和警告数。
     counts: (usize, usize),
+    /// 最近拉取的诊断中的错误和警告数。
+    pulled: (usize, usize),
 }
 
 /// 本窗口与一个服务器之间的状态。
@@ -172,6 +175,8 @@ pub(crate) struct Manager {
     semantic: semantic::Semantic,
     /// 内联提示的请求状态。
     inlays: inlays::InlayState,
+    /// 拉取诊断的请求状态和各文档的结果标识。
+    pull: pull::PullState,
     /// 供符号列表、大纲与粘滞滚动共用的缓存。
     symbols: symbols::Symbols,
     /// 用户从状态栏要求显示启用提示的服务器，提示不受本项目不再询问的限制。
@@ -735,12 +740,16 @@ impl App {
                     // 新接入的服务器同样要提供内联提示：作废按此前的服务器记下的请求。
                     self.lsp.inlays.forget(doc.id);
                     hub.open(&key, (owner, doc.id), uri.clone(), language, text);
+                    if caps.interactive.diagnostic.is_some() {
+                        self.lsp.pull.opened(wake, doc.id, doc.revision);
+                    }
                     let sent = Sent {
                         uri,
                         server: wake,
                         version: 1,
                         revision: doc.revision,
                         counts: (0, 0),
+                        pulled: (0, 0),
                     };
                     session.documents.insert(doc.id, sent);
                 }
@@ -753,7 +762,8 @@ impl App {
         }
     }
 
-    /// 在保存通知之前同步该文档已捕获的改动，再通知各服务器。
+    /// 在保存通知之前同步该文档已捕获的改动，再通知各服务器。诊断依赖其他文件的服务器随后
+    /// 重新拉取其他文档的诊断。
     pub(in crate::app) fn lsp_saved(&mut self, id: DocumentId) {
         if !self.lsp_running() {
             return;
@@ -774,6 +784,8 @@ impl App {
                 client.did_save(sent.uri.clone(), text);
             }
         }
+        drop(hub);
+        self.lsp_pull_after_save(id);
     }
 
     /// 取出各服务器的协议事件并处理交给本窗口的部分；`wake` 为空时处理全部服务器。
@@ -883,6 +895,7 @@ impl App {
                         .unwrap_or_default();
                     self.refresh_lsp_inlays(&docs);
                 }
+                Delivery::DiagnosticRefresh(key) => self.refresh_lsp_pulls(&key),
                 Delivery::Failed(error) => self.notify(
                     crate::app::NoticeKind::Error,
                     t!("lsp-start-failed", error = error.as_str()),
@@ -933,7 +946,7 @@ fn take_diagnostics(
     if !doc.set_lsp_diagnostics(sent.server, sent.revision, diagnostics.items.clone()) {
         return (None, false);
     }
-    sent.counts = counts(diagnostics);
+    sent.counts = counts(&diagnostics.items);
     (Some(id), true)
 }
 
@@ -975,10 +988,9 @@ fn track_progress(
 /// 日志窗口需要保留运行问题的上下文，限制条数避免反复输出时持续堆积。
 const LOG_LINES: usize = 100;
 
-/// 统计发布中的错误与警告，供状态栏直接读取。
-fn counts(diagnostics: &Diagnostics) -> (usize, usize) {
-    diagnostics
-        .items
+/// 统计一批诊断中的错误与警告，供状态栏直接读取。
+fn counts(items: &[winc_lsp::Diagnostic]) -> (usize, usize) {
+    items
         .iter()
         .fold((0, 0), |(errors, warnings), item| match item.severity {
             Some(winc_lsp::Severity::Error) => (errors + 1, warnings),
@@ -991,10 +1003,10 @@ fn counts(diagnostics: &Diagnostics) -> (usize, usize) {
 fn send_changes(client: &Client, doc: &mut Document, sent: &mut Sent) {
     if let Some(changes) = doc.drain_lsp_changes(sent.server) {
         if matches!(&changes, winc_lsp::DocumentChanges::Full(_))
-            && sent.counts != (0, 0)
+            && (sent.counts, sent.pulled) != ((0, 0), (0, 0))
             && doc.lsp_diagnostics(0..usize::MAX).next().is_none()
         {
-            sent.counts = (0, 0);
+            (sent.counts, sent.pulled) = ((0, 0), (0, 0));
         }
         sent.version = sent.version.saturating_add(1);
         client.did_change(sent.uri.clone(), sent.version, changes);

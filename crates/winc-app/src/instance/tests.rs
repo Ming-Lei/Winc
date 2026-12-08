@@ -93,6 +93,13 @@ fn messages_round_trip() {
     );
     assert!(encode(&ranged).starts_with(HELLO_POS.as_bytes()));
     round_trip(ranged);
+    // 要求等待时发第 5 版消息。
+    let waiting = Launch {
+        wait: true,
+        ..launch(&targets, None)
+    };
+    assert!(encode(&waiting).starts_with(HELLO_WAIT.as_bytes()));
+    round_trip(waiting);
     for bad in ["10", "0:::", "1:0::", "1:::3"] {
         let message = format!("winc-open 4\n\nopen\0/p\0{bad}\0");
         assert_eq!(decode(message.as_bytes()), None, "{bad:?}");
@@ -231,7 +238,7 @@ fn only_one_winc_waits_for_launches_and_gets_them() {
     let (tx, rx) = std::sync::mpsc::channel();
     let listener = Listener::bind_app(move |launch, answer| {
         if answer.send(true).is_ok() {
-            let _ = tx.send(launch);
+            let _ = tx.send((launch, answer));
         }
     })
     .unwrap();
@@ -253,9 +260,25 @@ fn only_one_winc_waits_for_launches_and_gets_them() {
             ..Launch::default()
         };
         assert!(forward_to_app(&launch));
-        let got = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let (got, _) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         assert_eq!(got, launch);
     }
+
+    // 要求等待时，对方丢弃答复通道之前一直等着。
+    let waiting = Launch {
+        wait: true,
+        ..Launch::with_targets(vec![target("/p/q", None, None)])
+    };
+    let caller = std::thread::spawn({
+        let waiting = waiting.clone();
+        move || forward_to_app(&waiting)
+    });
+    let (got, answer) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    assert_eq!(got, waiting);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!caller.is_finished());
+    drop(answer);
+    assert!(caller.join().unwrap());
 
     drop(listener);
     assert!(

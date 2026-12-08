@@ -107,6 +107,7 @@ pub(crate) struct BlameState {
     /// 按完整提交号缓存的完整提交说明，供当前行追溯的悬停提示使用。
     messages: HashMap<String, BlameMessage>,
     message_results: (Sender<BlameMessageLoaded>, Receiver<BlameMessageLoaded>),
+    previews: PreviewCache,
 }
 
 impl Default for BlameState {
@@ -119,6 +120,7 @@ impl Default for BlameState {
             results: channel(),
             messages: HashMap::new(),
             message_results: channel(),
+            previews: PreviewCache::default(),
         }
     }
 }
@@ -158,6 +160,7 @@ impl BlameState {
         self.computing.clear();
         self.due.clear();
         self.messages.clear();
+        self.previews.clear();
     }
 }
 
@@ -579,9 +582,11 @@ impl App {
             };
             self.git.blame.messages.insert(loaded.oid, state);
         }
-        // 悬停期间追溯结果更新或缓存被清空时，补读悬停中的提交的完整说明。
+        self.git.blame.previews.poll();
+        // 悬停期间追溯结果更新时，补读悬停中的提交说明和差异。
         if let Hover::InlineBlame(line) = self.pointer.hover {
             self.request_inline_blame_message(line);
+            self.request_inline_blame_preview(Instant::now());
         }
         self.request_redraw();
     }
@@ -783,17 +788,33 @@ fn shifted(blame: &Blame, old: &Rope, new: &Rope) -> Blame {
             commits.len() - 1
         }
     } as u32;
-    let row = |line: usize| blame.lines.get(line).copied().unwrap_or(uncommitted);
-    let lines = (0..head)
+    let row = |line: usize| {
+        let commit = blame.lines.get(line).copied().unwrap_or(uncommitted);
+        let origin = blame.origins.get(line).copied().unwrap_or_default();
+        (commit, origin)
+    };
+    let (lines, origins) = (0..head)
         .map(row)
-        .chain(std::iter::repeat_n(uncommitted, new_n - head - tail))
+        .chain(std::iter::repeat_n(
+            (uncommitted, Default::default()),
+            new_n - head - tail,
+        ))
         .chain((old_n - tail..old_n).map(row))
         .take((blame.lines.len() + new_n).saturating_sub(old_n))
-        .collect();
-    Blame { commits, lines }
+        .unzip();
+    Blame {
+        commits,
+        lines,
+        origins,
+        files: blame.files.clone(),
+    }
 }
 
 mod diff;
+mod preview;
+
+pub(crate) use preview::BlameCardHit;
+use preview::PreviewCache;
 
 #[cfg(test)]
 mod tests;

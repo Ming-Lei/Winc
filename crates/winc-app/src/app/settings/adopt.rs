@@ -66,6 +66,8 @@ impl App {
             old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
         let stop_outputs = old.terminal_restore_output != new.terminal_restore_output
             && new.terminal_restore_output == Some(false);
+        let stop_problems =
+            old.terminal_mark_errors == Some(true) && new.terminal_mark_errors != Some(true);
         let stop_remote =
             old.remote_enabled != new.remote_enabled && new.remote_enabled != Some(true);
         let lsp_module = old.lsp_enabled != new.lsp_enabled;
@@ -166,6 +168,9 @@ impl App {
         }
         if stop_outputs {
             self.stop_terminal_outputs();
+        }
+        if stop_problems {
+            self.clear_run_problems();
         }
         if stop_remote {
             self.stop_remote();

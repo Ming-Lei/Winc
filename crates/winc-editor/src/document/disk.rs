@@ -956,6 +956,8 @@ impl Document {
             self.readonly |= kind != Some(PreviewKind::Markdown);
         }
         self.text = loaded.text;
+        // 运行命令的诊断按原文的位置记录，换入其他内容后不再对应。
+        self.run = None;
         self.reset_lsp_text();
         self.whole.forget();
         self.clear_folds();

@@ -550,6 +550,26 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
+/// 返回名称可以画到的横坐标：有 Git 状态时停在状态之前。
+fn name_limit(app: &App, entry: &Entry) -> f32 {
+    let right = app.layout.tree.right();
+    match app.git.change_of(&entry.path) {
+        Some(_) => right - 16.0 - GIT_DOT - 6.0,
+        None => right - 12.0,
+    }
+}
+
+/// 位于 `row` 的这一行名称是否放不下：超出侧栏，或被行尾的 Git 状态截住。
+pub(in crate::view) fn tree_name_cut(
+    app: &App,
+    frame: &mut Frame<'_>,
+    entry: &Entry,
+    row: Rect,
+) -> bool {
+    let x = tree_label_x(row, entry.depth, -app.panels.tree.scroll_x);
+    x + label_width(app, frame, entry) > name_limit(app, entry)
+}
+
 /// 绘制文件树的一行：选中或悬停的底色、缩进参考线、箭头、图标和名称。
 ///
 /// `open` 是目录箭头已转过的比例（0 为收起，1 为展开）。返回从行左边缘到名称末尾的宽度（逻辑像素，
@@ -572,21 +592,23 @@ fn draw_tree_entry(
             || app.panels.tree.overflow.is_some_and(|(_, o)| o == i)
     });
 
+    // 悬停时是否展开名称；合并显示的目录和拖动文件时总是展开。
+    let expand = hovered
+        && (!app.long_names_in_tooltip()
+            || !entry.chain().is_empty()
+            || app.tree_dragging().is_some());
+
     // 名称放不下时，底色一直铺到侧栏边缘、右侧不留圆角，看起来像被侧栏边缘截断；
     // 鼠标移上去时在编辑区上方继续绘制完整名称（见 `draw_tree_overflow`）。
     let label_x = tree_label_x(row, entry.depth, shift);
     let label = entry.label();
     // 合并显示的一行放不下时折叠中间的各级；鼠标在这一行上时展开完整路径，任意一级都点得到。
-    let room = if app.git.change_of(&entry.path).is_some() {
-        tree.right() - 16.0 - GIT_DOT - 6.0
-    } else {
-        tree.right() - 12.0
-    } - label_x;
+    let room = name_limit(app, entry) - label_x;
     let folded = chain_folded(app, frame, entry, room);
     let full = label_width(app, frame, entry);
     // 悬停和收回时名字的内容、宽度都缓动；放不下的普通名字收回到侧栏边缘。
     let shown: Vec<Cow<'_, str>> = match &folded {
-        Some((parts, _)) if !hovered => parts.iter().map(|&part| part_name(entry, part)).collect(),
+        Some((parts, _)) if !expand => parts.iter().map(|&part| part_name(entry, part)).collect(),
         Some(_) => entry
             .chain()
             .iter()
@@ -595,12 +617,12 @@ fn draw_tree_entry(
         None => vec![Cow::Borrowed(entry.name.as_str())],
     };
     let target = match &folded {
-        Some((_, width)) if !hovered => *width,
-        _ if hovered => full,
+        Some((_, width)) if !expand => *width,
+        _ if expand => full,
         _ => full.min(room.max(0.0)),
     };
     let cause = LabelCause {
-        hovered,
+        hovered: expand,
         levels: entry.chain().len(),
         current: chain_current(app, entry),
     };
@@ -610,14 +632,14 @@ fn draw_tree_entry(
         .labels
         .sync(label_key(entry), cause, &shown, target);
     let label_end = match &folded {
-        None if !hovered => label_x + full,
+        None if !expand => label_x + full,
         _ => label_x + view.width,
     };
     let overflows = label_overflows(tree, label_end);
     let pill = tree_row_pill(row, overflows);
 
     let focused = app.focus == Focus::Tree;
-    let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
+    let retracting = !expand && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
     } else {
@@ -672,7 +694,7 @@ fn draw_tree_entry(
         (None, None) => 0.0,
     };
     let mark_x = tree.right() - 16.0 - mark_w;
-    let change = change.filter(|_| !(hovered && label_end > mark_x - 6.0));
+    let change = change.filter(|_| !(expand && label_end > mark_x - 6.0));
     // 名字画到哪里为止：有状态时停在状态左边，没有时到侧栏边缘。
     let (text_right, cut) = match change {
         Some(_) => (mark_x - 6.0, label_end > mark_x - 6.0),
@@ -701,7 +723,7 @@ fn draw_tree_entry(
         let style = (color, selected);
         let parts = folded
             .as_ref()
-            .filter(|_| !hovered)
+            .filter(|_| !expand)
             .map(|(parts, _)| parts.as_slice());
         draw_chain(
             app,
@@ -722,7 +744,7 @@ fn draw_tree_entry(
     // （[`draw_tree_overflow`]），淡出会使两段接不上。
     // 收回途中名字还连着编辑区上方那一段，到最后才淡出，名字不会先变暗、再缩回来。
     let reach = NAME_FADE * stage(view.progress, FADE_FROM, 1.0);
-    if cut && !hovered && reach > 0.0 {
+    if cut && !expand && reach > 0.0 {
         let solid = background.map_or(p.sidebar_bg, |c| panel::over(p.sidebar_bg, c));
         let edge = Rect::new(text_right - reach, row.y, reach, row.h);
         frame.within(clip, |frame| fade(frame, edge, solid, false));
@@ -1024,7 +1046,7 @@ pub(in crate::view) fn draw_tree_overflow_closing(app: &App, frame: &mut Frame<'
 }
 
 /// 返回第 `index` 行在文件树中的矩形；固定在顶部的目录在固定的位置。
-fn overflow_row(app: &App, index: usize) -> Rect {
+pub(in crate::view) fn overflow_row(app: &App, index: usize) -> Rect {
     let tree = app.layout.tree;
     match app.tree_sticky().into_iter().find(|s| s.index == index) {
         Some(sticky) => sticky.rect,

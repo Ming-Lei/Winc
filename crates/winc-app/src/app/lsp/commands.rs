@@ -177,7 +177,11 @@ impl App {
                 .sessions
                 .get(key)
                 .and_then(|s| s.documents.get(&doc.id));
-            LspState::Ready(key, sent.map_or((0, 0), |sent| sent.counts))
+            let counts = sent.map_or((0, 0), |sent| {
+                let (pushed, pulled) = (sent.counts, sent.pulled);
+                (pushed.0 + pulled.0, pushed.1 + pulled.1)
+            });
+            LspState::Ready(key, counts)
         } else {
             LspState::Starting(key)
         }
@@ -436,7 +440,7 @@ impl App {
         if problems {
             self.dismiss_popup();
         }
-        self.dismiss_lsp_tooltip();
+        self.dismiss_hover_card();
         self.forget_diagnostic_hint();
     }
 

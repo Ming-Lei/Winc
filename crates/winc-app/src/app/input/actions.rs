@@ -142,6 +142,7 @@ impl App {
             ClearRecent => self.ask_clear_recent(),
             OpenRecentFile => self.open_recent_files(),
             Save => self.save_active(),
+            SaveWithoutFormatting => self.save_active_as_is(),
             SaveAll => self.save_all(),
             SaveAs => {
                 if let Some(id) = self
@@ -293,6 +294,7 @@ impl App {
             MarkdownQuote => self.markdown_paragraph(Kind::Quote),
             MarkdownOrderedList => self.markdown_paragraph(Kind::Ordered),
             MarkdownBulletList => self.markdown_paragraph(Kind::Bullet),
+            MarkdownToggleTask => self.markdown_toggle_task(),
             MarkdownCodeBlock => self.markdown_fenced("```"),
             MarkdownMathBlock => self.markdown_fenced("$$"),
             MarkdownTable => self.markdown_table(),
@@ -792,7 +794,7 @@ impl App {
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
         match action {
-            Action::Save | Action::SaveAs
+            Action::Save | Action::SaveWithoutFormatting | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
             {
                 return false;
@@ -951,7 +953,9 @@ impl App {
             }
             _ => {}
         }
-        self.module_enabled(action.module())
+        // 终端报错标记同样产生问题：语言服务器模块关闭时仍可在问题之间移动。
+        let problem = matches!(action, Action::LspNextProblem | Action::LspPreviousProblem);
+        problem && self.marks_terminal_errors() || self.module_enabled(action.module())
     }
 
     /// 模块 `module` 是否开着；不属于任何模块（`None`）时总是开着。

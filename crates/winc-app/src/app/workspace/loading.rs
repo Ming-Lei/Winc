@@ -162,6 +162,7 @@ impl App {
             // 先回到上次的位置，为它记录的跳转（`run_when_loaded`）在后，以跳转为准。
             self.restore_text_place(index);
             self.lsp_opened(id);
+            self.run_problems_opened(index);
             // 未读取的标签不参与磁盘同步，读取期间文件可能再次被修改：读完后按路径同步一次元数据。
             if let Some(path) = self.editor.documents[index].path.clone() {
                 self.sync_documents(|p| p == path);
@@ -184,12 +185,12 @@ impl App {
             .retain(|(id, _)| editor.index_of(*id).is_some());
     }
 
-    /// 当前标签刚读取完成：重新布局、提示只读的原因、保证光标可见并请求重绘。
+    /// 当前标签刚读取完成：重新布局、提示只读的原因并请求重绘，保留刚恢复的视口。
     fn loaded_active(&mut self) {
         self.caches.sticky_cache = None;
         self.relayout();
         self.announce_readonly();
-        self.ensure_caret_visible();
+        self.clamp_scroll();
         self.request_redraw();
     }
 

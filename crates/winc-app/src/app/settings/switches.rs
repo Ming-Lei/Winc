@@ -6,6 +6,10 @@ impl App {
     /// 开关 `setting` 当前是否开启。
     pub(crate) fn switch_on(&self, setting: Setting) -> bool {
         match setting {
+            Setting::TrimTrailingWhitespace => {
+                self.config.files_trim_trailing_whitespace == Some(true)
+            }
+            Setting::InsertFinalNewline => self.config.files_insert_final_newline == Some(true),
             Setting::FormatOnSave => self.config.format_on_save == Some(true),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
@@ -21,6 +25,7 @@ impl App {
             Setting::AutoPair(pair) => self.config.auto_pairs.enabled(pair),
             Setting::StickyScroll => self.config.sticky_scroll != Some(false),
             Setting::VimMode => self.config.vim_enabled == Some(true),
+            Setting::VimFindBar => self.config.vim_find_bar == Some(true),
             Setting::VimRelativeNumber => self.config.vim_relative_number == Some(true),
             Setting::VimYankHighlight => self.config.vim_yank_highlight != Some(0),
             Setting::WordWrap => self.config.word_wrap == Some(true),
@@ -29,6 +34,7 @@ impl App {
             Setting::Minimap => self.config.minimap == Some(true),
             Setting::UnsavedChanges => self.marks_unsaved_changes(),
             Setting::RenderLineEndings => self.config.render_line_endings == Some(true),
+            Setting::InlineDiagnostics => self.config.inline_diagnostics == Some(true),
             Setting::HighlightActiveBracketPair => self.highlight_active_bracket_pair(),
             Setting::CursorBlinking => self.config.cursor_blinking != Some(false),
             Setting::EditorLigatures => self.config.editor_font_ligatures == Some(true),
@@ -46,10 +52,12 @@ impl App {
             Setting::SmoothScrolling => self.smooth_scrolling(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::TreeDetails => self.tree_details(),
+            Setting::ExpandLongNames => !self.long_names_in_tooltip(),
             Setting::AutoReveal => self.auto_reveal(),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
+            Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks == Some(true),
             Setting::MarkdownOutline => self.config.markdown_outline != Some(false),
             Setting::MarkdownDrag => self.config.markdown_drag == Some(true),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
@@ -89,9 +97,11 @@ impl App {
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close != Some(false),
             Setting::TerminalRestoreOutput => self.config.terminal_restore_output != Some(false),
             Setting::TerminalPrompt => self.config.terminal_prompt != Some(false),
+            Setting::TerminalGitEditor => self.config.terminal_git_editor == Some(true),
             Setting::TerminalApplicationPriority => {
                 self.config.terminal_application_priority == Some(true)
             }
+            Setting::TerminalMarkErrors => self.marks_terminal_errors(),
             Setting::TerminalShellIntegration => {
                 self.config.terminal_shell_integration != Some(false)
             }
@@ -113,6 +123,10 @@ impl App {
         }
         self.vim_forget_option(setting);
         match setting {
+            Setting::TrimTrailingWhitespace => {
+                self.config.files_trim_trailing_whitespace = Some(on)
+            }
+            Setting::InsertFinalNewline => self.config.files_insert_final_newline = Some(on),
             Setting::FormatOnSave => self.config.format_on_save = Some(on),
             Setting::FixOnSave => self.config.fix_on_save = Some(on),
             Setting::LspAutoStart => {
@@ -139,6 +153,7 @@ impl App {
                 self.config.vim_enabled = Some(on);
                 self.vim_apply_config();
             }
+            Setting::VimFindBar => self.config.vim_find_bar = Some(on),
             Setting::VimRelativeNumber => self.config.vim_relative_number = Some(on),
             // 关闭记为 0 毫秒，打开恢复默认的时长。
             Setting::VimYankHighlight => self.config.vim_yank_highlight = (!on).then_some(0),
@@ -152,6 +167,7 @@ impl App {
             Setting::Minimap => self.config.minimap = Some(on),
             Setting::UnsavedChanges => self.config.mark_unsaved_changes = Some(on),
             Setting::RenderLineEndings => self.config.render_line_endings = Some(on),
+            Setting::InlineDiagnostics => self.config.inline_diagnostics = Some(on),
             Setting::HighlightActiveBracketPair => {
                 self.config.highlight_active_bracket_pair = Some(on)
             }
@@ -175,6 +191,7 @@ impl App {
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
+            Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks = Some(on),
             Setting::MarkdownOutline => self.config.markdown_outline = Some(on),
             Setting::MarkdownDrag => {
                 self.config.markdown_drag = Some(on);
@@ -234,10 +251,21 @@ impl App {
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),
             Setting::TerminalRestoreOutput => self.config.terminal_restore_output = Some(on),
             Setting::TerminalPrompt => self.config.terminal_prompt = Some(on),
+            Setting::ExpandLongNames => self.config.ui_expand_long_names = Some(on),
+            Setting::TerminalGitEditor => {
+                self.config.terminal_git_editor = Some(on);
+                self.settings.new_terminal_hint = on && self.terminal.tab_count() > 0;
+            }
             Setting::TerminalApplicationPriority => {
                 self.config.terminal_application_priority = Some(on)
             }
             Setting::TerminalShellIntegration => self.config.terminal_shell_integration = Some(on),
+            Setting::TerminalMarkErrors => {
+                self.config.terminal_mark_errors = Some(on);
+                if !on {
+                    self.clear_run_problems();
+                }
+            }
             _ => return,
         }
         // 由命令切换（如 ⌥Z 自动换行）时看不到开关，不必播放动画；开关在设置浮层和「首次设置」

@@ -159,16 +159,19 @@ fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
     config
 }
 
-/// 返回请求的路径（接在接口地址之后）和正文。
+/// 返回请求的路径（接在接口地址之后）和正文；`system` 为空时不带系统指示。
 fn request(endpoint: &Endpoint, system: &str, input: &str) -> (&'static str, Json) {
     let text = |s: &str| Json::String(s.to_owned());
     let model = ("model", text(&endpoint.model));
     let message = |role: &str, content: &str| {
         Json::object([("role", text(role)), ("content", text(content))])
     };
+    let instructed = !system.is_empty();
     match endpoint.protocol {
         AiProtocol::ChatCompletions => {
-            let messages = Json::Array(vec![message("system", system), message("user", input)]);
+            let system = instructed.then(|| message("system", system));
+            let messages =
+                Json::Array(system.into_iter().chain([message("user", input)]).collect());
             (
                 "/chat/completions",
                 Json::object([model, ("messages", messages)]),
@@ -176,30 +179,26 @@ fn request(endpoint: &Endpoint, system: &str, input: &str) -> (&'static str, Jso
         }
         AiProtocol::Responses => {
             // 不要求服务器保存对话：只请求一次，保存的内容只有仓库的改动。
-            let fields = [
-                model,
-                ("instructions", text(system)),
-                ("input", text(input)),
-                ("store", Json::Bool(false)),
-            ];
-            ("/responses", Json::object(fields))
+            let system = instructed.then(|| ("instructions", text(system)));
+            let fields = [model, ("input", text(input)), ("store", Json::Bool(false))];
+            ("/responses", Json::object(fields.into_iter().chain(system)))
         }
         AiProtocol::Messages => {
+            let system = instructed.then(|| ("system", text(system)));
             let fields = [
                 model,
                 ("max_tokens", Json::Number(MAX_TOKENS)),
-                ("system", text(system)),
                 ("messages", Json::Array(vec![message("user", input)])),
             ];
-            ("/messages", Json::object(fields))
+            ("/messages", Json::object(fields.into_iter().chain(system)))
         }
         AiProtocol::Interactions => {
-            let fields = [
-                model,
-                ("system_instruction", text(system)),
-                ("input", text(input)),
-            ];
-            ("/interactions", Json::object(fields))
+            let system = instructed.then(|| ("system_instruction", text(system)));
+            let fields = [model, ("input", text(input))];
+            (
+                "/interactions",
+                Json::object(fields.into_iter().chain(system)),
+            )
         }
     }
 }

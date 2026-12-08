@@ -199,13 +199,15 @@ pub struct Palette {
     pub ansi: [Color; 16],
 }
 
-/// 差异里一种改动的三层颜色，都是不透明的柔和色，长时间看也不刺眼。
+/// 差异里一种改动的各层颜色，都是不透明的柔和色，长时间看也不刺眼。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DiffShade {
     /// 改动的行和中间带子的底色。
     pub line: Color,
-    /// 行里改了的字的底色。
+    /// 行里改了的字的底色，要从整行底色中分得出。
     pub word: Color,
+    /// 合并冲突一方标题条的底色：整条铺开，比改了的字淡。
+    pub head: Color,
     /// 带子的边和一侧没有行时的插入线。
     pub edge: Color,
     /// 行号栏里的改动标记：比边线深一些，细细一条也看得出，但不像 Git 状态色那样刺眼。
@@ -378,15 +380,16 @@ const DELETED_LIGHT: Color = palettes::hex(0x70737D);
 
 const fn shade(mark: Color, card: Color, dark: bool) -> DiffShade {
     let t = if dark {
-        [0.21, 0.36, 0.46, 0.75]
+        [0.21, 0.36, 0.36, 0.46, 0.75]
     } else {
-        [0.16, 0.30, 0.42, 0.62]
+        [0.16, 0.40, 0.30, 0.48, 0.62]
     };
     DiffShade {
         line: mix(mark, card, t[0]),
         word: mix(mark, card, t[1]),
-        edge: mix(mark, card, t[2]),
-        mark: mix(mark, card, t[3]),
+        head: mix(mark, card, t[2]),
+        edge: mix(mark, card, t[3]),
+        mark: mix(mark, card, t[4]),
     }
 }
 

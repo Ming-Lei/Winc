@@ -387,6 +387,8 @@ fn the_file_details_setting_shows_size_and_time_on_hover() {
 
     app.settings_toggle(Setting::TreeDetails);
     assert_eq!(app.config.tree_show_details, Some(true));
+    // 文件树的行要计时，提示才会弹出。
+    assert!(crate::app::Hover::TreeRow(file).has_tooltip());
     let tip = app.tree_details_of(file).unwrap();
     assert!(
         tip.starts_with("3 B · ") && tip.ends_with(char::is_numeric),

@@ -20,6 +20,7 @@ format-tool-searching = 正在查找可用的工具…
 format-tool-status-unknown = 安装状态未知
 format-tool-not-installed = 未安装
 format-tool-not-installed-names = 未安装 { $names }
+format-tool-list-comma = { "、" }
 format-tool-list-separator = { " 或 " }
 format-tool-reads-disk = 该命令读取磁盘上的文件，不包含未保存的修改
 format-tool-not-found = 未找到「{ $tool }」

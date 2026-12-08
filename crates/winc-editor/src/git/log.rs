@@ -127,6 +127,19 @@ pub enum Arrival {
     Dropped,
 }
 
+/// 分支比较的两方：看的是一方自与另一方分叉以来的改动。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchSides {
+    /// 当前分支的名称。
+    pub current: String,
+    /// 另一方（分支或标签）的完整引用名。
+    pub other: String,
+    /// 另一方显示的名称。
+    pub label: String,
+    /// 为真时看的是另一方的改动，否则是当前分支的。
+    pub reversed: bool,
+}
+
 /// 比较两个版本：从 `from`（旧的）到 `to`（新的）改了哪些文件。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Compare {
@@ -138,6 +151,10 @@ pub struct Compare {
     pub from_name: Option<String>,
     /// `to` 由输入的分支名或标签名解析而来时的那个名称，显示时代替提交号。
     pub to_name: Option<String>,
+    /// 分支比较的两方：`from` 是两者的分叉点，`to` 是改动所属一方的提交。
+    pub branches: Option<BranchSides>,
+    /// 合并查看选中的一段提交时的个数：`from` 是其中最早一个的父提交，`to` 是最新的。
+    pub commits: Option<usize>,
     /// 改了的文件；取回来之前为 `None`。
     pub files: Option<Vec<CommitFile>>,
     /// 取文件列表失败的原因。

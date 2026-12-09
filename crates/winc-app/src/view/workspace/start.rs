@@ -131,8 +131,13 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let fits = available as usize;
     let mut limit = fits.min(MAX_SHOWN);
     // 列不全时末尾加一行「更多…」，打开「打开最近的项目」面板查找其余各项；它占用一行时少列
-    // 一项最近记录。
-    let more = limit > 0 && app.state.recent.len() + app.state.recent_files.len() > limit;
+    // 一项最近记录。独立的文件（不在任一最近项目目录下）才单独计行，位于项目下的文件由项目代表。
+    let standalone = || {
+        (app.state.recent_files.iter())
+            .filter(|path| !app.state.recent.iter().any(|folder| path.starts_with(folder)))
+            .count()
+    };
+    let more = limit > 0 && app.state.recent.len() + standalone() > limit;
     if more && limit == fits {
         limit -= 1;
     }
@@ -304,13 +309,19 @@ fn recent_rows(state: &winc_config::State, limit: usize) -> Vec<(Recent<'_>, usi
     if limit == 0 {
         return Vec::new();
     }
-    let folders = state.recent.iter().map(|p| Recent::Folder(p)).enumerate();
+    let folders = state
+        .recent
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (Recent::Folder(p), i));
+    // 位于某个最近项目目录下的文件由那个项目代表，不单独列出；其余（独立打开的文件）保留。
     let files = state
         .recent_files
         .iter()
-        .map(|p| Recent::File(p))
-        .enumerate();
-    let mut rows: Vec<_> = folders.chain(files).map(|(i, entry)| (entry, i)).collect();
+        .enumerate()
+        .filter(|(_, path)| !state.recent.iter().any(|folder| path.starts_with(folder)))
+        .map(|(i, path)| (Recent::File(path), i));
+    let mut rows: Vec<_> = folders.chain(files).collect();
     rows.sort_by_key(|(entry, _)| {
         let time = match entry {
             Recent::Folder(path) => state.recent_opened(path, true),

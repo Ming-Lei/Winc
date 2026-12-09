@@ -178,11 +178,14 @@ fn recent_folders_can_be_removed_and_opened_in_a_new_window() {
 fn recent_files_follow_the_folders_in_the_panel() {
     let alpha = search_folder("recent-files-alpha");
     let bravo = sample_folder("recent-files-bravo");
+    let independent = sample_folder("recent-files-independent");
     let mut app = app_with(&alpha, false);
     app.state.recent = vec![canonical(&alpha), canonical(&bravo)];
-    let outside = canonical(&bravo.join("short.rs"));
+    // 独立文件（不在任何最近项目目录下）：从窗口外打开，应在面板中单独列出。
+    let outside = canonical(&independent.join("short.rs"));
     let target = crate::cli::Target::path(outside.clone());
     app.open_files(&[target]);
+    // 在文件树里打开的文件（位于已打开的目录 alpha 下）不记。
     app.open_path(&alpha.join("src/main.rs"));
     assert_eq!(app.state.recent_files, std::slice::from_ref(&outside));
 
@@ -212,6 +215,31 @@ fn recent_files_follow_the_folders_in_the_panel() {
     assert_eq!(app.notices.kind(), Some(crate::app::NoticeKind::Warning));
     let _ = std::fs::remove_dir_all(&alpha);
     let _ = std::fs::remove_dir_all(&bravo);
+    let _ = std::fs::remove_dir_all(&independent);
+}
+
+/// 位于某个最近项目目录下的文件由那个项目代表，不单独列出；独立打开的文件单独列出。
+#[test]
+fn files_under_a_recent_folder_are_represented_by_their_project() {
+    let alpha = search_folder("recent-proj-file-alpha");
+    let bravo = sample_folder("recent-proj-file-bravo");
+    let independent = sample_folder("recent-proj-file-independent");
+    let mut app = app_with(&alpha, false);
+    app.state.recent = vec![canonical(&alpha), canonical(&bravo)];
+    // 三个文件都记入最近文件：两个位于最近项目（alpha、bravo）下，一个独立。
+    app.state.remember_file(&canonical(&alpha.join("src/main.rs")), 3);
+    app.state.remember_file(&canonical(&bravo.join("short.rs")), 2);
+    let standalone = canonical(&independent.join("short.rs"));
+    app.state.remember_file(&standalone, 1);
+
+    app.run_action(Action::OpenRecent);
+    // 目录 alpha、bravo 的 index 是 0、1；当前目录 alpha（0）被排除，bravo（1）列出。
+    // 文件从 index 2 起：alpha、bravo 下的两个被过滤，只剩独立文件（4）。
+    assert_eq!(app.overlays.picker.hits, [1, 4]);
+
+    let _ = std::fs::remove_dir_all(&alpha);
+    let _ = std::fs::remove_dir_all(&bravo);
+    let _ = std::fs::remove_dir_all(&independent);
 }
 
 /// 「打开最近的文件」只列本窗口在当前目录中打开过的其他文件，最近的在前；查询只在其中筛选。

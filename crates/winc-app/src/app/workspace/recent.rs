@@ -289,11 +289,16 @@ impl App {
     }
 
     /// 面板中第 `index` 项（`Picker::hits` 的元素）：最近目录之后继续是最近文件。
+    /// 位于某个最近项目目录下的文件由那个项目代表，不单独列出（返回 `None`，面板会跳过它）。
     pub(crate) fn recent_entry(&self, index: usize) -> Option<Recent<'_>> {
         let folders = &self.state.recent;
         match index.checked_sub(folders.len()) {
             None => folders.get(index).map(|f| Recent::Folder(f)),
-            Some(i) => self.state.recent_files.get(i).map(|f| Recent::File(f)),
+            Some(i) => {
+                let file = self.state.recent_files.get(i)?;
+                let standalone = !self.state.recent.iter().any(|folder| file.starts_with(folder));
+                standalone.then_some(Recent::File(file))
+            }
         }
     }
 
@@ -359,12 +364,13 @@ impl App {
                 |&i| !matches!(self.recent_entry(i), Some(Recent::Folder(f)) if Some(f) == current),
             )
             .filter_map(|i| {
+                let entry = self.recent_entry(i)?;
                 if needle.is_empty() {
                     return Some((0, i));
                 }
                 // 按显示的名字（目录的组名）查找，目录也可以按它本身的名字查找。
                 let (title, parent) = self.recent_entry_label(i)?;
-                let own = match self.recent_entry(i)? {
+                let own = match entry {
                     Recent::Folder(folder) => folder_label(folder).0,
                     Recent::File(_) => title.clone(),
                 };

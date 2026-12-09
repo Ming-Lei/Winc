@@ -29,14 +29,14 @@ use crate::app::{App, Hover, NoticeKind, UserEvent};
 
 /// 逐行追溯一栏的宽度（逻辑像素）。
 ///
-/// 取自调参：可容纳 7 位提交号以及常见长度的作者名和日期。
+/// 取自调参：可容纳日期和常见长度的作者名。
 pub(crate) const BLAME_W: f32 = 176.0;
 
 /// 三栏审阅里追溯一栏的宽度（逻辑像素），三栏相同。
 ///
 /// 每栏只有编辑区的三分之一宽，用编辑区平时的 [`BLAME_W`] 会把正文挤没；取固定值，排布时
 /// 不依赖上一帧的栏宽。
-pub(crate) const REVIEW_BLAME_W: f32 = 120.0;
+pub(crate) const REVIEW_BLAME_W: f32 = 150.0;
 
 /// 停止输入后重新运行 `git blame` 的等待时长。
 ///

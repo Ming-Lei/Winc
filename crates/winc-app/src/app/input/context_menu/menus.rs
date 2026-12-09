@@ -193,6 +193,10 @@ pub fn tree_menu(
     if kind != Some(EntryKind::File) {
         menu.push(Item(FindInFolder, true));
     }
+    // 空白处的菜单针对整棵树。
+    if kind.is_none() {
+        menu.push(Item(TreeFilter, true));
+    }
     menu.push(Separator);
     if kind.is_some() {
         menu.extend([Item(Cut, true), Item(Copy, true)]);

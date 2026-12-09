@@ -243,7 +243,6 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             blame: blame.as_deref(),
             blame_w,
             ages,
-            now,
             blame_hover,
             line_blame,
             problems: app.latex_problem_lines(id),
@@ -416,12 +415,10 @@ struct Screen<'a> {
     /// 与 `HEAD` 比较得到的改动，以及改动卡片打开的一处。
     hunks: &'a [LineHunk],
     open: Option<usize>,
-    /// 逐行追溯、追溯栏的宽度、最旧和最新的提交时间、当前时间（Unix 秒），以及鼠标所指的
-    /// 提交（`commits` 中的位置）。
+    /// 逐行追溯、追溯栏的宽度、最旧和最新的提交时间，以及鼠标所指的提交（`commits` 中的位置）。
     blame: Option<&'a Blame>,
     blame_w: f32,
     ages: Option<(i64, i64)>,
-    now: i64,
     blame_hover: Option<u32>,
     /// 当前行追溯：光标所在的行和要写在行尾的说明。
     line_blame: Option<(usize, String)>,

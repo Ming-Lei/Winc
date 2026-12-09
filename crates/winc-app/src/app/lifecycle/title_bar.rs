@@ -82,7 +82,7 @@ impl App {
         }
     }
 
-    /// 每个窗口按钮的位置。
+    /// 每个窗口按钮的绘制位置。
     pub(crate) fn window_control_rects(&self) -> [(Rect, WindowControl); 3] {
         let c = self.layout.controls;
         std::array::from_fn(|i| {
@@ -91,12 +91,33 @@ impl App {
         })
     }
 
+    /// 每个窗口按钮的可点击范围。
+    ///
+    /// 窗口最大化时各按钮向上延伸到窗口顶部，关闭按钮另向右延伸到窗口右缘：指针移到屏幕右上角
+    /// 即可关闭窗口。
+    pub(in crate::app) fn window_control_areas(&self) -> [(Rect, WindowControl); 3] {
+        let mut areas = self.window_control_rects();
+        if self.window_maximized() {
+            let window = self.layout.window;
+            for (area, control) in &mut areas {
+                area.h = area.bottom() - window.y;
+                area.y = window.y;
+                if *control == WindowControl::Close {
+                    area.w = window.right() - area.x;
+                }
+            }
+        }
+        areas
+    }
+
     /// `(x, y)` 处的窗口按钮。
     pub(in crate::app) fn window_control_at(&self, x: f32, y: f32) -> Option<WindowControl> {
-        if !self.layout.controls.contains(x, y) {
+        // 只有右上角可能命中，其他位置不查询窗口状态；不绘制窗口按钮时 `controls` 为空矩形。
+        let controls = self.layout.controls;
+        if controls.w <= 0.0 || x < controls.x || y >= controls.bottom() {
             return None;
         }
-        crate::layout::hit(&self.window_control_rects(), x, y)
+        crate::layout::hit(&self.window_control_areas(), x, y)
     }
 
     /// `(x, y)` 处可以拖动改变窗口大小的方向：只在应用绘制标题栏、窗口没有最大化或全屏时有。

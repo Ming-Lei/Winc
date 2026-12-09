@@ -15,6 +15,7 @@ use super::tip::{TextMap, TipCard};
 use super::*;
 use crate::app::Hover;
 use cpui_render::Rect;
+use winc_i18n::t;
 
 /// 一张卡片最多列出的诊断数（条，4）。
 ///
@@ -33,7 +34,7 @@ const MESSAGE_CHARS: usize = 1_200;
 pub(crate) struct CardEntry {
     /// 诊断级别，服务器未标明时为 `None`。
     pub(crate) severity: Option<Severity>,
-    /// 诊断说明，最多 [`MESSAGE_CHARS`] 个字符。
+    /// 诊断说明全文；卡片中显示 [`CardEntry::shown`]。
     pub(crate) message: String,
     /// 来源与编号，写作 `rustc(E0425)`；两者都没有时为 `None`。
     pub(crate) detail: Option<String>,
@@ -50,9 +51,15 @@ impl CardEntry {
         };
         Self {
             severity: diagnostic.severity,
-            message: message.chars().take(MESSAGE_CHARS).collect(),
+            message: message.to_owned(),
             detail,
         }
+    }
+
+    /// 返回卡片中显示的说明：全文的前 [`MESSAGE_CHARS`] 个字符。
+    pub(crate) fn shown(&self) -> &str {
+        let end = self.message.char_indices().nth(MESSAGE_CHARS);
+        end.map_or(&self.message, |(end, _)| &self.message[..end])
     }
 }
 
@@ -236,6 +243,20 @@ impl App {
     pub(super) fn lsp_in_pointer_card(&self) -> bool {
         let (x, y) = self.mouse();
         (self.lsp.card.zone.get()).is_some_and(|zone| zone.contains(x, y))
+    }
+
+    /// 复制第 `slot` 张诊断卡片中各条诊断的说明、来源与编号。
+    pub(in crate::app) fn copy_lsp_diagnostics(&mut self, slot: usize) {
+        let text = (self.lsp_entry_layout(slot).borrow().key.as_ref()).map(|(card, _)| {
+            let lines = card.entries.iter().flat_map(|entry| {
+                std::iter::once(entry.message.as_str()).chain(entry.detail.as_deref())
+            });
+            lines.collect::<Vec<_>>().join("\n")
+        });
+        if let Some(text) = text {
+            self.set_clipboard(text, false);
+            self.flash(t!("lsp-diagnostic-copied"));
+        }
     }
 
     /// 返回诊断的排版缓存：`slot` 为 0 时是指针所指的卡片，为 1 时是跳转后的卡片。

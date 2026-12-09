@@ -64,7 +64,7 @@ impl App {
         if !self.log_active() {
             return None;
         }
-        let (LogTarget::Row(row) | LogTarget::Avatar(row)) =
+        let (LogTarget::Row(row) | LogTarget::Avatar(row) | LogTarget::Refs(row)) =
             crate::layout::hit(&self.hits.log, x, y)?
         else {
             return None;
@@ -85,7 +85,7 @@ impl App {
         if !self.log_active() {
             return None;
         }
-        let (LogTarget::Row(row) | LogTarget::Avatar(row)) =
+        let (LogTarget::Row(row) | LogTarget::Avatar(row) | LogTarget::Refs(row)) =
             crate::layout::hit(&self.hits.log, x, y)?
         else {
             return None;

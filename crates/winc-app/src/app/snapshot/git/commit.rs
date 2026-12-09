@@ -330,3 +330,37 @@ fn row_buttons_follow_a_full_file_name() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 组展开、收起的动画中后台刷新使改动变少：动画记录的行作废，按新的列表绘制，不越界（#1346）。
+#[test]
+fn a_refresh_during_a_fold_drops_the_outdated_rows() {
+    use crate::app::animation::{Clock, TREE_ANIMATION};
+    use crate::app::git::commit::CommitMotion;
+
+    let Some((mut app, root)) = git_app("git-commit-fold-refresh", false) else {
+        return;
+    };
+    let extra = ["f1.txt", "f2.txt", "f3.txt"].map(|name| root.join(name));
+    for path in &extra {
+        std::fs::write(path, "x\n").unwrap();
+    }
+    app.set_sidebar_view(SidebarView::Commit);
+    app.git_refresh();
+    paint(&mut app);
+    // 测试中没有窗口，动画的时钟直接构造。
+    let rows = app.commit_rows();
+    app.git.commit.motion = Some(CommitMotion {
+        version: app.commit_rows_version(),
+        parent: 0,
+        count: rows.len() - 1,
+        expanding: true,
+        clock: Clock::stopped(TREE_ANIMATION, TREE_ANIMATION / 2),
+        rows,
+    });
+    for path in &extra {
+        std::fs::remove_file(path).unwrap();
+    }
+    app.git_refresh();
+    paint(&mut app);
+    assert!(app.git.commit.motion.is_none());
+}

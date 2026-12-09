@@ -106,9 +106,9 @@ impl App {
             self.hits.project,
             self.outline_divider(),
         ];
-        // 不由应用绘制标题栏时没有窗口按钮，`window_control_rects` 返回的矩形不对应任何控件。
+        // 不由应用绘制标题栏时没有窗口按钮，`window_control_areas` 返回的矩形不对应任何控件。
         if self.window.controls {
-            client.extend(self.window_control_rects().map(|(r, _)| r));
+            client.extend(self.window_control_areas().map(|(r, _)| r));
         }
         client.extend(self.tab_bar_controls());
         client.extend(self.background_tab_controls());
@@ -319,7 +319,7 @@ impl App {
             Target::Tab(index, on_close) => Hover::Tab(index, on_close),
             Target::RulerChange(hunk) => Hover::RulerChange(hunk),
             // 指针从诊断移到诊断卡片上时仍指着该诊断，卡片保持显示。
-            Target::LspFix | Target::LspTip(_) => match self.pointer.hover {
+            Target::LspCopy | Target::LspFix | Target::LspTip(_) => match self.pointer.hover {
                 hover @ Hover::LspDiagnostic(_) if self.lsp_tip_holds(TipCard::Diagnostic) => hover,
                 _ => Hover::None,
             },
@@ -468,6 +468,13 @@ impl App {
                 return Target::NoticeClose(hit.id);
             }
             return Target::Notice(hit.id);
+        }
+        // 诊断卡片右上角的复制按钮。
+        if let Some(copy) = self.hits.lsp_diagnostic_card.and_then(|card| card.copy)
+            && copy.contains(x, y)
+            && !under_panel
+        {
+            return Target::LspCopy;
         }
         // 诊断卡片中的「快速修复」打开代码操作菜单。
         if let Some(fix) = self.hits.lsp_diagnostic_card.and_then(|card| card.fix)
@@ -1184,6 +1191,8 @@ pub(super) enum Target {
     RulerChange(usize),
     /// 诊断卡片中的「快速修复」。
     LspFix,
+    /// 诊断卡片中的复制按钮。
+    LspCopy,
     /// 语言提示卡片及其与所附一行之间的空隙，参数为卡片在本帧命中范围中的序号。
     LspTip(usize),
     /// 状态栏路径中的一段，参数为段号（从 0 起）。

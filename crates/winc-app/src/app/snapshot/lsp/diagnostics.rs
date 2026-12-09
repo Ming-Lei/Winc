@@ -172,3 +172,25 @@ fn pulled_diagnostics_survive_an_unchanged_report_and_follow_a_refresh() {
     assert!(asked[2].contains(r#""previousResultId":"r1""#));
     finish_server_fixture(app, dir);
 }
+
+/// 指针在诊断卡片上时按下修饰键卡片保持显示；右上角的按钮复制诊断。
+#[test]
+fn diagnostic_card_stays_for_modifiers_and_copies_from_its_button() {
+    let (mut app, dir, _) = ready("lsp-card-button");
+    hover_card(&mut app);
+    let Hover::LspDiagnostic(index) = app.pointer.hover else {
+        panic!("{:?}", app.pointer.hover);
+    };
+    let message = app.lsp_pointer_card(index).unwrap().entries[0]
+        .message
+        .clone();
+    let hit = app.hits.lsp_diagnostic_card.unwrap();
+    app.on_mouse_move(hit.card.x + hit.card.w / 2.0, hit.card.y + 14.0);
+    app.modifiers_changed(winit::keyboard::ModifiersState::CONTROL);
+    paint(&mut app);
+    let copy = app.hits.lsp_diagnostic_card.unwrap().copy.unwrap();
+    click(&mut app, (copy.x + copy.w / 2.0, copy.y + copy.h / 2.0));
+    let copied = app.clipboard.copied.clone().unwrap();
+    assert!(copied.starts_with(&*message), "{copied}");
+    finish_server_fixture(app, dir);
+}

@@ -30,7 +30,9 @@ pub(crate) use frame::LogFrame;
 pub(crate) use tree::FILES_TITLE;
 
 pub(crate) use branches::{BRANCH_ROW, BranchRow, PanelFold, name_matches};
-pub(crate) use columns::{AUTHOR_PAD, LogColumn, author_fit, log_author_width};
+pub(crate) use columns::{
+    AUTHOR_PAD, AVATAR_W, LogColumn, SUBJECT_MIN, author_fit, log_author_width,
+};
 pub(crate) use details::{FileFolds, LogFileRow, RowName, dirs_open, path_tree_rows};
 pub(crate) use filter::{LogPill, since_label};
 pub(crate) use parts::{
@@ -90,6 +92,8 @@ pub enum LogTarget {
     /// 提交行中的作者头像：悬停时提示作者的名字和邮箱（列表较窄、只绘制头像时用于辨认作者），
     /// 点击头像等同于点击该行。
     Avatar(usize),
+    /// 提交行中截短或合并显示的引用：悬停时提示全部名称，点击等同于点击该行。
+    Refs(usize),
     /// 详情中改动的一个文件（`files` 的下标），点击时打开该文件在该提交中的差异。
     File(usize),
     /// 详情中的父提交，点击时选中该提交。
@@ -102,6 +106,8 @@ pub enum LogTarget {
     Child(usize),
     /// 详情中的提交号，点击时复制完整的提交号。
     CopyOid,
+    /// 提交详情中指向该提交的第几个引用（见 `Commit::labels`），点击复制名称。
+    CopyRef(usize),
     /// 分支比较中另一方的名称，点击时换一个。
     CompareTarget,
     /// 分支比较中的「交换两方」。
@@ -139,6 +145,8 @@ pub enum LogTarget {
     AuthorEdge,
     /// 分支面板的第几行（[`App::log_branch_rows`] 的下标）。
     BranchRow(usize),
+    /// 分支面板第几行分支的拉取按钮。
+    PullBranch(usize),
     /// 列表标题栏的「清除筛选」：只清除提交列表的筛选条件，不影响分支、标签搜索。
     ClearFilters,
     /// 列表与详情之间的分隔线：左右拖动改变详情一栏的宽度，双击恢复默认宽度。
@@ -170,6 +178,11 @@ pub(crate) struct TextRun {
     pub full: Option<String>,
     /// 是否为上一行自动折行后的续行；复制时与上一行直接连接，不加换行符。
     pub soft: bool,
+    /// 该行属于第几段原文，自上而下编号：说明的第一行为 0，正文各段从 1 起，作者、邮箱、时间固定
+    /// 在其后（[`AUTHOR_BLOCK`]），正文取回、展开前后编号不变。
+    pub block: usize,
+    /// 该行第一个字在本段中是第几个字（从 0 起）。
+    pub start: usize,
 }
 
 impl TextRun {
@@ -184,14 +197,30 @@ impl TextRun {
         }
         self.edges.len()
     }
+
+    /// 返回本行第 `index` 个字符之前的位置。截短显示的行（邮箱）末尾按完整内容的末尾记录，栏宽
+    /// 变化后整段仍然选中。
+    pub(crate) fn point(&self, index: usize) -> TextPoint {
+        let ch = match &self.full {
+            Some(full) if index == self.edges.len() => full.chars().count(),
+            _ => self.start + index,
+        };
+        TextPoint {
+            block: self.block,
+            ch,
+        }
+    }
 }
 
-/// 详情中文字选区的一端。
+/// 作者一段的编号（[`TextRun::block`]）；邮箱、时间依次加一、加二。取最大值附近，正文段数不会达到。
+pub(crate) const AUTHOR_BLOCK: usize = usize::MAX - 2;
+
+/// 详情中文字选区的一端：按原文记录，与折行无关，栏宽、字号变化或展开说明后仍指向同一处。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TextPoint {
-    /// 所在行（`LogState::runs` 的下标）。
-    pub run: usize,
-    /// 行内位置：位于第几个字符之前（从 0 起）。
+    /// 所在的段（[`TextRun::block`]）。
+    pub block: usize,
+    /// 段内位置：位于第几个字符之前（从 0 起）。
     pub ch: usize,
 }
 
@@ -416,6 +445,9 @@ pub(crate) struct LogState {
     /// 按已读取的提交中最宽的作者名字算出的作者一列宽度，和算它时的依据（见
     /// [`AuthorFitKey`]）；绘制时更新。
     pub author_fit: Option<(AuthorFitKey, f32)>,
+    /// 列表当前放得下的作者一列最大宽度（逻辑像素）；绘制时更新。拖宽过的作者一列超出它时按它
+    /// 绘制，列表变宽后恢复。
+    pub author_room: f32,
     /// 时间一列的宽度，和算它时的字号、界面语言；绘制时更新。
     pub date_fit: Option<((u32, winc_i18n::Locale), f32)>,
     /// 分支面板里名字截短了的行（[`App::log_branch_rows`] 的下标）；悬停时提示全名。
@@ -573,6 +605,7 @@ impl Default for LogState {
             branches_w: None,
             author_w: None,
             author_fit: None,
+            author_room: 0.0,
             date_fit: None,
             long_branches: Vec::new(),
             files: tree::FilesPanel::default(),
@@ -993,7 +1026,7 @@ impl App {
     pub(in crate::app) fn press_log(&mut self, target: LogTarget) {
         match target {
             LogTarget::Uncommitted => self.show_commit(),
-            LogTarget::Row(row) | LogTarget::Avatar(row) => {
+            LogTarget::Row(row) | LogTarget::Avatar(row) | LogTarget::Refs(row) => {
                 self.cancel_log_seek();
                 self.focus = self.log_focus();
                 // `⌘` 点击另一个提交时，比较选中的提交与被点击的提交；`Shift` 点击时选中两者之间
@@ -1059,6 +1092,17 @@ impl App {
                     self.set_clipboard(oid, false);
                 }
             }
+            LogTarget::CopyRef(i) => {
+                let name = self.log_doc().and_then(|d| {
+                    let view = d.log.as_deref()?;
+                    let commit = view.commits.get(view.selected?)?;
+                    commit.labels().get(i)?.0.name().map(str::to_owned)
+                });
+                if let Some(name) = name {
+                    self.flash(t!("git-log-copied-ref", name = name.as_str()));
+                    self.set_clipboard(name, false);
+                }
+            }
             LogTarget::Refresh => {
                 if let Some(id) = self.log_doc().map(|d| d.id) {
                     self.git.log.refreshing = Some(id);
@@ -1112,6 +1156,11 @@ impl App {
                 }
             }
             LogTarget::BranchRow(i) => self.press_log_branch_row(i),
+            LogTarget::PullBranch(i) => {
+                if let Some(index) = self.log_branch_index(i) {
+                    self.pull_listed_branch(index);
+                }
+            }
             LogTarget::Date | LogTarget::Path => {
                 let hit = self.hits.log.iter().find(|(_, t)| *t == target);
                 let Some(rect) = hit.map(|(r, _)| *r) else {

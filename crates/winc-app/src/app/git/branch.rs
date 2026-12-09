@@ -260,8 +260,7 @@ impl Default for BranchState {
     }
 }
 
-/// 提交视图「⋯」里的 Git 操作：进行中的合并、变基的继续、跳过和中止，储藏更改，远程仓库
-/// （`transfer` 为真时其中的拉取自…、推送到…可用）。
+/// 提交视图「⋯」里的 Git 操作：进行中的合并、变基的继续、跳过和中止，储藏更改，远程仓库。
 ///
 /// 拉取、推送、获取和新建分支、工作树都在分支选择器里，各条储藏在改动列表下面的储藏一组里，回滚
 /// 勾选的文件在组标题上，这里不再列出。
@@ -269,7 +268,6 @@ pub(crate) fn branch_menu(
     remotes: &[Remote],
     operation: Option<Operation>,
     busy: bool,
-    transfer: bool,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     let mut entries = Vec::new();
@@ -285,24 +283,16 @@ pub(crate) fn branch_menu(
     }
     entries.push(MenuEntry::Item(GitStash, !busy));
     entries.push(MenuEntry::Separator);
-    // 远程仓库：有远程时先是拉取自…、推送到…，然后每个远程一个子菜单（修改地址、移除），最后
-    // 是添加。
-    let mut items = Vec::new();
-    if !remotes.is_empty() {
-        let item = |action| MenuEntry::Item(GitAction(action), transfer);
-        items.extend([
-            item(crate::keymap::Action::GitPullFrom),
-            item(crate::keymap::Action::GitPushTo),
-            MenuEntry::Separator,
-        ]);
-    }
-    items.extend((remotes.iter().enumerate()).map(|(i, remote)| {
-        let ops = [RemoteOp::Edit, RemoteOp::Remove]
-            .into_iter()
-            .map(|op| MenuEntry::Item(GitRemote(op, i), !busy))
-            .collect();
-        MenuEntry::Submenu(remote.name.clone(), ops)
-    }));
+    // 远程仓库：每个远程一个子菜单（修改地址、移除），最后是添加。
+    let mut items: Vec<MenuEntry> = (remotes.iter().enumerate())
+        .map(|(i, remote)| {
+            let ops = [RemoteOp::Edit, RemoteOp::Remove]
+                .into_iter()
+                .map(|op| MenuEntry::Item(GitRemote(op, i), !busy))
+                .collect();
+            MenuEntry::Submenu(remote.name.clone(), ops)
+        })
+        .collect();
     if !remotes.is_empty() {
         items.push(MenuEntry::Separator);
     }
@@ -477,6 +467,19 @@ pub(crate) fn stash_title(stash: &Stash) -> String {
     title
 }
 
+/// 返回「推送」当前分支实际推到的地方（见 `Git::push_destination`）；取不到时为 `None`。会访问
+/// 磁盘，在后台调用。
+///
+/// 分支写作 `远程/分支`，与上游的写法相同；完整的引用名（代码评审的 `refs/for/<分支>` 等）本身
+/// 即可与分支区分，只写引用名，菜单中放得下。
+pub(super) fn push_target(git: &Git, root: &Path) -> Option<String> {
+    let (remote, target) = git.push_destination(root, None)?;
+    Some(match target.starts_with("refs/") {
+        true => target,
+        false => format!("{remote}/{target}"),
+    })
+}
+
 impl App {
     /// 推送当前分支要做的事：有上游时推送，没有时发布到 `publish_remote`（状态还没读到时按
     /// `origin`、第一个远程的顺序选择）；没有远程时提示原因并返回 `None`。
@@ -492,6 +495,14 @@ impl App {
             self.notify(NoticeKind::Warning, t!("git-push-no-remote"));
         }
         remote.map(PushIntent::Publish)
+    }
+
+    /// 发布分支 `branch` 去往的地方不是远程上的同名分支（配置了推送的引用，例如代码评审）时返回
+    /// 它；这时发布不设上游。
+    pub(crate) fn publish_elsewhere(&self, branch: &str) -> Option<&str> {
+        let target = self.git.push_target.as_deref()?;
+        let remote = self.git.publish_remote.as_deref()?;
+        (target != format!("{remote}/{branch}")).then_some(target)
     }
 
     /// 拉取、同步时是否变基（设置 `git.pull`）；按 Git 的配置时为 `None`。
@@ -653,6 +664,28 @@ impl App {
             }
             BranchOp::Pull => self.pull_branch(branch),
             BranchOp::Push => self.ask_push_branch(branch),
+        }
+    }
+
+    /// 分支列表中第 `index` 个分支的行是否提供拉取按钮：有传入的提交，且菜单中的「拉取」可用
+    /// （见 [`branch_ops`]）。
+    pub(crate) fn listed_branch_pullable(&self, index: usize) -> bool {
+        self.git.branches.get(index).is_some_and(|branch| {
+            !branch.remote
+                && branch.behind > 0
+                && branch.upstream.is_some()
+                && !self.git.remotes.is_empty()
+                && self.git.branch.running.is_none()
+                && !self.git.held_branches().contains(&local_name(branch))
+        })
+    }
+
+    /// 点击分支列表中第 `index` 个分支行上的拉取按钮。
+    pub(in crate::app) fn pull_listed_branch(&mut self, index: usize) {
+        if self.listed_branch_pullable(index)
+            && let Some(branch) = self.git.branches.get(index).cloned()
+        {
+            self.run_branch_op(BranchOp::Pull, branch);
         }
     }
 

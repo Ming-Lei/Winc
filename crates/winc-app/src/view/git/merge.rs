@@ -562,12 +562,9 @@ fn draw_side_pane(
         );
     }
 
-    // 逐行追溯一栏：色条按提交新旧深浅，同一次提交只在第一行写作者和时间，画法与编辑区相同。
+    // 逐行追溯一栏：色条按提交新旧深浅，每行写日期和作者，画法与编辑区相同。
     if let Some(blame) = &blame {
         let ages = blame_ages(blame);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
         let hover = match app.pointer.hover {
             Hover::Merge(MergeTarget::BlameCell(at, line)) if at == part => {
                 blame.lines.get(line).copied()
@@ -580,7 +577,7 @@ fn draw_side_pane(
             draw_blame_cell(
                 app,
                 frame,
-                (blame, ages, hover, now),
+                (blame, ages, hover),
                 line,
                 blame_col,
                 (y, lh, label),

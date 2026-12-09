@@ -410,6 +410,7 @@ pub(super) fn parse_log(text: &str) -> Vec<Commit> {
                 local,
                 refs,
                 subject,
+                links: None,
             })
         })
         .collect()

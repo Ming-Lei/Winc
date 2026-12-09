@@ -44,6 +44,7 @@ config-ai-header-invalid = { $name } 不是有效的请求头，已忽略
 config-log-placement-invalid = { $name } 的值只能是 panel 或 editor，已忽略
 config-auto-save-invalid = { $name } 的值只能是 off、onFocusChange 或 afterDelay，已忽略
 config-drop-folder-invalid = { $name } 的值只能是 ask、add 或 open，已忽略
+config-startup-view-invalid = { $name } 的值只能是 startPage、newFile 或 terminal，已忽略
 config-find-in-files-invalid = { $name } 的值只能是 sidebar 或 dialog，已忽略
 config-tree-sort-order-invalid = { $name } 的值只能是 name 或 modified，已忽略
 config-keymap-invalid = { $name } 的值只能是 idea、vscode 或 eclipse，已忽略

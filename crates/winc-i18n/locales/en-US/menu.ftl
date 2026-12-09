@@ -86,11 +86,12 @@ menu-git-abort-desc = Restore the state from before the operation started
 menu-git-skip = Skip This Commit
 menu-git-skip-desc = Discard this commit’s changes and continue with the rest
 menu-git-push-ahead = { $count ->
-        [one] { $count } commit → { $upstream }
-       *[other] { $count } commits → { $upstream }
+        [one] { $count } commit → { $target }
+       *[other] { $count } commits → { $target }
     }
-menu-git-push-up-to-date = To { $upstream }, nothing to push
+menu-git-push-up-to-date = To { $target }, nothing to push
 menu-git-push-set-upstream = Push “{ $branch }” and set it as upstream
+menu-git-push-publish-to = Push “{ $branch }” to { $target }
 menu-git-pull-behind = { $count ->
         [one] { $count } commit ← { $upstream }
        *[other] { $count } commits ← { $upstream }
@@ -127,6 +128,7 @@ menu-download = Download…
 menu-reveal-in-tree = Reveal in File Tree
 menu-tree-collapse-all = Collapse All Folders
 menu-tree-locate = Reveal Active File
+menu-tree-filter = Filter by Name
 menu-reveal-source = Show in Source
 menu-filter-no-match = No matches
 menu-text-width = Text Width

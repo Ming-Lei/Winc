@@ -323,6 +323,8 @@ pub enum UserEvent {
     GitForcePush,
     /// 新增 TODO 的确认框：仍然提交（`true`）或取消。
     GitCommitTodo(bool),
+    /// 暂存全部更改的确认框：暂存并提交（第一项为 `true`）或取消；第二项为勾选了「不再询问」。
+    GitCommitStageAll(bool, bool),
     /// 提示框中确认发布、推送或同步当前分支；为 `true` 时勾选了「不再询问」。
     GitPushConfirmed(crate::app::git::commit::PushIntent, bool),
     /// 推送的确认框里选了「查看提交」：打开 Git 日志。
@@ -331,10 +333,10 @@ pub enum UserEvent {
     GitOutput,
     /// 正在进行的克隆报告了新的进度。
     GitProgress,
-    /// 提示框中确认提交已勾选的文件并推送。
-    GitCommitAndPush,
-    /// 「提交并同步」的提示框确认了。
-    GitCommitAndSync,
+    /// 提示框中确认提交已勾选的文件并推送；为 `true` 时提示框说明过要暂存全部更改。
+    GitCommitAndPush(bool),
+    /// 「提交并同步」的提示框确认了；参数同上。
+    GitCommitAndSync(bool),
     /// 提示框中确认撤销上一次提交。
     GitUndoCommit,
     /// 后台已取得某个文件在 `HEAD` 中的内容（行号栏改动标记的基准）。
@@ -419,6 +421,8 @@ pub enum UserEvent {
     LatexRc(Box<(DocumentId, PathBuf, String)>),
     /// 后台读好了运行配置。
     RunConfigsLoaded,
+    /// 后台读好了远端目录项目配置中的排除规则。
+    ProjectExcludeRead,
     /// 后台读好了恢复标签要用的备份和文件信息。
     TabsPrepared,
     /// 后台读写完了状态文件：第几次请求，和文件里现在的状态。
@@ -800,6 +804,8 @@ pub struct App {
     pub(crate) terminal: terminal::TerminalPanel,
     /// 当前目录的运行配置。
     pub(crate) run: terminal::run::RunConfigs,
+    /// 远端目录项目配置中的排除规则。
+    pub(crate) remote_exclude: workspace::exclude::RemoteExclude,
     /// 当前生效的配置。
     pub config: Config,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
@@ -1067,6 +1073,7 @@ impl App {
             UserEvent::Reread => self.poll_rereads(),
             UserEvent::TreeScanned => self.poll_tree_scans(),
             UserEvent::RunConfigsLoaded => self.poll_run_configs(),
+            UserEvent::ProjectExcludeRead => self.poll_remote_exclude(),
             UserEvent::TabsPrepared => self.poll_prepared_tabs(),
             UserEvent::Saved => self.poll_saves(),
             UserEvent::Loaded => self.poll_loads(),

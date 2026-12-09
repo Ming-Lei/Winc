@@ -86,7 +86,8 @@ impl DocumentTokens {
             })
     }
 
-    /// 返回 `cache` 的版本之后文档经过的修改。无法换算为一处连续修改时返回 `None`。
+    /// 返回 `cache` 的版本之后文档经过的修改，多处修改取覆盖各处的范围；改动日志不足以换算时
+    /// 返回 `None`。
     fn shift(&self, cache: &Cache, doc: &Document) -> Option<Shift> {
         let key = (cache.revision, doc.revision);
         if let Some((seen, shift)) = self.shift.get()
@@ -95,7 +96,7 @@ impl DocumentTokens {
             return shift;
         }
         let shift = doc
-            .byte_edit_since(cache.revision)
+            .byte_span_since(cache.revision)
             .and_then(|edit| Shift::new(doc.text().rope()?, &edit, cache.lines));
         self.shift.set(Some((key, shift)));
         shift

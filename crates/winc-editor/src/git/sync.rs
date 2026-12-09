@@ -489,9 +489,12 @@ impl Git {
         refspec_target(String::from_utf8_lossy(&stdout).lines(), &branch)
     }
 
-    /// 推送当前分支时实际推到的（远程，目标）：`publish` 是没有上游时发布用的远程，有上游时为
-    /// `None`。远程配置了推送的引用，或上游与当前分支不同名时有，目标是分支时去掉
-    /// `refs/heads/`；其余情况推到同名的分支，为 `None`。
+    /// 返回推送当前分支实际推到的（远程，目标），目标是分支时去掉 `refs/heads/`。
+    ///
+    /// `publish` 为发布用的远程时只在它配置了推送的引用时返回，否则推到同名分支，为 `None`。
+    /// `publish` 为 `None` 时是「推送」的去向：写明目标时见 `upstream_target`，其余由 `git` 按
+    /// 配置决定（见 `branch_target`），没有上游时按发布。分离头指针、没有可用的远程、上游在本
+    /// 仓库或 `push.default` 为 `nothing` 时为 `None`。
     pub fn push_destination(&self, root: &Path, publish: Option<&str>) -> Option<(String, String)> {
         let cancel = Cancel::default();
         let (remote, target) = match publish {
@@ -499,12 +502,22 @@ impl Git {
                 remote.to_owned(),
                 self.configured_push(root, remote, None, &cancel)?,
             ),
-            None => self.upstream_push(root, &cancel)?,
+            None => {
+                let branch = self.current_branch(root, &cancel)?;
+                let config = self.push_config(root, &cancel).unwrap_or_default();
+                let tracked = PushConfig::parse(&config, &branch).remote.is_some();
+                match upstream_target(&config, &branch).or_else(|| branch_target(&config, &branch))
+                {
+                    Some(found) => found,
+                    None if tracked => return None,
+                    None => self.branch_destination(root, &branch, true).ok()?,
+                }
+            }
         };
         let target = target
             .strip_prefix("refs/heads/")
             .map_or(target.clone(), str::to_owned);
-        Some((remote, target))
+        (remote != ".").then_some((remote, target))
     }
 
     /// 返回配置项 `key` 的值；未配置时为 `None`。

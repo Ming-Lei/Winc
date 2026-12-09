@@ -85,6 +85,7 @@ fn menus_depend_on_what_was_clicked() {
             Reveal,
             OpenInTerminal,
             FindInFolder,
+            TreeFilter,
             Paste,
             CopyPath
         ]

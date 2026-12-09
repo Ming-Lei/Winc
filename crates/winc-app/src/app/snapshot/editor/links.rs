@@ -109,6 +109,22 @@ fn links_in_markdown_source_open_from_the_caret() {
 }
 
 #[test]
+fn a_quoted_path_opens_the_file_it_names() {
+    let (mut app, dir) = notes("quoted-path-links");
+    let page = dir.join("near/page.html");
+    let source = "<script src=\"data.csv?v=2\"></script>\n<img src='missing.png'>\n";
+    std::fs::write(&page, source).unwrap();
+    app.open_path(&page);
+    // 指向的文件不存在时不是链接。
+    caret_in(&mut app, "missing");
+    assert_eq!(app.link_at_caret(), None);
+    caret_in(&mut app, "data.csv");
+    assert!(app.open_link_at_caret());
+    assert_eq!(active_name(&app), "data.csv");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn closing_new_link_tabs_retraces_the_markdown_links() {
     let (mut app, dir) = notes("link-tab-chain");
     let near = dir.join("near");

@@ -44,6 +44,7 @@ config-ai-header-invalid = { $name } is not a valid request header; ignored
 config-log-placement-invalid = { $name } must be panel or editor; ignored
 config-auto-save-invalid = { $name } must be off, onFocusChange, or afterDelay; ignored
 config-drop-folder-invalid = { $name } must be ask, add, or open; ignored
+config-startup-view-invalid = { $name } must be startPage, newFile, or terminal; ignored
 config-find-in-files-invalid = { $name } must be sidebar or dialog; ignored
 config-tree-sort-order-invalid = { $name } must be name or modified; ignored
 config-keymap-invalid = { $name } must be idea, vscode or eclipse; ignored

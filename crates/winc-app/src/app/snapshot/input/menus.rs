@@ -203,8 +203,8 @@ fn rename_in_the_tree_moves_open_documents() {
     let at = tree_row_center(&app, main);
     right_click(&mut app, at);
     app.run_menu_command(MenuCommand::Rename);
+    assert_eq!(app.name_input_row().map(|(index, _)| index), Some(main));
     let entry = app.panels.name_input.as_ref().unwrap();
-    assert_eq!(entry.index, main);
     assert_eq!(entry.field.selected_text(), "main");
     assert_eq!(app.focus, Focus::Prompt);
     assert_eq!(

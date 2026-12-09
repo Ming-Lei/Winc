@@ -399,7 +399,7 @@ pub fn run() {
             None if args.targets.is_empty() => {
                 let reconnecting = !restored_standalone && app.restore_remote_folder();
                 if !reconnecting && args.diffs.is_empty() {
-                    app.start_with_new_file();
+                    app.show_startup_view();
                 }
             }
             None => {}

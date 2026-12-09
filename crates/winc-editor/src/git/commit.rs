@@ -57,20 +57,13 @@ impl Git {
         Ok(())
     }
 
-    /// 提交暂存区的内容，返回新提交号的前 7 位；`all`、`amend` 的含义见 [`CommitOptions`]。
+    /// 提交暂存区的内容，返回新提交号的前 7 位；`amend` 的含义见 [`CommitOptions`]。
     ///
     /// # Errors
     ///
     /// 同 [`Git::commit_with`]。
-    pub fn commit(
-        &self,
-        root: &Path,
-        message: &str,
-        all: bool,
-        amend: bool,
-    ) -> Result<String, String> {
+    pub fn commit(&self, root: &Path, message: &str, amend: bool) -> Result<String, String> {
         let options = CommitOptions {
-            all,
             amend,
             ..CommitOptions::default()
         };
@@ -89,7 +82,6 @@ impl Git {
         options: CommitOptions,
     ) -> Result<String, String> {
         let CommitOptions {
-            all,
             amend,
             sign_off,
             no_verify,
@@ -99,9 +91,6 @@ impl Git {
         // `whitespace` 只去掉首尾空行和行尾空白；`strip` 还会删掉 `#` 开头的行，
         // 「#42 修复登录」这样的信息会被整段删除。
         command.args(["commit", "--file=-", "--cleanup=whitespace"]);
-        if all {
-            command.arg("--all");
-        }
         if amend {
             command.arg("--amend");
         }

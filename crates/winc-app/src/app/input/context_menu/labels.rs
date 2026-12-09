@@ -289,11 +289,18 @@ impl App {
             (MenuCommand::GitContinue, _) => Some(t!("menu-git-continue-desc").to_owned()),
             (MenuCommand::GitSkip, _) => Some(t!("menu-git-skip-desc").to_owned()),
             (MenuCommand::GitAbort, _) => Some(t!("menu-git-abort-desc").to_owned()),
-            (MenuCommand::GitPush, Some(up)) if ahead > 0 => {
-                Some(t!("menu-git-push-ahead", count = ahead, upstream = up))
+            // 推送写实际的去向，取不到时按上游。
+            (MenuCommand::GitPush, Some(up)) => {
+                let target = self.git.push_target.as_deref().unwrap_or(up);
+                Some(match ahead {
+                    0 => t!("menu-git-push-up-to-date", target = target),
+                    _ => t!("menu-git-push-ahead", count = ahead, target = target),
+                })
             }
-            (MenuCommand::GitPush, Some(up)) => Some(t!("menu-git-push-up-to-date", upstream = up)),
-            (MenuCommand::GitPush, None) => Some(t!("menu-git-push-set-upstream", branch = here)),
+            (MenuCommand::GitPush, None) => Some(match self.publish_elsewhere(here) {
+                Some(target) => t!("menu-git-push-publish-to", branch = here, target = target),
+                None => t!("menu-git-push-set-upstream", branch = here),
+            }),
             // 平时的拉取写明这次是合并还是变基（设置 `git.pull`）。
             (MenuCommand::GitPull, Some(up)) => {
                 let detail = match behind {

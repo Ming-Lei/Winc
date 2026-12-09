@@ -262,6 +262,8 @@ pub(crate) struct MarkdownPreview {
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
     pub selection: Option<(usize, usize)>,
+    /// 双击、三击后按住拖动时按词、按行扩展：（连击次数，按下时选中的范围）。单击时为 `None`。
+    pub(crate) drag_unit: Option<(u8, (usize, usize))>,
     /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览。点击源代码后
     /// 恢复为作用于文字。
     pub focused: bool,
@@ -451,6 +453,7 @@ impl Default for MarkdownPreview {
             area: cpui_render::Rect::default(),
             height: 0.0,
             selection: None,
+            drag_unit: None,
             focused: false,
             menu_source: None,
             find_doc: None,
@@ -1094,8 +1097,10 @@ impl App {
         };
         let count = self.click_count(x, y);
         let shift = self.pointer.modifiers.shift_key();
+        let unit = self.markdown_unit(at, count);
+        self.preview.markdown.drag_unit = unit.map(|range| (count, range));
         self.preview.markdown.selection = match self.preview.markdown.selection {
-            _ if count >= 2 => self.markdown_word(at),
+            _ if count >= 2 => unit,
             Some((anchor, _)) if shift => Some((anchor, at)),
             _ => Some((at, at)),
         };
@@ -1219,6 +1224,15 @@ impl App {
         true
     }
 
+    /// 返回连击 `count` 次时第 `at` 个字符处选中的范围：双击为词，三击为行；单击时为 `None`。
+    fn markdown_unit(&self, at: usize, count: u8) -> Option<(usize, usize)> {
+        match count {
+            2 => self.markdown_word(at),
+            3 => self.preview.markdown.layout.as_ref()?.line_range(at),
+            _ => None,
+        }
+    }
+
     /// 返回双击处的词：连续的字母数字、连续的中日韩文字，或单个其他字符。
     fn markdown_word(&self, at: usize) -> Option<(usize, usize)> {
         let laid = self.preview.markdown.layout.as_ref()?;
@@ -1270,7 +1284,17 @@ impl App {
         if let Some(at) = crate::app::preview::markdown::laid::offset_at(self, x, y)
             && let Some((anchor, _)) = self.preview.markdown.selection
         {
-            self.preview.markdown.selection = Some((anchor, at));
+            self.preview.markdown.selection = Some(match self.preview.markdown.drag_unit {
+                Some((count, (start, end))) => {
+                    let here = self.markdown_unit(at, count).unwrap_or((at, at));
+                    if here.0 < start {
+                        (end, here.0)
+                    } else {
+                        (start, here.1.max(end))
+                    }
+                }
+                None => (anchor, at),
+            });
         }
         self.request_redraw();
     }

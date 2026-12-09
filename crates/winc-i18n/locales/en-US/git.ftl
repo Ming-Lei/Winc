@@ -99,6 +99,7 @@ git-op-fetch = fetching
 git-op-pull = pulling
 git-op-push = pushing
 git-op-pull-branch = pulling “{ $name }”
+git-branch-pull-tip = Pull “{ $name }”
 git-op-push-branch = pushing “{ $name }”
 git-op-sync = syncing
 git-op-stash = stashing changes
@@ -393,6 +394,7 @@ git-commit-unresolved-conflicts = { $count ->
    *[other] { $count } files still have unresolved conflicts. Resolve them first
 }
 git-commit-nothing-checked = Select the files to commit first
+git-commit-nothing-staged = Stage the files to commit first
 git-commit-done = Committed { $oid }: { $subject }
 git-commit-failed = Couldn’t commit: { $error }
 git-commit-done-in = Committed { $oid } in “{ $name }”
@@ -455,14 +457,7 @@ git-force-push-confirm-detail = { $count ->
    *[other] { $count } upstream commits will be replaced with your rewritten local versions. If others have pushed new commits since, the push is rejected.
 }
 git-force-push-confirm-button = Force Push
-git-push-confirm-publish = Publish to { $remote }?
-git-push-confirm-publish-detail = “{ $branch }” will be pushed to { $target } and set as its upstream.
 git-push-confirm-publish-button = Publish
-git-push-confirm-push = Push to { $upstream }?
-git-push-confirm-push-detail = { $count ->
-    [one] 1 commit will be pushed to { $target }.
-   *[other] { $count } commits will be pushed to { $target }.
-}
 git-push-confirm-review = Review Commits
 git-push-confirm-more = { $count ->
     [one] and 1 more commit
@@ -471,6 +466,7 @@ git-push-confirm-more = { $count ->
 git-push-confirm-push-button = Push
 git-push-confirm-sync = Sync with { $upstream }?
 git-push-confirm-sync-detail = Pulls { $behind } and pushes { $ahead } commits with { $target }.
+git-push-confirm-sync-detail-to = Pulls { $behind } commits from { $target } and pushes { $ahead } to { $destination }.
 git-push-confirm-sync-button = Sync
 git-push-form-title = Push { $branch }
 git-push-form-title-upto = Push { $branch } up to { $commit }
@@ -488,10 +484,24 @@ git-pull-form-rebase = Rebase
 git-pull-form-rebase-hint = Put local commits after the pulled ones
 git-pull-form-pulling = Pulling…
 git-pull-form-branch-missing = This remote branch isn’t here yet; fetch first
+git-commit-stage-all-confirm = Stage all changes and commit?
+git-commit-stage-all-detail = { $count ->
+    [one] Nothing is staged. 1 file will be staged and committed.
+   *[other] Nothing is staged. { $count } files will be staged and committed.
+}
+git-commit-stage-all-detail-untracked = { $count ->
+    [one] Nothing is staged. 1 untracked file will be staged and committed.
+   *[other] Nothing is staged. { $count } files ({ $untracked } untracked) will be staged and committed.
+}
+git-commit-stage-all-button = Stage and Commit
 git-commit-push-confirm = Commit and push?
 git-commit-push-confirm-scope = { $count ->
     [one] 1 file will be committed to “{ $branch }” and pushed to upstream.
    *[other] { $count } files will be committed to “{ $branch }” and pushed to upstream.
+}
+git-commit-push-confirm-all = { $count ->
+    [one] Nothing is staged. 1 file will be staged, committed to “{ $branch }” and pushed to upstream.
+   *[other] Nothing is staged. All { $count } files will be staged, committed to “{ $branch }” and pushed to upstream.
 }
 git-commit-push-confirm-detail = The commit will be pushed to the upstream branch.
 git-commit-push-confirm-button = Commit and Push
@@ -499,6 +509,10 @@ git-commit-sync-confirm = Commit and sync?
 git-commit-sync-confirm-scope = { $count ->
     [one] 1 file will be committed to “{ $branch }”, then synced with the upstream: pull, then push.
    *[other] { $count } files will be committed to “{ $branch }”, then synced with the upstream: pull, then push.
+}
+git-commit-sync-confirm-all = { $count ->
+    [one] Nothing is staged. 1 file will be staged and committed to “{ $branch }”, then synced with the upstream: pull, then push.
+   *[other] Nothing is staged. All { $count } files will be staged and committed to “{ $branch }”, then synced with the upstream: pull, then push.
 }
 git-commit-sync-confirm-detail = After committing, sync with the upstream: pull, then push.
 git-commit-sync-confirm-button = Commit and Sync
@@ -625,13 +639,15 @@ git-tip-in-sync = Fetch from remotes (in sync with { $upstream })
 git-tip-push = { $count ->
     [one] Push 1 commit
    *[other] Push { $count } commits
-} to { $upstream }
+} to { $target }
 git-tip-pull = { $count ->
     [one] Pull 1 commit
    *[other] Pull { $count } commits
 } from { $upstream }
 git-tip-both = Sync with { $upstream }: pull { $behind }, push { $ahead }
 git-tip-publish = Publish Branch: push to a remote and set the upstream
+git-tip-publish-to = Publish Branch: push to { $target }
+git-tip-both-to = Pull { $behind } from { $upstream }, push { $ahead } to { $target }
 git-switch-dirty = Check out “{ $branch }” with uncommitted changes?
 git-switch-dirty-detail = { $count ->
     [one] 1 file on “{ $current }” has uncommitted changes.
@@ -757,6 +773,7 @@ git-op-stash-drop-all = dropping stashes
 git-log-copied-oid = Copied commit hash { $commit }
 git-log-copied-short-oid = Copied short commit hash { $commit }
 git-log-copied-message = Copied commit message
+git-log-copied-ref = Copied “{ $name }”
 git-log-detach-confirm = Check out commit { $commit }?
 git-tag-checkout-confirm = Check out tag “{ $name }”?
 git-branch-picker-tags = Tags

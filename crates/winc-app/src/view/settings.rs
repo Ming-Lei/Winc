@@ -890,6 +890,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             t!("settings-ai-base-url-default"),
         ),
         Setting::AiModel => (app.config.ai_model.clone(), t!("settings-ai-model-unset")),
+        Setting::AiReasoningEffort => (
+            app.config.ai_reasoning_effort.clone(),
+            t!("settings-ai-effort-unset"),
+        ),
         // 密钥不显示明文，只显示末尾几位，用于区分不同的密钥。
         Setting::AiApiKey => (
             app.config.ai_api_key.as_deref().map(masked),

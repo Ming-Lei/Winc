@@ -19,7 +19,6 @@ impl App {
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
             Setting::CloseWhenEmpty => self.config.close_when_empty == Some(true),
             Setting::RestoreFolder => self.config.restore_folder != Some(false),
-            Setting::NewFileOnStartup => self.config.new_file_on_startup == Some(true),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste != Some(false),
             Setting::DragAndDrop => self.config.drag_and_drop != Some(false),
             Setting::AutoPair(pair) => self.config.auto_pairs.enabled(pair),
@@ -85,6 +84,7 @@ impl App {
             }
             Setting::GitTree => !self.git.commit.flat(),
             Setting::GitStagingArea => self.config.git_staging_area == Some(true),
+            Setting::GitConfirmCommitAll => self.config.git_confirm_commit_all != Some(false),
             Setting::GitCombinedDiff => self.config.git_combined_diff == Some(true),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::RemoteModule => self.remote_enabled(),
@@ -144,7 +144,6 @@ impl App {
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
             Setting::CloseWhenEmpty => self.config.close_when_empty = Some(on),
             Setting::RestoreFolder => self.config.restore_folder = Some(on),
-            Setting::NewFileOnStartup => self.config.new_file_on_startup = Some(on),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste = Some(on),
             Setting::DragAndDrop => self.config.drag_and_drop = Some(on),
             Setting::AutoPair(pair) => self.config.auto_pairs.set(pair, Some(on)),
@@ -223,6 +222,7 @@ impl App {
             Setting::GitTree if on == self.git.commit.flat() => self.toggle_commit_layout(),
             Setting::GitTree => {}
             Setting::GitStagingArea => self.config.git_staging_area = Some(on),
+            Setting::GitConfirmCommitAll => self.config.git_confirm_commit_all = Some(on),
             Setting::GitCombinedDiff => self.config.git_combined_diff = Some(on),
             Setting::GitInlineBlame => self.config.git_inline_blame = Some(on),
             Setting::GitCommitHistory => self.config.git_commit_history = Some(on),

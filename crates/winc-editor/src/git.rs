@@ -60,6 +60,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use winc_core::graph::Link;
 use winc_core::hash::Fnv;
 
 use crate::tools::shell::Shell;
@@ -74,7 +75,7 @@ pub(crate) const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
 /// 本机时区的换算由 `git` 完成（`format-local`），不需要读取时区数据库。
 const LOG_DATE: &str = "--date=format-local:%Y-%m-%d %H:%M";
 /// 日志中单个提交的输出格式，由 [`parse_log`] 解析。
-const LOG_FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ad%x1f%D%x1f%s%x1e";
+const LOG_FORMAT: &str = "--format=%H%x1f%P%x1f%aN%x1f%aE%x1f%at%x1f%ad%x1f%D%x1f%s%x1e";
 /// 取文件内容最长的运行时间（10 秒）。
 ///
 /// 读取大仓库里的对象通常在毫秒级；超过该时间视为 `git` 失去响应。
@@ -125,8 +126,6 @@ pub struct LastCommit {
 /// 提交时的选项，见 [`Git::commit_with`]。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CommitOptions {
-    /// 把全部已跟踪文件的改动一并提交（`git commit --all`）；提交失败时暂存区保持原状。
-    pub all: bool,
     /// 修改上一次提交；暂存区没有改动时只改提交信息。
     pub amend: bool,
     /// 在提交信息末尾附加提交者的签署行（`--signoff`）。
@@ -182,6 +181,9 @@ pub struct Commit {
     pub refs: Vec<Ref>,
     /// 说明的第一行。
     pub subject: String,
+    /// 日志只列出部分提交时提交图向下的连线（见 [`winc_core::graph::links`]）；`parents` 始终
+    /// 是提交自身的父提交。
+    pub links: Option<Box<[Link]>>,
 }
 
 /// 指着一个提交的引用。
@@ -283,15 +285,14 @@ pub struct LogQuery {
 }
 
 impl LogQuery {
-    /// 是否因为按说明、作者或文件筛选而画不出提交图。
-    ///
-    /// 这些条件下结果里的父提交大多不在列表里，提交图连不起来；只按分支筛选时提交仍然相连，
-    /// 可以画图；按路径筛选时父提交按路径改写（[`Self::rewrites_parents`]），同样可以画图。
+    /// 是否画不出提交图：文件历史，或指定了固定排在最前面的提交。
     pub fn graphless(&self) -> bool {
-        !self.text.trim().is_empty()
-            || !self.authors.is_empty()
-            || self.path.is_some()
-            || self.pin.is_some()
+        self.path.is_some() || self.pin.is_some()
+    }
+
+    /// 是否按说明或作者筛选：列出的提交之间有省略，提交图按 [`Commit::links`] 连接。
+    pub fn skips_commits(&self) -> bool {
+        !self.text.trim().is_empty() || !self.authors.is_empty()
     }
 
     /// 是否按路径筛选、父提交按路径改写（`--parents`）：每个提交的父提交是它往下最近一个也改过
@@ -1324,6 +1325,8 @@ pub struct LogStream {
     pinned: Option<Box<Commit>>,
     /// 排在最前面的提交号；说明同样匹配时 `git log` 会再次输出该提交，读取时跳过。
     skip: Option<String>,
+    /// 按说明或作者筛选时各提交在提交图中向下的连线；没有时不改写。
+    links: HashMap<String, Box<[Link]>>,
 }
 
 impl LogStream {
@@ -1368,7 +1371,11 @@ impl LogStream {
                 process::StreamError::Run(e) => describe(&e),
                 process::StreamError::Exited(stderr) => failure(&stderr),
             })?;
-        Ok(parse_log(&String::from_utf8_lossy(&bytes)))
+        let mut commits = parse_log(&String::from_utf8_lossy(&bytes));
+        for commit in &mut commits {
+            commit.links = self.links.remove(&commit.oid);
+        }
+        Ok(commits)
     }
 }
 

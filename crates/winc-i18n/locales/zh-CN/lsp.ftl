@@ -65,6 +65,7 @@ lsp-server-detail = { $path } · { $detail }
 lsp-format-failed = 语言服务器无法格式化此文本
 lsp-no-actions = 此位置无可用的代码操作
 lsp-quick-fix = 快速修复
+lsp-diagnostic-copied = 已复制诊断信息
 lsp-actions-refactor = 重构
 lsp-actions-other = 其他
 lsp-rename-hint = { common-key-enter } 重命名 · Esc 取消

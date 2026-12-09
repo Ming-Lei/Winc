@@ -215,7 +215,7 @@ fn merge_conflicts_resolve_and_commit() {
 
     // 解决了的文件加入暂存区，提交以后合并完成。
     git.stage(&root, std::slice::from_ref(&m)).unwrap();
-    git.commit(&root, "merge other", false, false).unwrap();
+    git.commit(&root, "merge other", false).unwrap();
     let status = git.status(&root, &cancel).unwrap();
     assert_eq!(status.operation, None);
     assert!(status.entries.is_empty());
@@ -260,7 +260,7 @@ fn partial_commits_keep_other_staged_files_and_the_execute_bit() {
         sh(&["diff", "--cached", "--name-only"]),
         "run.sh\nstaged.txt"
     );
-    git.commit(&root, "part", false, false).unwrap();
+    git.commit(&root, "part", false).unwrap();
 
     assert_eq!(sh(&["diff", "--cached", "--name-only"]), "");
     assert!(sh(&["ls-tree", "HEAD", "run.sh"]).starts_with("100755 "));
@@ -297,7 +297,7 @@ fn partial_commits_failed_commits_and_missing_contents() {
     git.unstage(&root, std::slice::from_ref(&a)).unwrap();
     assert_eq!(git.index_content(&root, &a, &cancel), Ok(None));
     git.stage_content(&root, &a, b"1\n".to_vec()).unwrap();
-    git.commit(&root, "first", false, false).unwrap();
+    git.commit(&root, "first", false).unwrap();
     let head = git.head_content(&root, &a, &cancel).unwrap();
     assert_eq!(head.as_deref(), Some(&b"1\n"[..]));
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "1\n2\n");
@@ -309,29 +309,18 @@ fn partial_commits_failed_commits_and_missing_contents() {
         Ok(None)
     );
 
-    // 提交被 hooks 拒绝：未跟踪的文件不留在暂存区。
+    // 提交被 hooks 拒绝时返回钩子的说明。
     let hook = root.join(".git/hooks/pre-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     winc_backend::testing::write_script(&hook, "#!/bin/sh\necho 不许提交 >&2\nexit 1\n");
     let risks = git.inspect(&root).unwrap();
     git.trust(&root, risks.fingerprint);
-    let b = root.join("b.txt");
-    std::fs::write(&b, "new\n").unwrap();
-    // 钩子拒绝「提交全部」时，暂存区保持原状：改过的文件仍是未暂存。
     std::fs::write(&a, "1\n2\n3\n").unwrap();
-    let refused = git.commit(&root, "second", true, false);
+    git.stage(&root, std::slice::from_ref(&a)).unwrap();
+    let refused = git.commit(&root, "second", false);
     assert!(refused.unwrap_err().contains("不许提交"));
-    let status = git.status(&root, &cancel).unwrap();
-    let entry = status.entries.iter().find(|e| e.path == a).unwrap();
-    assert_eq!(
-        (entry.staged, entry.unstaged),
-        (None, Some(Change::Modified)),
-        "{entry:?}"
-    );
-    assert!(status.entries.iter().any(|e| e.path == b && e.untracked()));
     // 跳过钩子时可以提交；签署行附加在提交信息末尾。
     let options = CommitOptions {
-        all: true,
         sign_off: true,
         no_verify: true,
         ..CommitOptions::default()
@@ -499,6 +488,65 @@ fn log_filter_also_finds_a_commit_by_its_hash() {
     // 无法解析的提交号取 40 位：没有提交以它开头，7 位提交号的提交说明里也不含这 40 位。
     assert_eq!(subjects("x3", 10), ["x3"]);
     assert_eq!(subjects(&"f".repeat(40), 10), Vec::<String>::new());
+    let _ = remove_repo(&dir);
+}
+
+/// 默认范围只含分支、标签和 `HEAD`；按作者筛选时提交图跨过省略的提交连接，父提交不改写。
+#[test]
+fn the_log_leaves_out_other_refs_and_links_across_filtered_commits() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("git-log-refs-and-links");
+    let sh = |args: &[&str]| {
+        let output = fixture_command(&dir).args(args).output().unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    init_repo(&dir);
+    set_identity(&dir, "t", "t@t");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let log = |authors: &[&str]| {
+        let query = LogQuery {
+            authors: authors.iter().map(|a| (*a).to_owned()).collect(),
+            ..LogQuery::default()
+        };
+        git.log_stream(&root, &query).unwrap().next(10).unwrap()
+    };
+    let subjects =
+        |commits: &[Commit]| -> Vec<String> { commits.iter().map(|c| c.subject.clone()).collect() };
+    // 尚无提交的仓库。
+    assert!(log(&[]).is_empty());
+
+    // `a` 的作者经 `.mailmap` 归到 `me`，按作者筛选时同样列出并相连。
+    std::fs::write(dir.join(".mailmap"), "me <me@x> <old@x>\n").unwrap();
+    for (subject, author) in [("a", "old <old@x>"), ("b", "it <it@x>"), ("c", "me <me@x>")] {
+        let author = format!("--author={author}");
+        sh(&["commit", "-q", "--allow-empty", &author, "-m", subject]);
+    }
+    // 其他工具记录在自身命名空间中的提交。
+    let hidden = sh(&[
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "checkpoint",
+    ]);
+    sh(&["update-ref", "refs/tool/checkpoint", &hidden]);
+    assert_eq!(subjects(&log(&[])), ["c", "b", "a"]);
+    assert!(!git.in_log(&root, &hidden, &Cancel::default()).unwrap());
+
+    let mine = log(&["me"]);
+    assert_eq!(subjects(&mine), ["c", "a"]);
+    // 列出的作者是映射后的名字：作者菜单中选取它能筛出这些提交。
+    assert_eq!(mine[1].author, "me");
+    let link = winc_core::graph::Link {
+        oid: mine[1].oid.clone(),
+        skips: true,
+    };
+    assert_eq!(mine[0].links.as_deref(), Some([link].as_slice()));
+    assert_ne!(mine[0].parents, [mine[1].oid.clone()]);
     let _ = remove_repo(&dir);
 }
 

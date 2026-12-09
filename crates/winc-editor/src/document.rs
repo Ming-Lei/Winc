@@ -34,6 +34,7 @@ use content::Content;
 use editorconfig::FileConfig;
 pub use edits::ByteEdit;
 use edits::EditLog;
+pub(crate) use edits::Measured;
 use encoding::{self as charset, Encoding, UTF8_BOM, utf16_text, utf16_unmarked};
 use large::LargeText;
 use winc_preview::image::Picture;
@@ -1375,6 +1376,39 @@ impl Document {
         Some(changed && self.is_dirty())
     }
 
+    /// 恢复没有磁盘基线的备份内容（未命名文档或磁盘文件已删除的文档），返回是否冲突。
+    ///
+    /// 直接将 `text` 设为当前内容并保持撤销栈为空，撤销不会清空恢复出的内容，同时标记为未保存，
+    /// 直到用户手动保存（或清空未命名文档）。`conflict` 表示备份时已处于冲突中，恢复后有未保存的
+    /// 修改时标记为冲突并返回 `Some(true)`。只读或大文件时不做改动并返回 `None`。
+    pub fn restore_draft(
+        &mut self,
+        text: &str,
+        selection: Selection,
+        conflict: bool,
+    ) -> Option<bool> {
+        if self.readonly || self.is_large() {
+            return None;
+        }
+
+        let rope = Rope::from_str(text);
+        let line_ending = LineEnding::detect(&rope);
+        self.replace_text(Content::Rope(rope), line_ending);
+        self.history.clear();
+        self.forget_replaced();
+        if !text.is_empty() || self.path.is_some() {
+            self.history.mark_unsaved();
+        }
+        self.selection = selection.clamped(self.text.end_pos());
+        self.goal_cell = None;
+        self.after_change(0);
+        let conflict = conflict && self.is_dirty();
+        if conflict {
+            self.conflict = true;
+        }
+        Some(conflict)
+    }
+
     /// 应用一个事务并记入撤销栈。
     ///
     /// 只读文档忽略。
@@ -1396,20 +1430,7 @@ impl Document {
         }
         let transaction = self.leave_provisional_for(transaction);
 
-        // 改动前的总字节数：改动之后按覆盖范围之后未变的后缀换算出旧文本中的结束位置。
-        let old_bytes = self.text.rope().map(|rope| rope.len_bytes());
-        let span = edits::chars_span(&transaction.changes);
-        let old_lines = span
-            .as_ref()
-            .zip(self.text.rope())
-            .filter(|(span, rope)| span.old.end <= rope.len_chars())
-            .map(|(span, rope)| {
-                (
-                    rope.char_to_line(span.old.start),
-                    rope.char_to_line(span.old.end) + 1,
-                )
-            });
-        let single = transaction.changes.len() == 1;
+        let measured = self.measure_change(&transaction.changes, false);
 
         transaction.apply(&mut Tracked {
             text: &mut self.text,
@@ -1432,27 +1453,7 @@ impl Document {
                 self.history.push(transaction);
             }
             self.forget_replaced();
-            let line = self.text.line_of(first);
-            if let Some(((old_first, old_end), span)) = old_lines.zip(span.as_ref()) {
-                let new_end = self.text.line_of(span.new.end) + 1;
-                self.highlighter
-                    .invalidate_edit(&self.text, line.min(old_first), old_end, new_end);
-                self.finish_change(first, line);
-            } else {
-                self.after_change(first);
-            }
-            if let (Some(old_bytes), Some(span), Some(rope)) = (old_bytes, span, self.text.rope()) {
-                let start = rope.char_to_byte(span.old.start.min(rope.len_chars()));
-                let new_end = rope.char_to_byte(span.new.end.min(rope.len_chars()));
-                let old_end = (new_end + old_bytes).checked_sub(rope.len_bytes());
-                if let Some(old_end) = old_end.filter(|&end| end >= start) {
-                    let bytes = ByteEdit {
-                        old: start..old_end,
-                        new: start..new_end,
-                    };
-                    self.edits.set_bytes(self.revision, bytes, single);
-                }
-            }
+            self.changed(first, measured);
         }
         // 事务不含其余选区时，文本改动后其余选区随版本号变化自动失效；含其余选区时按事务恢复。
         if !extra.is_empty() {

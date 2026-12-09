@@ -30,11 +30,11 @@ impl Setting {
         matches!(self, Setting::AiHeader(_) | Setting::AddAiHeader)
     }
 
-    /// 是否为调用模型的一项文本设置：接口地址、模型名或密钥。
+    /// 是否为调用模型的一项文本设置：接口地址、模型名、推理强度或密钥。
     pub fn is_ai_text(self) -> bool {
         matches!(
             self,
-            Setting::AiBaseUrl | Setting::AiModel | Setting::AiApiKey
+            Setting::AiBaseUrl | Setting::AiModel | Setting::AiReasoningEffort | Setting::AiApiKey
         )
     }
 }
@@ -67,7 +67,6 @@ impl Setting {
             | Setting::QuitOnLastWindowClose
             | Setting::CloseWhenEmpty
             | Setting::RestoreFolder
-            | Setting::NewFileOnStartup
             | Setting::DetectLanguageOnPaste
             | Setting::DragAndDrop
             | Setting::AutoPair(_)
@@ -131,6 +130,7 @@ impl Setting {
             | Setting::GitAutoFetch
             | Setting::GitTree
             | Setting::GitStagingArea
+            | Setting::GitConfirmCommitAll
             | Setting::GitCombinedDiff
             | Setting::GitGenerateCommitMessage
             | Setting::ExplorerMenu
@@ -161,6 +161,7 @@ impl Setting {
             | Setting::FilesExclude
             | Setting::AiBaseUrl
             | Setting::AiModel
+            | Setting::AiReasoningEffort
             | Setting::AiApiKey
             | Setting::AiHeader(_) => SettingControl::Command,
             Setting::SkipOnSave
@@ -191,6 +192,7 @@ impl Setting {
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement
             | Setting::GitPullMode
+            | Setting::StartupView
             | Setting::AiProtocol
             | Setting::AiCommitPrompt
             | Setting::Keymap => SettingControl::Choice,

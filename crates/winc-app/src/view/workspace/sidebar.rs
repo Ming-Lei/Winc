@@ -395,12 +395,11 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 新建文件、目录时，在目标目录子树的第一行插入一行输入名称的输入行；重命名时输入框
     // 绘制在原条目所在的行上，不另插一行。输入框先从 `app` 中取出，绘制后放回，
     // 这样循环中读取 `app` 时不需要复制整棵文件树。
+    let placed = app.name_input_row();
     let mut name_input = app.panels.name_input.take();
-    let editing = name_input.as_ref().map(|e| e.index);
-    let inserted = name_input
-        .as_ref()
-        .filter(|e| e.rename.is_none())
-        .map(|e| e.index);
+    let editing = placed.map(|(index, _)| index);
+    let inserted = editing.filter(|_| creating);
+    let depth = placed.map_or(0, |(_, depth)| depth);
     let mut ime = None;
 
     // 目录展开或收起的动画中，按展开后的行序排布：收起时把正在收起的子行插回原位。子行区域
@@ -495,7 +494,8 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         // 输入行（重命名时是原条目所在的行）改为绘制输入框，不绘制条目。
         if editing == Some(v) {
             if let Some(entry) = name_input.as_mut() {
-                draw_name_input(app, frame, entry, row, row_clip, shift, &mut ime);
+                let at = (row, depth, row_clip);
+                draw_name_input(app, frame, entry, at, shift, &mut ime);
             }
 
             continue;
@@ -820,13 +820,11 @@ fn draw_name_input(
     app: &App,
     frame: &mut Frame<'_>,
     entry: &mut NameInput,
-    row: Rect,
-    row_clip: Rect,
+    (row, depth, row_clip): (Rect, usize, Rect),
     shift: f32,
     ime: &mut Option<Rect>,
 ) {
     let p = &*app.palette;
-    let depth = entry.depth;
     let kind = entry.kind;
     let error = entry.error.clone();
     let cy = icon_center_y(app, row, app.fonts.ui);

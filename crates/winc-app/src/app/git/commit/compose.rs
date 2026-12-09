@@ -292,10 +292,16 @@ impl App {
     /// 内容时返回 `None`。
     pub(super) fn commit_scopes(&self) -> Option<Vec<PendingScope>> {
         let status = self.git.status.as_ref()?;
-        let staged = self.git.commit.staging();
+        // 暂存区视图中没有暂存任何内容时，提交的是全部更改。
+        let everything = matches!(self.commit_scope(), Some(CommitScope::All(_)));
+        let staged = self.git.commit.staging() && !everything;
         let (mut tracked, mut untracked) = (Vec::new(), Vec::new());
         if !staged {
-            for entry in self.git.commit.picked_entries(status) {
+            let entries: Vec<&Entry> = match everything {
+                true => status.entries.iter().filter(|e| !e.conflicted()).collect(),
+                false => self.git.commit.picked_entries(status).collect(),
+            };
+            for entry in entries {
                 match entry.untracked() {
                     true => untracked.push(entry.path.clone()),
                     false => tracked.push(entry.path.clone()),

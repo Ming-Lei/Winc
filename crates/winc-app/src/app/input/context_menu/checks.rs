@@ -203,6 +203,9 @@ impl App {
                 winc_config::WorktreeOpen::ALL.get(i)
                     == Some(&self.config.git_open_worktree.unwrap_or_default())
             }
+            MenuCommand::StartupView(i) => {
+                winc_config::StartupView::ALL.get(i) == Some(&self.startup_view())
+            }
             MenuCommand::PullMode(i) => {
                 winc_config::PullMode::ALL.get(i) == Some(&self.config.git_pull.unwrap_or_default())
             }

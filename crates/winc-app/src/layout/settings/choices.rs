@@ -141,6 +141,16 @@ pub fn log_placement_label(choice: winc_config::LogPlacement) -> &'static str {
     }
 }
 
+/// 返回启动页面 `choice` 在设置中显示的名称。
+pub fn startup_view_label(choice: winc_config::StartupView) -> &'static str {
+    use winc_config::StartupView::{NewFile, StartPage, Terminal};
+    match choice {
+        StartPage => t!("settings-startup-view-start-page"),
+        NewFile => t!("settings-startup-view-new-file"),
+        Terminal => t!("settings-startup-view-terminal"),
+    }
+}
+
 /// 返回拉取方式 `choice` 在设置中显示的名称。
 pub fn pull_mode_label(choice: winc_config::PullMode) -> &'static str {
     use winc_config::PullMode::{Config, Merge, Rebase};

@@ -490,6 +490,10 @@ impl App {
         }
         if changed {
             self.panels.tree.motion = None;
+            // 正在输入名字的目标目录或原条目已被删除：关闭输入行。
+            if self.panels.name_input.is_some() && self.name_input_row().is_none() {
+                self.close_name_input();
+            }
             self.clamp_tree_scroll();
             // 换入的目录中可能又露出尚未读取的目录，随重绘的请求一并读取。
             self.request_redraw();

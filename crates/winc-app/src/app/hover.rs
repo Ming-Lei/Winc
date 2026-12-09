@@ -238,15 +238,19 @@ impl Hover {
                         | git::log::LogTarget::DetailsToggle
                         | git::log::LogTarget::FilesFoldAll
                         | git::log::LogTarget::Avatar(_)
+                        | git::log::LogTarget::Refs(_)
+                        | git::log::LogTarget::CopyRef(_)
                         | git::log::LogTarget::Row(_)
                         | git::log::LogTarget::File(_)
                         | git::log::LogTarget::Line(..)
                         | git::log::LogTarget::BranchRow(_)
+                        | git::log::LogTarget::PullBranch(_)
                 )
                 | Hover::Blame(_)
                 | Hover::InlineBlame(_)
                 | Hover::PickerPart(
                     PickerPart::Pull
+                        | PickerPart::PullRow(_)
                         | PickerPart::Push
                         | PickerPart::Fetch
                         | PickerPart::DockPlaces

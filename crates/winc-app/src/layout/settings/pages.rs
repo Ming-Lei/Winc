@@ -116,7 +116,7 @@ impl SettingsPage {
                     group(t!("settings-group-language"), vec![S::Language]),
                     group(
                         t!("settings-group-launch"),
-                        vec![S::RestoreFolder, S::NewFileOnStartup, S::RestoreWindow],
+                        vec![S::RestoreFolder, S::StartupView, S::RestoreWindow],
                     ),
                     group(t!("settings-group-saving"), saving),
                     group(
@@ -371,6 +371,7 @@ impl SettingsPage {
                     t!("settings-group-commit"),
                     vec![
                         S::GitStagingArea,
+                        S::GitConfirmCommitAll,
                         S::GitTree,
                         S::GitLineCounts,
                         S::GitCommitHistory,
@@ -409,6 +410,7 @@ impl SettingsPage {
                             S::AiApiKey,
                             S::AiProtocol,
                             S::AiModel,
+                            S::AiReasoningEffort,
                             S::AiTimeout,
                             S::AiVerifyCertificate,
                         ],
@@ -503,7 +505,7 @@ impl Setting {
     pub fn page(self) -> SettingsPage {
         use Setting as S;
         match self {
-            S::Language | S::RestoreFolder | S::NewFileOnStartup | S::RestoreWindow => {
+            S::Language | S::RestoreFolder | S::StartupView | S::RestoreWindow => {
                 SettingsPage::General
             }
             S::AutoSave
@@ -607,6 +609,7 @@ impl Setting {
             | S::GitOpenWorktree
             | S::GitLogPlacement
             | S::GitStagingArea
+            | S::GitConfirmCommitAll
             | S::GitTree
             | S::DiffInline
             | S::DiffCollapse => SettingsPage::Git,
@@ -621,6 +624,7 @@ impl Setting {
             | S::AiApiKey
             | S::AiProtocol
             | S::AiModel
+            | S::AiReasoningEffort
             | S::AiCommitPrompt
             | S::AiTimeout
             | S::AiVerifyCertificate

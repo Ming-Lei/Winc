@@ -5,6 +5,7 @@
 //! 送回的按发出它的窗口（[`WindowKey`]），属于整个应用的事件交给当前窗口。每处理完一个事件，
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
+mod quit;
 mod theme_watch;
 
 use std::cell::{Cell, RefCell};
@@ -28,6 +29,7 @@ use crate::bench::Bench;
 use crate::cli::Target;
 use crate::instance::{AppLock, Listener};
 use crate::theme::Themes;
+use quit::Quitting;
 
 /// 窗口在本进程里的编号：建 [`App`] 时就定下（那时系统窗口还没建，没有 [`WindowId`]），
 /// 后台任务送回的事件靠它找回自己的窗口。
@@ -392,27 +394,6 @@ struct Slot {
     active_at: u64,
 }
 
-/// ⌘Q 退出全部窗口的进度：正在问的窗口，和还没问的。
-#[derive(Debug, Default)]
-struct Quitting {
-    asking: Option<Asking>,
-    rest: Vec<WindowKey>,
-    /// 已同意退出的各窗口同意时会丢失的修改（[`App::unsaved_on_quit`]）。
-    ///
-    /// 别的窗口还在询问时，已同意退出的窗口仍可编辑；全部同意后与当时比较，又有修改的窗口
-    /// 重新询问。
-    agreed: Vec<(WindowKey, Vec<(winc_editor::DocumentId, u64)>)>,
-}
-
-/// 正在请其退出的窗口。
-#[derive(Debug, Clone, Copy)]
-struct Asking {
-    key: WindowKey,
-    /// 请求该窗口退出时它正在进行另一项询问（例如关闭标签时的保存确认），退出请求被推迟：
-    /// 该询问结束后再次请求，不视为用户取消了退出。
-    deferred: bool,
-}
-
 /// 整个应用：所有窗口，和当前是哪个（最近获得焦点或按下鼠标的）。
 pub struct Winc {
     /// 事件循环的代理；测试中没有事件循环，为 `None`。
@@ -435,6 +416,8 @@ pub struct Winc {
     theme_problems: Vec<String>,
     /// 正在进行的退出：当前在问的窗口和还没问的窗口；没有在退出时为 `None`。
     quitting: Option<Quitting>,
+    /// 现场已经记下、窗口已经隐藏，进程只在等语言服务器退出（见 [`Winc::leave_screen`]）。
+    left_screen: bool,
     /// 等之后启动的 `winc` 交来的目录和文件（见 `instance`）；持有锁时在整个应用的套接字上
     /// 等，否则只等本进程终端中的 `winc --wait`。不能新建窗口时没有。
     launches: Option<(Listener, Option<AppLock>)>,
@@ -462,6 +445,7 @@ impl Winc {
             theme_watcher: None,
             theme_problems: Vec::new(),
             quitting: None,
+            left_screen: false,
             launches: None,
             dragged_over: None,
         }
@@ -717,116 +701,6 @@ impl Winc {
             return;
         }
         self.windows.retain(|slot| !slot.app.window.hidden);
-    }
-
-    /// 推进退出流程：有窗口请求退出（⌘Q，`Closing::quit_requested`）时逐个请求其他窗口退出，
-    /// 由各窗口自行完成保存询问；全部窗口均已退出时返回 `true`，此时应结束事件循环。
-    ///
-    /// 任一窗口在询问期间选择「取消」时终止整个退出流程，已经同意退出的窗口保持打开。窗口正在
-    /// 进行其他询问（关闭标签时的保存确认）时，等该询问结束后再请求它退出。
-    fn advance_quit(&mut self) -> bool {
-        if self.quitting.is_none() {
-            if !self
-                .windows
-                .iter()
-                .any(|slot| slot.app.closing.quit_requested)
-            {
-                return false;
-            }
-            // 当前窗口最后退：下次启动打开的是它的目录（`State::last`）。从末尾往前问，当前窗口
-            // 排在最前。
-            let active = self.active_key();
-            let mut rest: Vec<WindowKey> = (self.windows.iter())
-                .filter(|slot| !slot.app.closing.quit_requested)
-                .map(|slot| slot.key)
-                .collect();
-            rest.sort_by_key(|key| Some(*key) != active);
-            let (asking, agreed) = (None, Vec::new());
-            self.quitting = Some(Quitting {
-                asking,
-                rest,
-                agreed,
-            });
-        }
-        loop {
-            let Some(quitting) = &mut self.quitting else {
-                return false;
-            };
-            for slot in &self.windows {
-                let known = quitting.agreed.iter().any(|(key, _)| *key == slot.key);
-                if slot.app.closing.quit_requested && !known {
-                    (quitting.agreed).push((slot.key, slot.app.unsaved_on_quit()));
-                }
-            }
-            if let Some(asking) = quitting.asking {
-                let Some(app) = self.windows.iter().find(|s| s.key == asking.key) else {
-                    quitting.asking = None;
-                    continue;
-                };
-                let app = &app.app;
-                if app.closing.quit_requested {
-                    quitting.asking = None;
-                    continue;
-                }
-                if app.closing_pending() {
-                    return false;
-                }
-                if !asking.deferred {
-                    self.cancel_quit();
-                    return false;
-                }
-                // 推迟退出请求的那次询问已经结束：再次请求退出。
-                self.ask_to_quit(asking.key);
-                continue;
-            }
-            let Some(key) = quitting.rest.pop() else {
-                // 同意之后又有修改的窗口：撤回它的同意，重新询问。
-                let edited = quitting.agreed.iter().position(|(key, unsaved)| {
-                    let slot = self.windows.iter().find(|slot| slot.key == *key);
-                    slot.is_some_and(|slot| slot.app.unsaved_on_quit() != *unsaved)
-                });
-                let Some(edited) = edited else {
-                    if let Some(slot) = self.windows.first_mut() {
-                        slot.app.stop_all_lsp();
-                    }
-                    return !self.shared.lsp.borrow().running();
-                };
-                let (key, _) = quitting.agreed.remove(edited);
-                if let Some(slot) = self.windows.iter_mut().find(|slot| slot.key == key) {
-                    slot.app.closing.quit_requested = false;
-                }
-                self.ask_to_quit(key);
-                continue;
-            };
-            self.ask_to_quit(key);
-        }
-    }
-
-    /// 请窗口 `key` 退出，记为正在问的窗口。
-    ///
-    /// 该窗口正在进行其他询问（例如关闭标签时的保存确认）时，退出请求不会打断该询问，
-    /// 记为推迟。
-    fn ask_to_quit(&mut self, key: WindowKey) {
-        let deferred = self.by_key(key).is_some_and(|app| {
-            app.request_quit();
-            !app.closing.quit_requested && app.closing_pending() && !app.quit_pending()
-        });
-        if let Some(quitting) = &mut self.quitting {
-            quitting.asking = Some(Asking { key, deferred });
-        }
-    }
-
-    /// 终止退出流程：已经同意退出的窗口保持打开，标签不关闭，备份继续写入。
-    fn cancel_quit(&mut self) {
-        self.quitting = None;
-        // 为重新启动、完成更新而发起的退出（`relaunch::request`、`updates::restart`）被取消后，
-        // 之后的退出不再重新启动，也不再启动新版本。
-        crate::relaunch::cancel();
-        #[cfg(not(target_os = "macos"))]
-        crate::updates::cancel_restart();
-        for slot in &mut self.windows {
-            slot.app.closing.quit_requested = false;
-        }
     }
 
     /// 刷新共用的状态里各窗口的目录、已打开文档的路径和窗口个数。
@@ -1246,7 +1120,7 @@ impl Winc {
             if let Some(app) = self.by_key(key) {
                 match &folder {
                     Some(folder) => app.open_folder_now(folder),
-                    None => app.start_with_new_file(),
+                    None => app.show_startup_view(),
                 }
                 app.set_activation(token);
                 app.raise();
@@ -1304,39 +1178,12 @@ impl Winc {
         let app = self.by_key(key)?;
         match &folder {
             Some(folder) => app.open_folder_now(folder),
-            None => app.start_with_new_file(),
+            None => app.show_startup_view(),
         }
         app.set_activation(token);
         app.resumed(event_loop);
         self.refresh_shared();
         Some(key)
-    }
-
-    /// 退出时记下其他窗口开着的目录（`State::others`），下次启动时各开一个窗口；当前窗口打开了
-    /// 目录时由它自己记入 `State::last`，没有打开目录时记下其中的标签（`State::standalone`）。
-    ///
-    /// 设置里关掉了「恢复上次的窗口」时不记。
-    fn remember_windows(&mut self) {
-        let Some(path) = self.template.as_ref().and_then(|t| t.state_path.clone()) else {
-            return;
-        };
-        let active = self.active_key();
-        let current = self.windows.iter().find(|slot| Some(slot.key) == active);
-        let reopen = current.is_none_or(|slot| slot.app.config.restore_folder != Some(false));
-        let standalone = current
-            .filter(|_| reopen)
-            .and_then(|slot| slot.app.standalone_session());
-        let others: Vec<PathBuf> = (self.windows.iter())
-            .filter(|slot| reopen && Some(slot.key) != active)
-            .filter_map(|slot| slot.app.session_key())
-            .collect();
-        let (_, result) = State::update(&path, &State::default(), |state| {
-            state.others = others;
-            state.standalone = standalone;
-        });
-        if let Err(e) = result {
-            eprintln!("winc: 无法记下开着的窗口：{e}");
-        }
     }
 
     /// 各窗口下一次要醒来的时刻里最早的一个。
@@ -1459,16 +1306,11 @@ impl ApplicationHandler<Envelope> for Winc {
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
-    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
-        // 当前窗口最后记现场：下次启动打开的是它的目录（`State::last`）。
-        let active = self.active_key();
-        self.windows.sort_by_key(|slot| Some(slot.key) == active);
-        for slot in &mut self.windows {
-            slot.app.exiting(event_loop);
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // 隐藏窗口时已经记过现场的不再写入：其间启动的新进程可能已经更新状态文件。
+        if !self.left_screen {
+            self.record_exit();
         }
-        // 各窗口退出时提交的现场先写完：进程结束前文件里是全的，下面的写入也排在它们之后。
-        winc_config::state_writer::flush();
-        self.remember_windows();
         winc_backend::remote::stop_port_forwards();
     }
 }

@@ -131,6 +131,8 @@ struct Refs {
     /// 发布当前分支时使用的远程（[`winc_editor::git::Git::publish_target`]）；没有远程时为
     /// `None`。
     publish_remote: Option<String>,
+    /// 「推送」当前分支实际推到的地方（见 `branch::push_target`）。
+    push_target: Option<String>,
     /// 拉取当前分支时是否配置为变基（[`winc_editor::git::Git::pull_rebases`]）。
     pull_rebase: bool,
     /// 仓库的公共 Git 目录；取不到时为 `None`。
@@ -166,8 +168,8 @@ pub struct PushPreview {
     pub subjects: Vec<String>,
     /// 会送出的提交数。
     pub total: usize,
-    /// 实际推到的（远程，目标），见 `Git::push_destination`；推送当前分支到上游或同名的分支时
-    /// 为 `None`，推送其他分支时总是写明。
+    /// 实际推到的（远程，目标），见 `Git::push_destination`；取不到时为 `None`，对话框按上游或
+    /// 同名分支填写。
     pub destination: Option<(String, String)>,
 }
 
@@ -313,6 +315,9 @@ pub(crate) struct GitState {
     pub remote_list: Vec<winc_editor::git::Remote>,
     /// 发布当前分支时使用的远程，与状态一起刷新；没有远程时为 `None`。
     pub publish_remote: Option<String>,
+    /// 「推送」当前分支实际推到的地方（见 `branch::push_target`），与状态一起刷新。菜单、提示
+    /// 据此写明去向：它可能不是上游，例如配置了代码评审的引用。
+    pub push_target: Option<String>,
     /// 拉取当前分支时是否配置为变基，与状态一起刷新；「拉取自…」的「变基」默认按它勾选。
     pub pull_rebase: bool,
     /// 储藏，最新的在前，与状态一起刷新。
@@ -450,6 +455,7 @@ impl Default for GitState {
             remotes: Vec::new(),
             remote_list: Vec::new(),
             publish_remote: None,
+            push_target: None,
             pull_rebase: false,
             stashes: Vec::new(),
             recent_branches: Vec::new(),
@@ -571,6 +577,7 @@ impl GitState {
         self.remotes.clear();
         self.remote_list.clear();
         self.publish_remote = None;
+        self.push_target = None;
         self.pull_rebase = false;
         self.stashes.clear();
         self.worktrees.clear();
@@ -1073,6 +1080,7 @@ impl App {
                     let remotes = scope.spawn(|| git.remotes(root, cancel));
                     let remote_list = scope.spawn(|| git.remote_list(root, cancel));
                     let publish_remote = scope.spawn(|| git.publish_target(root, None));
+                    let pushes = scope.spawn(|| branch::push_target(git, root));
                     let pull_rebase = scope.spawn(|| git.pull_rebases(root) == Some(true));
                     let common_dir = scope.spawn(|| git.common_dir(root, cancel));
                     let stashes = scope.spawn(|| git.stashes(root, cancel));
@@ -1098,6 +1106,7 @@ impl App {
                             .and_then(Result::ok)
                             .unwrap_or_default(),
                         publish_remote: publish_remote.join().ok().and_then(Result::ok),
+                        push_target: pushes.join().ok().flatten(),
                         pull_rebase: pull_rebase.join().unwrap_or(false),
                         common_dir: common_dir.join().ok().and_then(Result::ok),
                         stashes: stashes.join().ok().and_then(Result::ok).unwrap_or_default(),
@@ -1237,6 +1246,7 @@ impl App {
                         self.git.remotes = refs.remotes;
                         self.git.remote_list = refs.remote_list;
                         self.git.publish_remote = refs.publish_remote;
+                        self.git.push_target = refs.push_target;
                         self.git.pull_rebase = refs.pull_rebase;
                         self.git.home = refs.home;
                         self.warn_old_git(refs.version);

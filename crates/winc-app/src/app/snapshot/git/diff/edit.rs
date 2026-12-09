@@ -115,6 +115,18 @@ fn diff_text_clicks_and_cursors_work_like_the_editor() {
     assert_eq!(app.editor.documents[source(&app)].selections().0.len(), 2);
     assert!(app.run_action(Action::RemoveSecondaryCursors));
 
+    // 单独按住修饰键会重复送来按键：滚动离开光标后视图不回到光标处。
+    app.set_active_scroll(10.0);
+    let shift = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Shift);
+    let held = crate::app::input::keyboard::EditorKey {
+        key: &shift,
+        text: None,
+        repeat: true,
+    };
+    app.on_key_editor(&held, false);
+    assert_eq!(app.editor.active().unwrap().scroll_line, 10.0);
+    app.set_active_scroll(0.0);
+
     // 右键：右侧有剪切、复制、粘贴，光标在改动上时可以回滚该处。
     let point = at(&app, RIGHT, 5, 2, false);
     right_click(&mut app, point);

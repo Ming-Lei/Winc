@@ -156,7 +156,6 @@ impl App {
         self.git.commit.committed_with = committed;
         let state = &self.git.commit;
         let options = CommitOptions {
-            all: false,
             amend,
             sign_off: self.commit_signs_off(),
             no_verify: state.no_verify,

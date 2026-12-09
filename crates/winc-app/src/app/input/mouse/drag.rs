@@ -34,7 +34,6 @@ impl App {
         if self.pointer.mouse != (x, y) {
             self.overlays.tooltip.lsp_dismissed = false;
         }
-        // 诊断卡片中的「快速修复」在指针进出时改变底色。
         let (old_x, old_y) = self.pointer.mouse;
         // 追溯卡片中的「查看提交」同样如此。
         if let Some(card) = self.hits.blame_card
@@ -42,10 +41,18 @@ impl App {
         {
             self.request_redraw();
         }
-        if let Some(fix) = self.hits.lsp_diagnostic_card.and_then(|card| card.fix)
-            && fix.contains(old_x, old_y) != fix.contains(x, y)
-        {
-            self.request_redraw();
+        // 诊断卡片的复制按钮随指针进出卡片显示、隐藏；它和「快速修复」在指针进出时改变底色。
+        if let Some(card) = self.hits.lsp_diagnostic_card {
+            let on = |rect: Option<cpui_render::Rect>, x, y| {
+                rect.is_some_and(|rect| rect.contains(x, y))
+            };
+            let part = |x, y| {
+                let inside = card.zone.contains(x, y);
+                (inside, on(card.copy, x, y), on(card.fix, x, y))
+            };
+            if part(old_x, old_y) != part(x, y) {
+                self.request_redraw();
+            }
         }
         self.pointer.mouse = (x, y);
         self.update_scrollbar_hover(x, y);

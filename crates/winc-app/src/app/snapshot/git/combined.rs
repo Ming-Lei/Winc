@@ -882,3 +882,30 @@ fn copy_path_follows_the_current_section() {
     assert_eq!(app.clipboard.copied.as_deref(), Some("second.txt"));
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// 长行可以横向滚动，各段共用一个位置；在较窄的段上操作不使位置缩回。
+#[test]
+fn long_lines_scroll_sideways_across_sections() {
+    use winit::dpi::PhysicalPosition;
+    use winit::event::MouseScrollDelta;
+
+    let Some((mut app, root)) = git_app("git-combined-sideways", false) else {
+        return;
+    };
+    let long = format!("let long = \"{}\";\n", "abcdefghij".repeat(40));
+    std::fs::write(root.join("src/new.rs"), long).unwrap();
+    app.git_refresh();
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let body = app.combined_parts().body;
+    app.on_mouse_move(body.x + body.w * 0.75, body.y + 60.0);
+    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        -400.0, 0.0,
+    )));
+    paint(&mut app);
+    let scrolled = app.editor.active().unwrap().scroll_x;
+    assert!(scrolled > 0.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.editor.active().unwrap().scroll_x, scrolled);
+}

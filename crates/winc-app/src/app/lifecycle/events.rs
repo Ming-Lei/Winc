@@ -395,11 +395,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.set_occluded(occluded);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                let state = modifiers.state();
-                if !state.difference(self.pointer.modifiers).is_empty() {
-                    self.dismiss_hover_card();
-                }
-                self.pointer.modifiers = state;
+                self.modifiers_changed(modifiers.state());
                 let pressed = winit::keyboard::ModifiersKeyState::Pressed;
                 self.pointer.option_side = (
                     modifiers.lalt_state() == pressed,
@@ -492,6 +488,15 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 impl App {
+    /// 按下的修饰键变为 `state`：按下新的修饰键时收起悬停卡片，指针在语言提示卡片上或其中有
+    /// 选区时保留。
+    pub(in crate::app) fn modifiers_changed(&mut self, state: winit::keyboard::ModifiersState) {
+        if !state.difference(self.pointer.modifiers).is_empty() && !self.lsp_tip_held() {
+            self.dismiss_hover_card();
+        }
+        self.pointer.modifiers = state;
+    }
+
     /// 窗口获得或失去焦点时的处理：光标闪烁、检查磁盘上的改动、自动保存等。
     pub(in crate::app) fn focus_changed(&mut self, focused: bool) {
         self.window.focused = focused;
@@ -586,6 +591,7 @@ impl App {
             | UserEvent::Reread
             | UserEvent::TreeScanned
             | UserEvent::RunConfigsLoaded
+            | UserEvent::ProjectExcludeRead
             | UserEvent::TabsPrepared
             | UserEvent::Saved
             | UserEvent::Loaded
@@ -614,8 +620,15 @@ impl App {
             UserEvent::GitShowLog => self.git_show_log(),
             UserEvent::GitOutput => self.refresh_git_output(),
             UserEvent::GitProgress => self.clone_progressed(),
-            UserEvent::GitCommitAndPush => self.git_commit_and_push(),
-            UserEvent::GitCommitAndSync => self.git_commit_and_sync(),
+            UserEvent::GitCommitStageAll(ok, never) => self.stage_all_confirmed(ok, never),
+            UserEvent::GitCommitAndPush(stages) => {
+                self.agree_stage_all(stages);
+                self.git_commit_and_push();
+            }
+            UserEvent::GitCommitAndSync(stages) => {
+                self.agree_stage_all(stages);
+                self.git_commit_and_sync();
+            }
             UserEvent::GitUndoCommit => self.undo_last_commit(),
             UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
             UserEvent::RunApproved(config) => self.approved_run(*config),
@@ -708,6 +721,9 @@ impl App {
                 }
             }
             UserEvent::TrafficLightsMoved => {
+                // 退出全屏时，最后一次大小改变发生在系统结束全屏状态之前，过渡结束时须再次读取。
+                self.sync_fullscreen();
+                self.sync_window_corners();
                 #[cfg(target_os = "macos")]
                 self.finish_hiding();
                 self.relayout();
@@ -769,6 +785,10 @@ impl App {
     /// [`crate::winc`]）。窗口何时退出由应用层决定，本窗口只设置 `Closing::quit_requested`。
     pub(crate) fn tick(&mut self) -> Option<Instant> {
         let now = Instant::now();
+        // 启动时系统交来的文件和目录在首次空闲之前打开，之后才能确定窗口仍然为空。
+        if self.window.handle.is_some() {
+            self.open_startup_terminal();
+        }
         self.track_navigation();
         self.check_lsp_rename();
 

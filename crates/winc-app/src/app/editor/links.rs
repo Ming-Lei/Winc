@@ -1,9 +1,10 @@
 //! 源代码中的链接：`⌘` 单击（其他平台为 `Ctrl` 单击）、右键菜单和命令打开光标处的网址、
-//! Markdown 链接或维基链接；按住修饰键时鼠标下的链接加下划线，代码中可以转到定义的名字同样
-//! 加下划线。
+//! Markdown 链接、维基链接，或引号中指向现有文件的路径；按住修饰键时鼠标下的链接加下划线，
+//! 代码中可以转到定义的名字同样加下划线。
 
 use super::*;
-use winc_editor::links::{Target as LinkTarget, link_at};
+use crate::app::preview::markdown::local_target;
+use winc_editor::links::{Link, Target as LinkTarget, link_at, quoted_at};
 use winc_i18n::t;
 use winc_preview::markdown::syntax::WIKI;
 use winc_syntax::TokenKind;
@@ -75,7 +76,8 @@ impl App {
         let start = pos - col;
         let content = doc.text_range(start, start + len)?;
         let markdown = doc.highlighter.language().id == "markdown";
-        let link = link_at(&content, col, markdown)?;
+        let link = link_at(&content, col, markdown)
+            .or_else(|| self.quoted_file_at(doc.path.as_deref()?, &content, col))?;
         let url = match link.target {
             LinkTarget::Address(address) => address,
             LinkTarget::Wiki(name) => format!("{WIKI}{name}"),
@@ -87,6 +89,22 @@ impl App {
             to: start + link.cols.end,
             url: Some(url),
         })
+    }
+
+    /// 返回文档 `from` 中一行 `line` 第 `col` 列处引号内指向现有文件的路径，相对路径按文档
+    /// 所在目录解析。远端只认文件树和已打开的文档中已知的文件。
+    fn quoted_file_at(&self, from: &Path, line: &str, col: usize) -> Option<Link> {
+        let link = quoted_at(line, col)?;
+        let LinkTarget::Address(address) = &link.target else {
+            return None;
+        };
+        let path = local_target(from, address)?;
+        let exists = if winc_backend::is_remote(&path) {
+            self.known_folder(&path) == Some(false)
+        } else {
+            winc_backend::fs::is_file(&path)
+        };
+        exists.then_some(link)
     }
 
     /// 返回代码中位置 `pos` 处可以转到定义的名字；关键字、注释、字符串和数字中的不算。

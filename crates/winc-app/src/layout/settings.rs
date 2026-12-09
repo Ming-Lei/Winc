@@ -86,8 +86,8 @@ pub enum Setting {
     CloseWhenEmpty,
     /// 启动时打开上次退出时打开的目录和标签。
     RestoreFolder,
-    /// 启动时没有可恢复的内容时新建文件（`editor.newFileOnStartup`）。
-    NewFileOnStartup,
+    /// 启动且无可恢复的内容时打开的页面（`editor.startupView`）。
+    StartupView,
     /// 新建文件的默认语言（`editor.defaultLanguage`）。
     DefaultLanguage,
     /// 粘贴时按内容识别语言（`editor.detectLanguageOnPaste`）。
@@ -343,6 +343,8 @@ pub enum Setting {
     GitTree,
     /// 提交视图显示暂存区（`git.stagingArea`）；关闭时用勾选决定提交的内容。
     GitStagingArea,
+    /// 暂存区为空时，提交全部更改前确认（`git.confirmCommitAll`）。
+    GitConfirmCommitAll,
     /// 点击提交视图中的文件时在「未提交的更改」标签中查看（`git.combinedDiff`）；与差异标题栏
     /// 和「未提交的更改」工具栏上的按钮是同一个开关。
     GitCombinedDiff,
@@ -370,6 +372,8 @@ pub enum Setting {
     AiProtocol,
     /// 调用的模型（`ai.model`）；未设置时无法调用模型。
     AiModel,
+    /// 推理强度（`ai.reasoningEffort`）；未设置时使用模型的默认值。
+    AiReasoningEffort,
     /// 生成提交信息的提示词：内置的，或配置目录中的自定义文件。
     AiCommitPrompt,
     /// 等待模型响应的最长时间（`ai.timeout`，秒）。
@@ -466,7 +470,7 @@ impl Setting {
             S::QuitOnLastWindowClose => "editor.quitOnLastWindowClose",
             S::CloseWhenEmpty => "editor.closeWhenEmpty",
             S::RestoreFolder => "editor.restoreFolder",
-            S::NewFileOnStartup => "editor.newFileOnStartup",
+            S::StartupView => "editor.startupView",
             S::DefaultLanguage => "editor.defaultLanguage",
             S::DetectLanguageOnPaste => "editor.detectLanguageOnPaste",
             S::DragAndDrop => "editor.dragAndDrop",
@@ -574,6 +578,7 @@ impl Setting {
             S::GitLineCounts => "git.lineCounts",
             S::GitAutoFetch => "git.autoFetch",
             S::GitStagingArea => "git.stagingArea",
+            S::GitConfirmCommitAll => "git.confirmCommitAll",
             S::GitCombinedDiff => "git.combinedDiff",
             S::GitOpenWorktree => "git.openWorktree",
             S::GitLogPlacement => "git.logPlacement",
@@ -585,6 +590,7 @@ impl Setting {
             S::AiApiKey => "ai.apiKey",
             S::AiProtocol => "ai.protocol",
             S::AiModel => "ai.model",
+            S::AiReasoningEffort => "ai.reasoningEffort",
             S::AiTimeout => "ai.timeout",
             S::AiVerifyCertificate => "ai.verifyCertificate",
             S::TerminalModule => "terminal.enabled",
@@ -644,7 +650,7 @@ impl Setting {
             Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window-close"),
             Setting::CloseWhenEmpty => t!("settings-close-when-empty"),
             Setting::RestoreFolder => t!("settings-restore-folder"),
-            Setting::NewFileOnStartup => t!("settings-new-file-on-startup"),
+            Setting::StartupView => t!("settings-startup-view"),
             Setting::DefaultLanguage => t!("settings-default-language"),
             Setting::DetectLanguageOnPaste => t!("settings-detect-language-on-paste"),
             Setting::DragAndDrop => t!("settings-drag-and-drop"),
@@ -768,6 +774,7 @@ impl Setting {
             Setting::GitAutoFetch => t!("settings-git-auto-fetch"),
             Setting::GitTree => t!("settings-git-tree"),
             Setting::GitStagingArea => t!("settings-git-staging-area"),
+            Setting::GitConfirmCommitAll => t!("settings-git-confirm-commit-all"),
             Setting::GitCombinedDiff => t!("settings-git-combined-diff"),
             Setting::GitOpenWorktree => t!("settings-git-open-worktree"),
             Setting::GitLogPlacement => t!("settings-git-log-placement"),
@@ -779,6 +786,7 @@ impl Setting {
             Setting::AiApiKey => t!("settings-ai-api-key"),
             Setting::AiProtocol => t!("settings-ai-protocol"),
             Setting::AiModel => t!("settings-ai-model"),
+            Setting::AiReasoningEffort => t!("settings-ai-effort"),
             Setting::AiCommitPrompt => t!("settings-ai-commit-prompt"),
             Setting::AiTimeout => t!("settings-ai-timeout"),
             Setting::AiVerifyCertificate => t!("settings-ai-verify-certificate"),
@@ -828,7 +836,7 @@ impl Setting {
             Setting::QuitOnLastWindowClose => Some(t!("settings-quit-on-last-window-close-desc")),
             Setting::CloseWhenEmpty => Some(t!("settings-close-when-empty-desc")),
             Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
-            Setting::NewFileOnStartup => Some(t!("settings-new-file-on-startup-desc")),
+            Setting::StartupView => Some(t!("settings-startup-view-desc")),
             Setting::DefaultLanguage => Some(t!("settings-default-language-desc")),
             Setting::DetectLanguageOnPaste => Some(t!("settings-detect-language-on-paste-desc")),
             Setting::DragAndDrop => Some(t!("settings-drag-and-drop-desc")),
@@ -927,6 +935,7 @@ impl Setting {
             Setting::GitAutoFetch => Some(t!("settings-git-auto-fetch-desc")),
             Setting::GitTree => Some(t!("settings-git-tree-desc")),
             Setting::GitStagingArea => Some(t!("settings-git-staging-area-desc")),
+            Setting::GitConfirmCommitAll => Some(t!("settings-git-confirm-commit-all-desc")),
             Setting::GitCombinedDiff => Some(t!("settings-git-combined-diff-desc")),
             Setting::GitOpenWorktree => Some(t!("settings-git-open-worktree-desc")),
             Setting::GitLogPlacement => Some(t!("settings-git-log-placement-desc")),
@@ -940,6 +949,7 @@ impl Setting {
             Setting::AiApiKey => Some(t!("settings-ai-api-key-desc")),
             Setting::AiProtocol => Some(t!("settings-ai-protocol-desc")),
             Setting::AiModel => Some(t!("settings-ai-model-desc")),
+            Setting::AiReasoningEffort => Some(t!("settings-ai-effort-desc")),
             Setting::AiCommitPrompt => Some(t!("settings-ai-commit-prompt-desc")),
             Setting::AiTimeout => Some(t!("settings-ai-timeout-desc")),
             Setting::AiVerifyCertificate => Some(t!("settings-ai-verify-certificate-desc")),

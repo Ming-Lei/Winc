@@ -1069,7 +1069,7 @@ pub(super) fn default_shell_applies(dir: &[u8], windows: bool) -> bool {
 /// `None`。重启标签和恢复现场都使用该目录。
 fn local_cwd(root: Option<&std::path::Path>, path: Vec<u8>) -> Option<Vec<u8>> {
     let reported = bytes_path(&path);
-    if winc_backend::is_remote(&reported) {
+    if winc_backend::is_remote(&reported) || on_another_host(root, &reported) {
         return None;
     }
     Some(match root {
@@ -1082,18 +1082,28 @@ fn local_cwd(root: Option<&std::path::Path>, path: Vec<u8>) -> Option<Vec<u8>> {
 /// [`terminal_path`]。
 ///
 /// 写成虚拟路径的不采用，返回 `None`：虚拟路径指定连接的主机，只由编辑器自己生成，终端的输出
-/// 不能借此让标签、链接指向任意主机。
+/// 不能借此让标签、链接指向任意主机。指向其他主机的网络路径同样不采用（见 [`on_another_host`]）。
 pub(in crate::app) fn reported_path(
     root: Option<&std::path::Path>,
     path: PathBuf,
 ) -> Option<PathBuf> {
-    if winc_backend::is_remote(&path) {
+    if winc_backend::is_remote(&path) || on_another_host(root, &path) {
         return None;
     }
     Some(match root {
         Some(root) => terminal_path(root, path),
         None => path,
     })
+}
+
+/// 终端输出的 `path` 是否为打开的目录 `root` 之外的网络路径或设备路径。
+///
+/// 这样的路径不访问：主机不可达时查看它是否存在会让界面长时间无响应。打开的目录本身在网络
+/// 共享上时，其中的路径照常使用。须在 [`terminal_path`] 换算之前判断，换算出的发行版路径同样
+/// 以两个分隔符开头。
+fn on_another_host(root: Option<&std::path::Path>, path: &std::path::Path) -> bool {
+    path.to_str().is_some_and(winc_backend::names_host)
+        && !root.is_some_and(|root| path.starts_with(root))
 }
 
 /// 把终端中的路径 `path` 转换为编辑器使用的路径：打开的目录 `root` 在远端主机上时，`/` 开头的

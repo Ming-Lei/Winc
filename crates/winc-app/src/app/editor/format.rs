@@ -361,9 +361,11 @@ impl App {
 
     /// 返回已打开目录中的格式化设置（`.winc/config.json` 的 `format` 一节）。
     ///
-    /// 未打开目录或没有该文件时返回 `None`；无法识别的内容在标准错误输出中提示。
+    /// 未打开目录或没有该文件时返回 `None`；无法识别的内容在标准错误输出中提示。远端目录的
+    /// 项目配置不用于格式化：格式化工具只在本机运行。
     pub(in crate::app) fn project_format(&self) -> Option<Config> {
-        let (config, problems) = Config::load_project(self.editor.root()?)?;
+        let root = (self.editor.root()).filter(|root| !winc_backend::is_remote(root))?;
+        let (config, problems) = Config::load_project(root)?;
         for problem in problems {
             eprintln!("winc: .winc/config.json：{problem}");
         }

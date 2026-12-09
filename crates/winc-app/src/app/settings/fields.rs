@@ -194,12 +194,13 @@ impl App {
     }
 }
 
-/// 返回照原样保存的一项文本设置在配置中的值：调用模型的接口地址、模型名或密钥（见
-/// [`Setting::is_ai_text`]），或粘贴图片的目录、文件名（见 [`Setting::is_markdown_image`]）。
+/// 返回照原样保存的一项文本设置在配置中的值：调用模型的接口地址、模型名、推理强度或密钥
+/// （见 [`Setting::is_ai_text`]），或粘贴图片的目录、文件名（见 [`Setting::is_markdown_image`]）。
 fn plain_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
     match setting {
         Setting::AiBaseUrl => &mut config.ai_base_url,
         Setting::AiModel => &mut config.ai_model,
+        Setting::AiReasoningEffort => &mut config.ai_reasoning_effort,
         Setting::MarkdownImageFolder => &mut config.markdown_image_folder,
         Setting::MarkdownImageName => &mut config.markdown_image_name,
         _ => &mut config.ai_api_key,

@@ -46,6 +46,26 @@ fn preview_text_can_be_selected_and_copied() {
     }
     super::click(&mut app, (x, y));
     assert_eq!(app.markdown_selected_text().as_deref(), Some("Rust"));
+    // 第三次选中整段。
+    app.pointer.last_click.as_mut().unwrap().at = std::time::Instant::now();
+    super::click(&mut app, (x, y));
+    let line = app.markdown_selected_text().unwrap();
+    assert!(
+        line.starts_with("一个用 Rust 写的") && !line.contains('\n'),
+        "{line}"
+    );
+    // 双击后按住拖动按词扩展：起点所在的词保持完整。
+    app.pointer.last_click = None;
+    super::click(&mut app, (x, y));
+    app.pointer.last_click.as_mut().unwrap().at = std::time::Instant::now();
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(end_x, end_y);
+    app.on_mouse_up(MouseButton::Left);
+    let words = app.markdown_selected_text().unwrap();
+    assert!(
+        words.starts_with("Rust 写的") && words.contains("混排时按字换行"),
+        "{words}"
+    );
 
     // 点击预览外部（文件树）：清除选区。
     let tree = app.layout.tree;

@@ -93,8 +93,8 @@ pub struct Config {
     ///
     /// 关闭后每次启动都显示开始页；命令行指定了目录或文件时仍然打开。
     pub restore_folder: Option<bool>,
-    /// 启动时没有可恢复的目录和标签时，是否新建一个未命名文件代替开始页，默认为否。
-    pub new_file_on_startup: Option<bool>,
+    /// 启动或新建窗口且无可恢复的目录和标签时打开的页面，默认为开始页。
+    pub startup_view: Option<StartupView>,
     /// 新建的未命名文件的语言（语言的标识，如 `markdown`）；未设置时为纯文本。
     pub default_language: Option<String>,
     /// 内置规则认不出的扩展名所用的语言（`editor.extensionLanguages`）：扩展名（小写，不带点）
@@ -384,6 +384,8 @@ pub struct Config {
     /// 提交视图是否使用暂存区视图（按暂存区分组，提交暂存区的内容），默认为否，用勾选决定提交的
     /// 内容。
     pub git_staging_area: Option<bool>,
+    /// 暂存区视图中没有暂存任何内容时，提交前是否询问暂存全部更改，默认为是。
+    pub git_confirm_commit_all: Option<bool>,
     /// 点击提交视图中的文件时，是否在「未提交的更改」标签中连续显示所有更改并定位到该文件，默认
     /// 为否，打开这个文件的差异。
     pub git_combined_diff: Option<bool>,
@@ -414,6 +416,8 @@ pub struct Config {
     pub ai_base_url: Option<String>,
     /// 模型名；未设置时不调用模型。
     pub ai_model: Option<String>,
+    /// 随请求发送的推理强度，可用的值由模型决定；未设置时不发送。
+    pub ai_reasoning_effort: Option<String>,
     /// 接口的密钥；不需要认证的接口（如本地部署的模型）不设置。
     pub ai_api_key: Option<String>,
     /// 等待模型响应的最长时间（秒），默认 [`Config::AI_TIMEOUT`]，可用范围见
@@ -628,6 +632,23 @@ pub enum TreeSortOrder {
 impl TreeSortOrder {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
+}
+
+/// 启动或新建窗口且无可恢复的内容时打开的页面。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartupView {
+    /// 开始页。
+    #[default]
+    StartPage,
+    /// 一个未命名文件。
+    NewFile,
+    /// 编辑区中的一个终端。
+    Terminal,
+}
+
+impl StartupView {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::StartPage, Self::NewFile, Self::Terminal];
 }
 
 /// 拉取当前分支时怎样并入上游的提交。
@@ -1171,10 +1192,11 @@ impl Config {
                 continue;
             }
             let old = old.and_then(Json::as_object);
-            // 没有修改、新位置上也没有的项沿用旧位置上的值。
+            // 没有修改、新位置上也没有的项按从旧位置读入的值写出。
             let moved = |field: &Field| {
                 let root = root.filter(|_| !changed(field))?;
-                moved_from(root, name, field.key).cloned()
+                moved_from(root, name, field.key)?;
+                (field.write)(self)
             };
             let mut items: Vec<(&str, Json)> = fields
                 .iter()
@@ -1218,12 +1240,9 @@ impl Config {
     /// 报告后忽略。
     ///
     /// 文件不存在时返回 `None`；无法读取或无法理解的部分与用户配置相同，退回默认值并报告。
-    /// 远端主机上的目录没有项目配置：这里只读本机的文件，项目配置管的格式化也只在本机运行。
+    /// `root` 在远端主机上时经连接读取，须在后台线程调用。
     pub fn load_project(root: &Path) -> Option<(Config, Vec<String>)> {
-        if winc_backend::is_remote(root) {
-            return None;
-        }
-        let text = match std::fs::read_to_string(project_config_path(root)) {
+        let text = match winc_backend::fs::read_to_string(project_config_path(root)) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
             Err(e) => {

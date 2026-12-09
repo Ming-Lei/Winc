@@ -804,7 +804,7 @@ impl Hub {
 /// 在后台启动 `key` 的进程，事件到达时以 `wake` 唤醒事件循环。
 ///
 /// 服务器运行在根目录所在的主机上（见 [`winc_editor::shell::LspPlace`]），只在本机时由客户端
-/// 监视文件。
+/// 监视文件并告知服务器本进程号。
 fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> {
     let proxy = launch.proxy.clone();
     let shell = launch.shell.clone();
@@ -820,6 +820,7 @@ fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> 
         options: key.initialization_options(),
         settings: launch.settings.clone(),
         watch: place.watches(),
+        process_id: (place == winc_editor::shell::LspPlace::Local).then(std::process::id),
     };
     Client::start(
         setup,

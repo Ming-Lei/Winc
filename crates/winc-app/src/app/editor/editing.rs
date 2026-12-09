@@ -885,6 +885,7 @@ impl App {
     pub(in crate::app) fn select_target(&mut self, from: usize, to: usize) {
         let to = if self.vim_outside_insert() { from } else { to };
         self.select(from, to);
+        self.reveal_in_preview(from);
     }
 }
 

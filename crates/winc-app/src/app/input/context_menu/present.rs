@@ -309,6 +309,7 @@ impl App {
                 .map(|i| MenuEntry::Item(MenuCommand::SmoothCaret(i), true))
                 .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
+            MenuTarget::HostShell => default_shell_menu(self.host_shells().len()),
             MenuTarget::Proxy => ProxyMode::LISTED
                 .iter()
                 .map(|&mode| MenuEntry::Item(MenuCommand::ProxyMode(mode), true))
@@ -337,8 +338,12 @@ impl App {
             &MenuTarget::Tool(task, id) => {
                 let row = self.settings.tool_row(tool_setting(task, id));
                 let install = row.is_some_and(|r| !r.install.is_empty());
-                let removable = row.is_some_and(|r| r.removable);
-                tool_menu(task, id, install, removable)
+                let removal = row.and_then(|r| r.removal);
+                // 主机上去掉这一项即改用全局的命令，全局写了命令时选不到自动选择，不列出「自动」。
+                let host = self.settings.listed.remote_host.is_some() && task == Task::Format;
+                let auto = !host || !self.config.format_commands.contains_key(id);
+                let global = host && self.host_overrides(false, id);
+                tool_menu(task, id, auto, global, install, removal)
             }
             MenuTarget::Project => {
                 let root = self.session_path();

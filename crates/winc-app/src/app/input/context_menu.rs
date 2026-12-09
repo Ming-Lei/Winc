@@ -416,6 +416,8 @@ pub enum MenuCommand {
     ToolInstall,
     /// 设置中某种语言的格式化工具：把这种语言从列表中移除。
     ToolRemove,
+    /// 停用这种语言的工具或语言服务器。
+    ToolDisable,
     /// 设置中某种语言的语言服务器：内置服务器，参数为 [`winc_lsp::SERVERS`] 中的序号（从 0 起）。
     LspServerChoice(usize),
     /// 设置中某种语言的语言服务器：删除配置的命令，恢复按内置顺序选取。
@@ -424,6 +426,8 @@ pub enum MenuCommand {
     LspAddServer,
     /// 设置中某种语言的语言服务器：在配置文件中编辑这个服务器的设置（`lsp.servers`）。
     LspServerSettings,
+    /// 设置中某种语言的格式化工具或语言服务器：去掉打开的目录所在主机的命令，改用全局的设置。
+    HostUseGlobal,
     IndentUsingSpaces,
     IndentUsingTabs,
     /// 缩进宽度：空格缩进时为空格数，制表符缩进时为一个 Tab 占的列数。
@@ -1109,10 +1113,12 @@ impl MenuCommand {
             MenuCommand::ToolCustom => t!("format-tool-custom-command"),
             MenuCommand::ToolInstall => t!("format-install-link"),
             MenuCommand::ToolRemove => t!("format-tool-remove"),
+            MenuCommand::ToolDisable => t!("format-tool-disable"),
             MenuCommand::LspServerChoice(i) => winc_lsp::SERVERS.get(i).map_or("", |s| s.name),
             MenuCommand::LspDefault => t!("settings-reset"),
             MenuCommand::LspAddServer => t!("settings-lsp-add-server"),
             MenuCommand::LspServerSettings => t!("settings-lsp-server-settings"),
+            MenuCommand::HostUseGlobal => t!("settings-host-use-global"),
             MenuCommand::IndentUsingSpaces => t!("cmd-indent-using-spaces"),
             MenuCommand::IndentUsingTabs => t!("cmd-indent-using-tabs"),
             MenuCommand::IndentSize(n) => ["1", "2", "3", "4", "5", "6", "7", "8"]
@@ -1360,6 +1366,8 @@ pub enum MenuTarget {
     DefaultLanguage,
     /// 设置的终端页中的「默认 Shell」。
     DefaultShell,
+    /// 设置的远程页中打开的目录所在主机的「默认 shell」，菜单项与 [`Self::DefaultShell`] 相同。
+    HostShell,
     /// 设置中的「代理」菜单。
     Proxy,
     /// 设置的终端页中的「位置」。

@@ -46,7 +46,7 @@ type CommandHandler = Box<dyn Fn(isize) + Send + Sync>;
 static COMMAND_HANDLER: OnceLock<CommandHandler> = OnceLock::new();
 
 /// 命令菜单项的动作名，添加在 `winit` 的应用委托上。
-const COMMAND_ACTION: &CStr = c"wincCommandMenu:";
+pub(super) const COMMAND_ACTION: &CStr = c"wincCommandMenu:";
 
 thread_local! {
     /// 已加入菜单栏的命令菜单（菜单栏上的标题项），重建时先移除。只在主线程上使用。

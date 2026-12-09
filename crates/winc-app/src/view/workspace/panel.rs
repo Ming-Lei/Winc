@@ -1268,7 +1268,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     t!("settings-git-combined-diff"),
                     Some(Action::GitToggleCombinedDiff),
                 ),
-                _ if app.editor.active()?.diff.as_deref()?.collapses() => {
+                _ if app.editor.active()?.diff.as_deref()?.shows_folds() => {
                     t!("workspace-tip-expand-unchanged").to_owned()
                 }
                 _ => t!("workspace-tip-collapse-unchanged").to_owned(),

@@ -591,7 +591,7 @@ impl App {
             | UserEvent::Reread
             | UserEvent::TreeScanned
             | UserEvent::RunConfigsLoaded
-            | UserEvent::ProjectExcludeRead
+            | UserEvent::ProjectConfigRead
             | UserEvent::TabsPrepared
             | UserEvent::Saved
             | UserEvent::Loaded

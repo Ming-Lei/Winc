@@ -11,6 +11,7 @@ mod fields;
 mod fonts;
 mod formatters;
 mod headers;
+mod host;
 mod import_theme;
 mod lists;
 pub(super) mod shortcuts;
@@ -31,7 +32,7 @@ use winc_editor::format::{
 use winc_i18n::t;
 use winc_syntax::Language;
 
-use super::editor::format::{task_commands, task_commands_mut};
+use super::editor::format::{host_command, task_commands, task_commands_mut};
 use super::input::context_menu::{MenuTarget, menu_below, tool_setting as tool_setting_of};
 use super::*;
 use crate::keymap::{self, Os, Stroke};
@@ -166,9 +167,9 @@ pub struct FormatRow {
     pub warning: Option<String>,
     /// 没装但知道安装方法的工具，菜单中有「安装方法…」。
     pub install: Vec<String>,
-    /// 能否从列表中移除（菜单中有「移除」）：只有格式化工具和语言服务器的行，且这种语言是用户
-    /// 自己加的（或写过命令），不看用户设置时不会列出。
-    pub removable: bool,
+    /// 菜单最后一项：会用上工具或服务器的一行为「停用」，其余可去掉的行为「移除」。只有格式化
+    /// 工具和语言服务器的行有这一项。
+    pub removal: Option<crate::app::input::context_menu::MenuCommand>,
 }
 
 impl Listed {
@@ -239,6 +240,7 @@ impl App {
         self.settings.listed = Listed::default();
         self.refresh_vim_key_rows();
         self.refresh_ai_header_rows();
+        self.refresh_host_rows();
         // 每次打开设置重新检查项目中的文件和工具的安装情况，新增的配置、新安装的工具随之列出。
         self.format.formatter.forget_tools();
         self.settings.tool_plans.restart(self.format_dir());
@@ -796,6 +798,7 @@ impl App {
         self.vim_swap_options();
         self.write_config();
         self.vim_swap_options();
+        crate::app::remote::hosts::install(&self.config);
         if self.settings.open {
             self.refresh_changed_settings();
         }

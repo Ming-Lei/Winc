@@ -450,6 +450,16 @@ impl App {
                 }
                 _ => {}
             },
+            MenuTarget::HostShell => match command {
+                MenuCommand::DefaultShell(None) => self.set_host_shell(None),
+                MenuCommand::DefaultShell(Some(i)) => {
+                    if let Some(shell) = self.host_shells().into_iter().nth(i) {
+                        self.set_host_shell(Some(shell.command));
+                    }
+                }
+                MenuCommand::DefaultShellCustom => self.settings_start_editing(Setting::HostShell),
+                _ => {}
+            },
             MenuTarget::DefaultLanguage => {
                 let language = match command {
                     MenuCommand::UseLanguage(i) => winc_syntax::languages().get(i).copied(),

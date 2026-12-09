@@ -312,7 +312,8 @@ fn bad_format_settings_are_reported_one_by_one() {
     assert_eq!(problems.len(), 9, "{problems:?}");
 }
 
-/// `lsp.commands` 的值可以是一条命令或按顺序排列的多条命令；空白和重复的命令略过。
+/// `lsp.commands` 的值可以是一条命令或按顺序排列的多条命令。空白和重复的命令略过，空数组表示
+/// 不启动服务器。
 #[test]
 fn lsp_commands_accept_a_command_or_a_list() {
     let (config, problems) = Config::parse(
@@ -331,6 +332,7 @@ fn lsp_commands_accept_a_command_or_a_list() {
                 vec!["ty server".to_owned(), "ruff server".to_owned()]
             ),
             ("rust".to_owned(), vec!["rust-analyzer".to_owned()]),
+            ("lua".to_owned(), Vec::new()),
         ])
     );
     for expected in [
@@ -527,6 +529,7 @@ fn round_trips_through_json() {
         editor_rulers: vec![80, 120],
         render_line_endings: Some(true),
         inline_diagnostics: Some(true),
+        color_decorators: Some(false),
         cursor_style: Some(CursorStyle::Underline),
         cursor_blinking: Some(false),
         ui_font: Some("「带引号」的字体".to_string()),
@@ -543,17 +546,21 @@ fn round_trips_through_json() {
         tab_width: Some(8),
         auto_save: Some(AutoSave::AfterDelay),
         hot_exit: Some(false),
+        close_without_saving: Some(true),
         confirm_close: Some(true),
         quit_on_last_window_close: Some(true),
         close_when_empty: Some(true),
         restore_folder: Some(false),
         startup_view: Some(StartupView::Terminal),
+        record_recent_folders: Some(false),
+        record_recent_files: Some(false),
         default_language: Some("markdown".to_string()),
         extension_languages: BTreeMap::from([("ux".to_string(), "vue".to_string())]),
         detect_language_on_paste: Some(false),
         drag_and_drop: Some(false),
         auto_pairs: AutoPairs::default(),
         open_folder_in_new_window: Some(true),
+        open_files_in_new_window: Some(true),
         sticky_scroll: Some(false),
         word_wrap: Some(true),
         align_columns: Some(false),
@@ -630,6 +637,7 @@ fn round_trips_through_json() {
         option_as_meta: Some(OptionAsMeta::Both),
         terminal_minimum_contrast: Some(4.5),
         terminal_shell: Some("wsl.exe -d Ubuntu".to_owned()),
+        terminal_start_folder: Some("~/work".to_owned()),
         terminal_shell_integration: Some(false),
         terminal_mark_errors: Some(true),
         terminal_confirm_close: Some(false),
@@ -669,6 +677,20 @@ fn round_trips_through_json() {
         remote_local_folders: BTreeMap::from([
             ("devbox:2222:/home/me".to_string(), r"Z:\".to_string()),
             ("me@build:/".to_string(), "~/mnt/build".to_string()),
+        ]),
+        remote_git_identity: Some(true),
+        remote_hosts: BTreeMap::from([
+            (
+                "me@build:2222".to_owned(),
+                RemoteHost {
+                    lsp_commands: BTreeMap::from([("rust".to_owned(), Vec::new())]),
+                    format_commands: BTreeMap::from([("python".to_owned(), NO_TOOL.to_owned())]),
+                    shell: Some("/bin/zsh".to_owned()),
+                    env: BTreeMap::from([("PATH".to_owned(), "/opt/x/bin:$PATH".to_owned())]),
+                    server_dir: Some("/scratch/winc".to_owned()),
+                },
+            ),
+            ("devbox".to_owned(), RemoteHost::default()),
         ]),
         keymap: Some("eclipse".to_owned()),
         shortcuts: [
@@ -1310,4 +1332,21 @@ fn bracket_guides_read_their_values() {
     let (config, problems) = Config::parse(r#"{"editor":{"bracketPairGuides":"all"}}"#);
     assert_eq!(config.bracket_pair_guides, None);
     assert!(!problems.is_empty());
+}
+
+/// `remote.hosts` 中写错的主机、重复的主机、不认识的键和不可用的变量名各报告一次，其余仍然读入。
+#[test]
+fn remote_hosts_report_each_mistake_and_keep_the_rest() {
+    let (config, problems) = Config::parse(
+        r#"{"remote":{"hosts":{
+            "me@build:2222":{"shell":" /bin/zsh ","env":{"JAVA_HOME":"/opt/jdk","A=B":"x"},"color":1},
+            "me@build:2222 ":{},
+            "not a host":{}
+        }}}"#,
+    );
+    assert_eq!(problems.len(), 4, "{problems:?}");
+    let host = config.host("me@build:2222").unwrap();
+    assert_eq!(host.shell.as_deref(), Some("/bin/zsh"));
+    assert_eq!(host.env.keys().collect::<Vec<_>>(), ["JAVA_HOME"]);
+    assert_eq!(config.remote_hosts.len(), 1);
 }

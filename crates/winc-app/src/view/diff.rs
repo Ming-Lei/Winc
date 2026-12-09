@@ -392,7 +392,7 @@ fn draw_header(
             DiffTarget::Layout => icons::single_column(frame, c, p.text_muted, rect),
             DiffTarget::Combined if combined_on => icons::files(frame, c, 1.0, p.text, rect),
             DiffTarget::Combined => icons::files(frame, c, 1.0, p.text_muted, rect),
-            _ if view.collapses() => icons::expand_all(frame, c, p.text_muted, rect),
+            _ if view.shows_folds() => icons::expand_all(frame, c, p.text_muted, rect),
             _ => icons::collapse_all(frame, c, p.text_muted, rect),
         }
         hits.push((rect, target));
@@ -584,8 +584,7 @@ fn edit_state(app: &App, view: &DiffView, lines: Range<usize>) -> EditState {
         read,
         read_caret,
         modal,
-        searched: (app.layout.search.h > 0.0 && app.bars.search.document() == Some(source.id))
-            .then_some((RIGHT, 0)),
+        searched: snapshot.map(|side| (side, 0)),
     }
 }
 

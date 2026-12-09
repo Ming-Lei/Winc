@@ -306,6 +306,9 @@ pub(crate) struct MarkdownPreview {
     /// 刚切换为只看预览的文档：排版完成后预览滚动到文字原来的滚动位置，见
     /// [`App::align_markdown_once`]。
     align: Option<DocumentId>,
+    /// 只看预览时跳转到的文档和位置（字符偏移）：排版完成后预览滚动到该处，见
+    /// [`App::scroll_to_pending_target`]。
+    target: Option<(DocumentId, usize)>,
     /// 重排后的过渡动画：各块从原位置滑动到新位置，新显示的标记淡入，见 [`BlockMotion`]。
     pub motion: Option<BlockMotion>,
     /// 测试中固定的 [`BlockMotion`] 和拖动动画的已用时间，用于截取动画中间帧；拖动中的让位
@@ -466,6 +469,7 @@ impl Default for MarkdownPreview {
             followed: None,
             editing: None,
             align: None,
+            target: None,
             motion: None,
             #[cfg(test)]
             frozen: None,

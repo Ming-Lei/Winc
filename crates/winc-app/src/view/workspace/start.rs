@@ -825,3 +825,29 @@ fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect)
         | StartAction::Command(_) => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+    use crate::app::Recent;
+
+    /// 位于某个最近项目目录下的文件由那个项目代表，不单独列出；独立打开的文件单独列出。
+    #[test]
+    fn files_under_a_recent_folder_are_omitted() {
+        let mut state = winc_config::State::default();
+        state.recent = vec![PathBuf::from("/work/alpha"), PathBuf::from("/work/bravo")];
+        state.recent_files = vec![
+            PathBuf::from("/work/alpha/src/main.rs"), // 位于 alpha 项目下，应省略
+            PathBuf::from("/tmp/notes.txt"),          // 独立打开的文件，应保留
+        ];
+        let rows = recent_rows(&state, 10);
+        let kinds: Vec<_> = rows.iter().map(|(e, _)| *e).collect();
+        assert_eq!(kinds.len(), 3);
+        assert!(kinds.contains(&Recent::Folder(Path::new("/work/alpha"))));
+        assert!(kinds.contains(&Recent::Folder(Path::new("/work/bravo"))));
+        assert!(kinds.contains(&Recent::File(Path::new("/tmp/notes.txt"))));
+        assert!(!kinds.contains(&Recent::File(Path::new("/work/alpha/src/main.rs"))));
+    }
+}

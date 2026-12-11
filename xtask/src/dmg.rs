@@ -723,6 +723,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "d",
     "dart",
     "desktop",
+    "di",
     "diff",
     "dockerfile",
     "dts",
@@ -1145,6 +1146,3 @@ fn info_plist(version: &str, updates: &sparkle::UpdateConfig, arch: &str) -> Str
 "#
     )
 }
-
-#[cfg(test)]
-mod tests;

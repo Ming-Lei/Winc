@@ -25,6 +25,7 @@ r
 dart
 solidity
 zig
+d
 assembly
 glsl
 hlsl

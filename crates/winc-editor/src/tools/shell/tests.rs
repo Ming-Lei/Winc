@@ -77,6 +77,13 @@ fn lsp_commands_use_formatter_environment_and_override_arguments() {
     let command = shell.lsp_command("python", &root, None).unwrap();
     assert_eq!(command.get_program(), preferred);
     assert_eq!(command.get_args().collect::<Vec<_>>(), ["--stdio"]);
+    // 此前启动失败的程序排在其他候选之后；没有别的候选时仍选它，失败的原因才看得到。
+    let skipping = |failed: &[PathBuf]| {
+        let command = shell.lsp_command_skipping("python", &root, None, failed);
+        command.unwrap().get_program().to_owned()
+    };
+    assert_eq!(skipping(std::slice::from_ref(&preferred)), pyright);
+    assert_eq!(skipping(&[preferred.clone(), pyright.clone()]), preferred);
     std::fs::remove_file(preferred).unwrap();
     assert_eq!(
         shell

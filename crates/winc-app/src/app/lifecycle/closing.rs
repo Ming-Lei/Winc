@@ -79,7 +79,7 @@ impl App {
 
     /// 处理退出请求：`⌘Q`、程序坞菜单中的「退出」、命令面板中的「退出」。
     ///
-    /// 下次启动时恢复会话（设置中关掉了「恢复上次的窗口」时除外）。
+    /// 下次启动时恢复会话（设置中关掉了「恢复上次的会话」时除外）。
     pub(crate) fn request_quit(&mut self) {
         if !self.confirm_terminal_quit(CloseRequest::Quit) {
             self.request_close(CloseRequest::Quit);
@@ -642,7 +642,7 @@ impl App {
             if matches!(self.focus, Focus::Search | Focus::Replace)
                 || (goto_open && self.focus == Focus::Prompt)
             {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
             }
         }
         closed
@@ -708,9 +708,6 @@ pub struct Closing {
     /// 退出前的处理均已完成；当前一轮事件处理结束后退出。
     pub(crate) quit_requested: bool,
 }
-
-#[cfg(test)]
-mod tests;
 
 /// 退出在开始之前被取消（关闭前确认、终端确认中选了取消）：之后的退出不再重新启动，也不再
 /// 启动新版本。

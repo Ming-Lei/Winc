@@ -732,14 +732,6 @@ impl App {
     }
 }
 
-#[cfg(all(test, unix))]
-impl super::TerminalPanel {
-    /// 测试用：等着启动的配置数量。
-    pub(crate) fn run_waiting(&self) -> usize {
-        self.run_queue.len()
-    }
-}
-
 mod remote;
 mod script;
 

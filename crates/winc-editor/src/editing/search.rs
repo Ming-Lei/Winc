@@ -16,9 +16,15 @@ use winc_i18n::t;
 use winc_search::{JoinedCursor, MatchCursor};
 
 use crate::document::{Document, DocumentId};
+use crate::editing::command::normalize_newlines;
 
-/// 匹配窗口最多保存的范围数（处），也用于限制多选和全部替换。
+/// 匹配窗口最多保存的范围数（处），也用于限制多选。
 pub const MAX_MATCHES: usize = 10_000;
+/// 全部替换最多替换的处数（处）。
+///
+/// 取自调参：在 Apple 芯片的 release 构建上，替换 100 万处在界面线程上约 0.7 秒，撤销约
+/// 0.2 秒，进程内存峰值约 180 MB；停顿和内存随处数成比例增长。
+const MAX_REPLACE_ALL: usize = 1_000_000;
 /// 相邻检查点之间的匹配数，使窗口能覆盖两个检查点之间的匹配。
 const CHECKPOINT_INTERVAL: usize = MAX_MATCHES / 2;
 /// 续查时单次查找的时间上限（毫秒）。
@@ -83,7 +89,8 @@ pub struct Search {
     ///
     /// 正则模式下，`$1`、`${name}` 和 `\1` 至 `\9` 引用分组，`\0` 引用整个匹配。
     /// 反斜杠引用只读取一位数字，分组不存在时保留原文。`\\` 表示单个反斜杠。
-    /// `\n` 换成文档的换行符，`\t` 换成制表符。纯文本模式按字面替换。
+    /// `\n` 换成文档的换行符，`\t` 换成制表符。纯文本模式按字面替换。两种模式下文字中的换行符
+    /// 都按文档的换行符写入。
     pub replacement: String,
     /// 是否区分大小写。
     pub case_sensitive: bool,
@@ -427,9 +434,9 @@ impl Search {
 
     /// 按当前条件更新匹配结果；变化后的第一次最多耗时 [`FIRST_SLICE`]，续查最多 [`SLICE`]。
     ///
-    /// 查询或选项变化时从头搜索；文档改动只丢弃改动所在行起的结果，从那一行继续搜索（见
-    /// [`Document::unchanged_lines_since`]）；上次未搜完时从断点继续一个时间片。跨行查找（正则
-    /// 含 `\n` 等）不分片，一次搜完，文档改动后从头搜索。
+    /// 查询或选项变化时从头搜索。文档改动只丢弃改动所在行起的结果，从那一行继续搜索（见
+    /// [`Document::unchanged_lines_since`]）。上次未搜完时从断点继续一个时间片。跨行查找（查询
+    /// 含换行符，或正则含 `\n` 等）在文档改动后从头搜索。
     pub fn update(&mut self, doc: &Document) {
         // 仅文档内容变化时，已编译的匹配器仍然有效，不必重新编译。
         self.ensure_matcher();
@@ -477,7 +484,7 @@ impl Search {
         self.scan(text, true);
     }
 
-    /// 从上次的断点起继续搜索，跨行计数需要一次取得整篇文本。
+    /// 从上次的断点起继续搜索。含换行符的纯文本查询逐行比较，其余跨行查找需要取得整篇文本。
     fn scan(&mut self, text: &impl Lines, multiline: bool) {
         if self.holding && !self.fresh {
             return;
@@ -487,11 +494,21 @@ impl Search {
         } else {
             SLICE
         };
-        let (Some(from), Some(matcher)) = (self.resume.take(), &self.matcher) else {
+        let (Some(from), Some(_)) = (self.resume.take(), &self.matcher) else {
             return;
         };
         self.scanned = true;
-        if matcher.is_multiline() {
+        self.scan_from(text, from, slice, multiline);
+    }
+
+    /// 从断点 `from` 起查找，最多耗时 `slice`。`multiline` 为是否可以取得整篇文本用于跨行查找。
+    fn scan_from(&mut self, text: &impl Lines, from: Resume, slice: Duration, multiline: bool) {
+        let Some(matcher) = &self.matcher else {
+            return;
+        };
+        if matcher.pieces().is_some() {
+            self.scan_pieces(text, from, slice);
+        } else if matcher.is_multiline() {
             if multiline {
                 self.scan_joined(text, from, slice);
             } else {
@@ -806,13 +823,19 @@ impl Search {
         let Some(matcher) = &self.matcher else {
             return Vec::new();
         };
+        let line_ending = doc.line_ending.as_str();
         let regex = matcher.template_regex();
-        let template = regex.map(|_| Replacement::new(&self.replacement, doc.line_ending.as_str()));
+        let template = regex.map(|_| Replacement::new(&self.replacement, line_ending));
+        // 替换文字中的换行符按文档的换行符写入。
+        let plain = normalize_newlines(&self.replacement, line_ending);
         let text = doc.text();
+        if let Some(pieces) = matcher.pieces() {
+            return Self::piece_edits(pieces, text, ranges, &plain);
+        }
         let mut edits = Vec::new();
 
         // 跨行查找：在整篇文本上重新匹配，只替换 `ranges` 中仍恰好是匹配的位置；
-        // 大文件不支持跨行查找，返回空结果。
+        // 大文件不支持正则的跨行查找，返回空结果。
         if matcher.is_multiline() {
             if text.rope().is_none() {
                 return edits;
@@ -833,9 +856,10 @@ impl Search {
                         let Some(replaced) = regex.expand_at(&joined, (s, e), template) else {
                             continue;
                         };
-                        replaced
+                        // 连接文本中的换行都是 `\n`，分组引用的跨行文字同样换成文档的换行符。
+                        with_line_ending(replaced, line_ending)
                     }
-                    _ => self.replacement.clone(),
+                    _ => plain.to_string(),
                 };
                 edits.push((range, inserted));
             }
@@ -876,9 +900,9 @@ impl Search {
                         let Some(replaced) = regex.expand_at(&content, found[i].1, template) else {
                             continue;
                         };
-                        replaced
+                        with_line_ending(replaced, line_ending)
                     }
-                    _ => self.replacement.clone(),
+                    _ => plain.to_string(),
                 };
                 edits.push((range, inserted));
             }
@@ -906,7 +930,7 @@ impl Search {
         };
 
         let caret = range.0 + inserted.chars().count();
-        let transaction = replace_transaction(doc, &edits, Selection::point(caret))?;
+        let transaction = replace_transaction(doc, edits, Selection::point(caret))?;
         doc.apply(transaction);
         Ok(true)
     }
@@ -934,9 +958,10 @@ impl Search {
             return Ok(0);
         };
 
-        let transaction = replace_transaction(doc, &edits, Selection::point(first))?;
+        let count = edits.len();
+        let transaction = replace_transaction(doc, edits, Selection::point(first))?;
         doc.apply(transaction);
-        Ok(edits.len())
+        Ok(count)
     }
 
     /// 替换全部匹配，作为一次可撤销的修改。
@@ -945,8 +970,8 @@ impl Search {
     ///
     /// # Errors
     ///
-    /// 文档只读、搜索尚未完成、匹配数超过 [`MAX_MATCHES`]，或被替换的文字超过复制上限而无法取出时，
-    /// 返回错误说明。
+    /// 文档只读、搜索尚未完成、匹配过多（大文件超过 [`MAX_MATCHES`] 处，其他文件超过全部替换的
+    /// 上限），或被替换的文字超过复制上限而无法取出时，返回错误说明。
     pub fn replace_all(&mut self, doc: &mut Document) -> Result<usize, &'static str> {
         if let Some(reason) = doc.readonly_reason() {
             return Err(reason);
@@ -958,17 +983,40 @@ impl Search {
             return Err(t!("editor-replace-all-pending"));
         }
 
-        if self.exceeds_match_limit() {
-            return Err(t!("editor-replace-all-too-many"));
-        }
-
         // 放弃查找的行里可能还有匹配，只替换找到的会留下一部分没换。
         if self.gave_up() {
             return Err(t!("editor-replace-all-gave-up"));
         }
 
-        let ranges = self.matches.clone();
+        // 匹配超过窗口时需要重新查找整个文件。大文件的耗时随文件大小增长，而查找本身是分时间片的。
+        let ranges = if !self.exceeds_match_limit() {
+            self.matches.clone()
+        } else if doc.is_large() {
+            return Err(t!("editor-large-whole-file"));
+        } else if self.total > MAX_REPLACE_ALL {
+            return Err(t!("editor-replace-all-too-many"));
+        } else {
+            self.all_matches(doc.text())
+        };
         self.replace_ranges(doc, &ranges)
+    }
+
+    /// 返回全部匹配的位置范围，按位置排序。须在计数完成后调用。
+    ///
+    /// 在副本上从各检查点依次重新填充窗口，每个窗口一次查完，不按时间片暂停，当前的窗口和
+    /// 续查状态不受影响。
+    fn all_matches(&self, text: &impl Lines) -> Vec<(usize, usize)> {
+        let mut found = Vec::with_capacity(self.total);
+        let mut window = self.clone();
+        let step = MAX_MATCHES / CHECKPOINT_INTERVAL;
+        for checkpoint in (0..self.checkpoints.len()).step_by(step) {
+            window.refill(checkpoint);
+            while let Some(from) = window.resume.take() {
+                window.scan_from(text, from, Duration::MAX, true);
+            }
+            found.extend_from_slice(&window.matches);
+        }
+        found
     }
 }
 
@@ -1005,20 +1053,28 @@ impl SliceBudget {
     }
 }
 
+/// 把 `text` 中的换行符换成文档的换行符 `line_ending`，无需改动时原样返回，不另行分配。
+fn with_line_ending(text: String, line_ending: &str) -> String {
+    match normalize_newlines(&text, line_ending) {
+        std::borrow::Cow::Borrowed(_) => text,
+        std::borrow::Cow::Owned(normalized) => normalized,
+    }
+}
+
 /// 构造替换 `edits`（按位置排序、互不重叠）的事务；变更从后往前排列，使前面的位置不受影响。
 fn replace_transaction(
     doc: &Document,
-    edits: &[((usize, usize), String)],
+    edits: Vec<((usize, usize), String)>,
     after: Selection,
 ) -> Result<Transaction, &'static str> {
     let changes = edits
-        .iter()
+        .into_iter()
         .rev()
         .map(|((start, end), inserted)| {
             Some(Change {
-                start: *start,
-                removed: doc.text_range(*start, *end)?,
-                inserted: inserted.clone(),
+                start,
+                removed: doc.text_range(start, end)?,
+                inserted,
             })
         })
         .collect::<Option<Vec<_>>>()
@@ -1032,5 +1088,6 @@ fn replace_transaction(
     ))
 }
 
+mod pieces;
 #[cfg(test)]
 mod tests;

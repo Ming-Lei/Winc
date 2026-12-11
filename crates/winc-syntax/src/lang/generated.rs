@@ -3,9 +3,11 @@
 mod part1;
 mod part2;
 mod part3;
+mod part4;
 pub(super) use part1::*;
 pub(super) use part2::*;
 pub(super) use part3::*;
+pub(super) use part4::*;
 
 use super::Language;
 
@@ -37,6 +39,7 @@ pub(super) static LANGUAGES: &[&Language] = &[
     &DART,
     &SOLIDITY,
     &ZIG,
+    &D,
     &ASSEMBLY,
     &GLSL,
     &HLSL,

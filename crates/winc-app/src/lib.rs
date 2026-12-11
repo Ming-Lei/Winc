@@ -19,6 +19,9 @@ mod credentials;
 mod elevated;
 mod field;
 mod frame_log;
+// 桌面的窗口按钮排布只在 Linux 上读取；解析部分在测试中也编译，各平台都能测。
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+mod gnome;
 mod icons;
 mod instance;
 mod keymap;
@@ -122,6 +125,9 @@ pub fn run() {
     if !bench.silent() {
         winc_config::files::import_into_portable();
     }
+
+    // 配置中某个服务器的一项写了无法识别的键时，按内置服务器的设置节提示应写入的位置。
+    winc_config::set_settings_sections(winc_lsp::settings_section);
 
     // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题按系统语言
     // 描述（语言已在处理参数之前设定），界面语言随后按配置设定。
@@ -305,6 +311,18 @@ pub fn run() {
             let _ = proxy.send_event(Envelope {
                 to: winc::Recipient::Active,
                 event: app::UserEvent::SystemThemeChanged(theme),
+            });
+        });
+    }
+
+    // Linux 上经门户读取桌面的窗口按钮排布（GNOME 的 `button-layout`），同样在建窗口之前开始。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let proxy = event_loop.create_proxy();
+        gnome::watch(move |controls| {
+            let _ = proxy.send_event(Envelope {
+                to: winc::Recipient::Active,
+                event: app::UserEvent::WindowControlsChanged(controls),
             });
         });
     }

@@ -281,10 +281,7 @@ const FENCE_ALIASES: &[(&str, &str)] = &[
 ///
 /// 取信息字符串的第一个单词，依次按语言 id 或名字、常用别名、扩展名查找。
 pub fn fence(info: &str) -> Option<&'static Language> {
-    let word = info
-        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}'))
-        .find(|w| !w.is_empty())?
-        .trim_start_matches('.');
+    let word = &info[winc_core::text::fence::language_in_info(info)?];
     find(word)
         .or_else(|| {
             FENCE_ALIASES

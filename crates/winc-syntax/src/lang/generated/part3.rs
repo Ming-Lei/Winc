@@ -2,6 +2,23 @@
 
 use crate::lang::Language;
 
+/// `powershell` 的元数据。
+pub(in crate::lang) static POWERSHELL: Language = Language {
+    id: "powershell",
+    name: "PowerShell",
+    extensions: &["ps1", "psm1", "psd1"],
+    interpreters: &["pwsh", "powershell"],
+    limn: Some(limn::lang::powershell),
+    ignore_case: true,
+    line_comments: &["#"],
+    block_comments: &[("<#", "#>")],
+    single_quote_string: true,
+    name_chars: &['-'],
+    name_sigils: &['$'],
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
 /// `prisma` 的元数据。
 pub(in crate::lang) static PRISMA: Language = Language {
     id: "prisma",
@@ -530,17 +547,5 @@ pub(in crate::lang) static YAML: Language = Language {
     single_quote_string: true,
     indent_after: &[':'],
     indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `zig` 的元数据。
-pub(in crate::lang) static ZIG: Language = Language {
-    id: "zig",
-    name: "Zig",
-    extensions: &["zig", "zon"],
-    limn: Some(limn::lang::zig),
-    capitalized_types: true,
-    line_comments: &["//"],
-    indent_after: &['{', '(', '['],
     ..crate::lang::DEFAULT
 };

@@ -191,6 +191,21 @@ pub(in crate::lang) static CSV: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `d` 的元数据。
+pub(in crate::lang) static D: Language = Language {
+    id: "d",
+    name: "D",
+    extensions: &["d", "di"],
+    interpreters: &["rdmd"],
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/"), ("/+", "+/")],
+    nested_comments: true,
+    backtick_string: true,
+    string_prefixes: &["r", "x", "q"],
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
 /// `dart` 的元数据。
 pub(in crate::lang) static DART: Language = Language {
     id: "dart",
@@ -430,17 +445,5 @@ pub(in crate::lang) static HCL: Language = Language {
     block_comments: &[("/*", "*/")],
     indent_after: &['{', '(', '['],
     indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `hlsl` 的元数据。
-pub(in crate::lang) static HLSL: Language = Language {
-    id: "hlsl",
-    name: "HLSL",
-    extensions: &["hlsl", "hlsli", "fx", "fxh"],
-    limn: Some(limn::lang::hlsl),
-    line_comments: &["//"],
-    block_comments: &[("/*", "*/")],
-    indent_after: &['{', '(', '['],
     ..crate::lang::DEFAULT
 };

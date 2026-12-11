@@ -11,13 +11,14 @@ mod transfer;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::files::{config_dir, write_atomic};
+use crate::files::{config_dir, write_atomic, write_private};
 use crate::json::{self, Json};
 use fields::*;
 use winc_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
-pub use remote_host::RemoteHost;
+pub use fields::set_settings_sections;
+pub use remote_host::{ForwardPort, RemoteHost};
 pub use transfer::{Imported, export_config, import_config};
 
 /// [`Config::format_commands`]、[`Config::fix_commands`] 中表示这种语言不用工具的值，配置文件中
@@ -166,6 +167,8 @@ pub struct Config {
     pub render_line_endings: Option<bool>,
     /// 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色，默认为否。
     pub inline_diagnostics: Option<bool>,
+    /// 悬停说明和诊断卡片优先放在所在行的上方，上方放不下时放在下方，默认为否。
+    pub hover_above: Option<bool>,
     /// 在颜色字面量（`#rrggbb`、`rgb()`、`hsl()` 等）之前显示该颜色的色块，默认为是。
     pub color_decorators: Option<bool>,
     /// 显示长行参考线的列：每一项 N 在第 N 列之后（距行首 N 个字符宽处）画一条竖线；为空时不显示。
@@ -211,6 +214,9 @@ pub struct Config {
     pub markdown_remote_images: Option<bool>,
     /// Markdown 预览正文的最大宽度，默认为 [`TextWidth::Standard`]。
     pub markdown_text_width: Option<TextWidth>,
+    /// Markdown 预览中比正文宽的表格是否限制在正文宽度以内，默认为否：占用两侧留白。为是时
+    /// 单元格在正文宽度内折行，仍放不下的列在表格内横向滚动。
+    pub markdown_fit_tables: Option<bool>,
     /// 分栏时预览的位置。配置中写作 `markdown.splitPreviewPosition`，取值为 `right`、
     /// `left`、`bottom` 或 `top`，默认为右侧。
     pub split_preview_position: Option<SplitPosition>,
@@ -229,6 +235,9 @@ pub struct Config {
     /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认
     /// 为是。
     pub markdown_outline: Option<bool>,
+    /// Markdown 预览是否为标题显示层级编号（1、1.1、1.1.1），默认为否：标题、标题目录和
+    /// `[TOC]` 目录中显示，原文不变。
+    pub markdown_number_headings: Option<bool>,
     /// Markdown 预览是否允许拖动块和列表项调整顺序，默认为否。
     pub markdown_drag: Option<bool>,
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的
@@ -269,6 +278,10 @@ pub struct Config {
     pub tree_sort_order: Option<TreeSortOrder>,
     /// 鼠标停在文件树的文件上时是否显示它的大小和修改时间；未设置时不显示。
     pub tree_show_details: Option<bool>,
+    /// 滚动文件树时是否将上级目录固定在顶部，默认为是。
+    pub tree_sticky_scroll: Option<bool>,
+    /// 是否显示文件树的缩进参考线，默认为是。
+    pub tree_show_indent_guides: Option<bool>,
     /// 侧栏中放不下的名称在悬停时是否展开；关闭时改用提示框。未设置时展开。
     pub ui_expand_long_names: Option<bool>,
     /// 「在外部终端中打开」使用的终端程序；未设置时使用系统默认的终端程序。
@@ -1333,13 +1346,15 @@ impl Config {
         let mut backup = None;
         if original.is_none() || comments {
             let path = path.with_extension("json.bak");
-            std::fs::write(&path, &old)?;
-            private_if(base.has_credentials(), &path)?;
+            write_backup(&path, &old, base.has_credentials())?;
             backup = Some(Backup { path, comments });
         }
         let text = self.render(original.map(|root| (root, base)));
-        write_atomic(path, &text)?;
-        private_if(self.has_credentials(), path)?;
+        if self.has_credentials() {
+            write_private(path, &text)?;
+        } else {
+            write_atomic(path, &text)?;
+        }
         Ok(Saved {
             config: Config::parse(&text).0,
             backup,
@@ -1367,21 +1382,30 @@ pub struct Backup {
     pub comments: bool,
 }
 
-/// `secret` 为真（配置含有凭据）时把文件 `path` 设为只有本人可以读写，同一台机器上的其他用户
-/// 读不到；其他平台上不做处理。
+/// 把 `bytes` 写入备份文件 `path`；`secret` 为真（配置含有凭据）时文件只有本人可以读写，同一台机器
+/// 上的其他用户读不到；其他平台上不做处理。权限在写入内容之前设好，已有的备份文件也一样。
 ///
 /// # Errors
 ///
-/// 修改权限失败时返回 `std::io::Error`。
-fn private_if(secret: bool, path: &Path) -> std::io::Result<()> {
+/// 创建、修改权限或写入失败时返回 `std::io::Error`。
+fn write_backup(path: &Path, bytes: &[u8], secret: bool) -> std::io::Result<()> {
     #[cfg(unix)]
     if secret {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.set_len(0)?;
+        return file.write_all(bytes);
     }
     #[cfg(not(unix))]
-    let _ = (secret, path);
-    Ok(())
+    let _ = secret;
+    std::fs::write(path, bytes)
 }
 
 /// 返回用户级配置文件的路径；无法确定用户目录时返回 `None`。

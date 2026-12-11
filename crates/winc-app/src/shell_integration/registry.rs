@@ -44,6 +44,7 @@ pub(super) const FILE_TYPES: &[&str] = &[
     "D",
     "DART",
     "DESKTOP",
+    "DI",
     "DIFF",
     "DOCKERFILE",
     "DTS",

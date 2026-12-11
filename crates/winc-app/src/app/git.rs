@@ -358,8 +358,8 @@ pub(crate) struct GitState {
     diff_tabs: HashMap<DocumentId, DiffTab>,
     /// 「未提交的更改」标签；没有打开时为 `None`。
     pub(crate) combined: Option<combined::CombinedTab>,
-    /// 最近一次切换文件时的（差异标签，切换到的文件）。
-    stepped: Option<(DocumentId, PathBuf)>,
+    /// 最近一次切换到的文件。
+    stepped: Option<stepping::Stepped>,
     /// 最近一次预览请求的序号。
     pub(super) preview_seq: u64,
     /// 冲突文件单击发起的预览，用于在双击打开文件时取消。
@@ -510,14 +510,6 @@ impl Default for GitState {
 }
 
 impl GitState {
-    /// 测试用：后台没有正在读取的状态和行数统计，也没有排队的刷新；此后状态不会再变。
-    ///
-    /// 只有 Unix 上编译用到它的 Git 界面测试。
-    #[cfg(all(test, unix))]
-    pub(in crate::app) fn settled_for_test(&self) -> bool {
-        self.running.is_none() && !self.again && self.line_counts_running.is_none()
-    }
-
     /// 记下各仓库的状态（`summaries`）改过了。
     pub(crate) fn summaries_changed(&self) {
         (self.summaries_version).fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -881,11 +873,6 @@ impl App {
         exact(&resolved)
     }
 
-    #[cfg(test)]
-    pub(super) fn set_git_running(&mut self, active: bool) {
-        self.git.running = active.then(Cancel::default);
-    }
-
     /// 将当前仓库切换为 `root`；没有变化时不做任何操作。
     pub(in crate::app) fn git_set_root(&mut self, root: Option<PathBuf>) {
         if root == self.git.root {
@@ -971,11 +958,12 @@ impl App {
                 self.set_sidebar_view(SidebarView::Files);
             }
             if matches!(self.focus, Focus::CommitMessage | Focus::CommitList) {
-                self.focus = if self.editor.active.is_some() {
+                let focus = if self.editor.active.is_some() {
                     Focus::Editor
                 } else {
                     Focus::Tree
                 };
+                self.set_focus(focus);
             }
         }
         self.git_refresh();

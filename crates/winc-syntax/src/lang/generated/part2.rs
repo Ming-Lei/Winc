@@ -2,6 +2,18 @@
 
 use crate::lang::Language;
 
+/// `hlsl` 的元数据。
+pub(in crate::lang) static HLSL: Language = Language {
+    id: "hlsl",
+    name: "HLSL",
+    extensions: &["hlsl", "hlsli", "fx", "fxh"],
+    limn: Some(limn::lang::hlsl),
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
 /// `html` 的元数据。
 pub(in crate::lang) static HTML: Language = Language {
     id: "html",
@@ -479,23 +491,6 @@ pub(in crate::lang) static PHP: Language = Language {
     line_comments: &["//", "#"],
     block_comments: &[("/*", "*/")],
     single_quote_string: true,
-    name_sigils: &['$'],
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `powershell` 的元数据。
-pub(in crate::lang) static POWERSHELL: Language = Language {
-    id: "powershell",
-    name: "PowerShell",
-    extensions: &["ps1", "psm1", "psd1"],
-    interpreters: &["pwsh", "powershell"],
-    limn: Some(limn::lang::powershell),
-    ignore_case: true,
-    line_comments: &["#"],
-    block_comments: &[("<#", "#>")],
-    single_quote_string: true,
-    name_chars: &['-'],
     name_sigils: &['$'],
     indent_after: &['{', '(', '['],
     ..crate::lang::DEFAULT

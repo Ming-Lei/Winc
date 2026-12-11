@@ -31,7 +31,10 @@ use winit::keyboard::{Key, NamedKey};
 use crate::app::{App, Focus, UserEvent};
 use crate::system;
 
+mod block_menu;
+pub(crate) use block_menu::{BlockTarget, CALLOUT_ALERTS};
 mod book;
+mod code;
 pub(crate) mod drag;
 mod folds;
 mod images;
@@ -39,6 +42,7 @@ pub(crate) mod laid;
 pub(crate) mod links;
 mod live;
 mod live_caret;
+mod numbers;
 mod paste;
 pub(crate) mod resize;
 mod rule;
@@ -168,6 +172,8 @@ pub(crate) struct MarkdownPreview {
     /// `parsed` 的序号：每次换上新的解析结果或就地重新解析其中的块都加 1，排版据此判断结果
     /// 是否变了（见 [`laid::Laid::source`]）。
     pub(crate) parse_serial: usize,
+    /// 标题编号和它所依据的解析结果的序号，见 [`App::heading_numbers`]。
+    numbers: Option<(usize, Arc<markdown::numbers::HeadingNumbers>)>,
     /// LaTeX 原文各行在转换出的 Markdown 中的位置；Markdown 为 `None`。
     pub lines: Option<Arc<LineMap>>,
     /// 最新解析过的文档版本号（`revision`）。
@@ -415,6 +421,7 @@ impl Default for MarkdownPreview {
             doc: None,
             parsed: None,
             parse_serial: 0,
+            numbers: None,
             lines: None,
             checked: None,
             pending: None,
@@ -545,6 +552,7 @@ impl MarkdownPreview {
         self.doc = doc;
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
+        self.numbers = None;
         self.lines = None;
         self.checked = None;
         self.pending = None;
@@ -1080,7 +1088,7 @@ impl App {
     ///
     /// 可编辑的预览中改为放置文档的光标，见 [`App::click_live`]。
     pub(in crate::app) fn click_markdown(&mut self, x: f32, y: f32) {
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         // 内容一栏两侧的空白：分栏时将键盘焦点交给预览，但不放置光标、不开始选择，保留已有选区。
         if !crate::app::preview::markdown::laid::in_content(self, x, y) {
             if !self.markdown_live() {
@@ -1176,7 +1184,7 @@ impl App {
             self.set_preview_mode(PreviewMode::Split);
         }
         self.preview.markdown.focused = false;
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         self.place_caret_at_source(source);
     }
 
@@ -1194,7 +1202,7 @@ impl App {
         if !self.preview.markdown.area.contains(x, y) || (on_control && picture.is_none()) {
             return false;
         }
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         if self.markdown_live() {
             self.preview.markdown.menu_image = self.image_at(x, y);
             self.preview.markdown.menu_source =

@@ -106,6 +106,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} D code
   !insertmacro ${Action} DART code
   !insertmacro ${Action} DESKTOP config
+  !insertmacro ${Action} DI code
   !insertmacro ${Action} DIFF text
   !insertmacro ${Action} DOCKERFILE config
   !insertmacro ${Action} DTS code

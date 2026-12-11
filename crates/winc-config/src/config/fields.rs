@@ -247,6 +247,8 @@ const TREE: &[Field] = &[
     bool_field!("previewOnClick", preview_on_click),
     bool_field!("autoReveal", tree_auto_reveal),
     bool_field!("showDetails", tree_show_details),
+    bool_field!("stickyScroll", tree_sticky_scroll),
+    bool_field!("showIndentGuides", tree_show_indent_guides),
     Field {
         key: "sortOrder",
         read: |config, value, name, problems| {
@@ -309,6 +311,7 @@ const MARKDOWN: &[Field] = &[
     bool_field!("lineNumbers", markdown_line_numbers),
     bool_field!("strictLineBreaks", markdown_strict_breaks),
     bool_field!("outline", markdown_outline),
+    bool_field!("numberHeadings", markdown_number_headings),
     bool_field!("drag", markdown_drag),
     bool_field!("shortcuts", markdown_shortcuts),
     bool_field!("focusMode", markdown_focus),
@@ -338,6 +341,7 @@ const MARKDOWN: &[Field] = &[
             Some(Json::String(value.into()))
         },
     },
+    bool_field!("fitTablesToTextWidth", markdown_fit_tables),
 ];
 
 /// `latex` 一节。
@@ -806,6 +810,7 @@ use hosts::{hosts_json, read_hosts};
 mod network;
 use network::NETWORK;
 mod servers;
+pub use servers::set_settings_sections;
 use servers::{read_servers, servers_json, string_map};
 
 /// 挪过位置或改名的设置：（旧的节，旧的键，新的节，新的键）。旧的位置仍然读入，写回时只写新的

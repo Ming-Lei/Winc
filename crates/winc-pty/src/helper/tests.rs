@@ -100,6 +100,8 @@ fn the_shell_environment_drops_the_outer_session_and_declares_utf8() {
         pair("WINC_PROMPT", "0"),
         pair("WINC_TERMINAL", "/tmp/winc-app.sock"),
         pair("WINC_INTERP", "/usr/bin/python3"),
+        pair("WINC_FILE", "/tmp/script.py"),
+        pair("WINC_CONDA_ENV", "myenv"),
         pair("SSH_AUTH_SOCK", "/tmp/agent"),
     ]);
     let get = |key: &str| lookup(&env, key.as_bytes());
@@ -117,8 +119,10 @@ fn the_shell_environment_drops_the_outer_session_and_declares_utf8() {
     assert_eq!(get("SSH_AUTH_SOCK"), Some(&b"/tmp/agent"[..]));
     assert_eq!(get("WINC_PROMPT"), Some(&b"0"[..]));
     assert_eq!(get("WINC_TERMINAL"), Some(&b"/tmp/winc-app.sock"[..]));
-    // 外部插件的变量（如 python 的解释器）同样保留给 shell。
+    // 外部插件的变量（如 python 的解释器和脚本路径）同样保留给 shell。
     assert_eq!(get("WINC_INTERP"), Some(&b"/usr/bin/python3"[..]));
+    assert_eq!(get("WINC_FILE"), Some(&b"/tmp/script.py"[..]));
+    assert_eq!(get("WINC_CONDA_ENV"), Some(&b"myenv"[..]));
     assert_eq!(get("TERM"), Some(&b"xterm-256color"[..]));
     // Windows 上也补。
     let utf8: &[u8] = if cfg!(target_os = "macos") {

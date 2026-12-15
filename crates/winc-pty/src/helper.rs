@@ -1162,7 +1162,13 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
         b"WT_",
     ];
     // 集成脚本（以及 Windows 原生 shell 的环境加载）读取的设置。
-    const SCRIPT_VARS: &[&[u8]] = &[b"WINC_PROMPT", b"WINC_PYTHON", b"WINC_PYTHON_ENV"];
+    const SCRIPT_VARS: &[&[u8]] = &[
+        b"WINC_PROMPT",
+        b"WINC_PYTHON",
+        b"WINC_PYTHON_ENV",
+        // 外部插件（如 python）用它指定运行脚本的解释器，需保留给 shell。
+        b"WINC_INTERP",
+    ];
     // 开出终端的应用的地址，终端中的 `winc --wait` 据此交给它打开。
     const OWNER: &[u8] = b"WINC_TERMINAL";
     const REPLACED: &[&[u8]] = &[
@@ -1173,7 +1179,8 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     ];
     let mut env: Vec<_> = env
         .into_iter()
-        // winc 自己用的变量不给 shell；`OWNER` 和 `SCRIPT_VARS` 除外，后者由集成脚本读完即删除。
+        // winc 自己用的变量不给 shell；`OWNER` 和 `SCRIPT_VARS` 除外，后者由集成脚本读完即删除，
+        // 其中 `WINC_INTERP` 是外部插件要读的解释器路径，保留给 shell。
         .filter(|(key, _)| {
             !REPLACED.contains(&&key[..])
                 && !SESSION.contains(&&key[..])
